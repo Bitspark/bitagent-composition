@@ -3,11 +3,15 @@
   "targets": {
     "typecheck": {
       "purpose": "build",
-      "children": ["typecheck-only"]
+      "children": ["install", "typecheck-only"]
     },
     "test": {
       "purpose": "test",
-      "children": ["test-only"]
+      "children": ["install", "test-only"]
+    },
+    "install": {
+      "purpose": "build",
+      "commands": { "any": ["npm", "ci", "--no-audit", "--no-fund"] }
     },
     "typecheck-only": {
       "purpose": "build",
