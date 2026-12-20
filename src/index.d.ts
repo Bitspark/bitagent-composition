@@ -21,3 +21,6 @@ export function validateResult(value: unknown): CompositionResult;
 export function createResult(input: { lockDigest: string; case: string; variant?: string; outcome: Outcome; evidence: EvidenceClass; details?: Record<string, unknown>; measured?: Record<string, number> }): CompositionResult;
 export function verifyResults(lock: CompositionLock, results: unknown, options?: { expectedCases?: Array<string | { case: string; variant?: string }> }): Verification;
 export function parseJson(text: string, name?: string): unknown;
+import type { RuntimeInput, RuntimeInstance, RuntimeProvider } from '@bitspark/bitagent-provider-runtime';
+
+export function runWithProvider<TInstance extends RuntimeInstance, TResult>(provider: RuntimeProvider<TInstance>, input: RuntimeInput, use: (instance: TInstance) => Promise<TResult> | TResult): Promise<TResult>;

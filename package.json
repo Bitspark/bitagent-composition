@@ -28,5 +28,8 @@
     "test": "node --test test/*.test.mjs",
     "typecheck": "node --check src/index.mjs && node --check bin/verify-composition.mjs"
   },
+  "dependencies": {
+    "@bitspark/bitagent-provider-runtime": "git+https://github.com/Bitspark/bitagent-provider-runtime.git#a3a77ca"
+  },
   "license": "MIT"
 }

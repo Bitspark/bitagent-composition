@@ -173,3 +173,18 @@ export function verifyResults(lock, results, { expectedCases = [] } = {}) {
 export function parseJson(text, name = 'JSON') {
   try { return JSON.parse(text); } catch (error) { throw new TypeError(`${name} is invalid JSON: ${error.message}`); }
 }
+
+/** Runs one generic provider instance and guarantees that its close hook runs. */
+export async function runWithProvider(provider, input, use) {
+  if (typeof provider !== 'function') throw new TypeError('provider must be a function');
+  if (typeof use !== 'function') throw new TypeError('use must be a function');
+  const instance = await provider(input);
+  if (instance === null || typeof instance !== 'object' || typeof instance.close !== 'function') {
+    throw new TypeError('provider returned no runtime instance with close()');
+  }
+  try {
+    return await use(instance);
+  } finally {
+    await instance.close();
+  }
+}

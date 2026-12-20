@@ -1,0 +1,6 @@
+{
+  "schema": "bitspark.repository-role/v1",
+  "role": "shared-composition-tool",
+  "serves": ["composition-lock", "composition-result", "composition-verification"],
+  "uses": ["bitagent-provider-runtime"]
+}

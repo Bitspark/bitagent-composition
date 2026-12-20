@@ -74,3 +74,8 @@ npx bitagent-composition-verify lock.json results.json
 ## Repository boundary
 
 The Store One runs repository should keep composition data and pages. It should use this package for lock and result validation instead of maintaining a second `pins.json` schema. Store-specific providers and harnesses remain outside this package.
+
+The runtime handoff is available through `runWithProvider`. It accepts a
+`RuntimeProvider`, gives one opened `RuntimeInstance` to the supplied case
+function, and closes that instance in a `finally` path. It owns lifecycle
+guarantees while the callback owns domain cases and judgments.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createLock, createResult, lockDigest, verifyResults, withLockDigest } from '../src/index.mjs';
+import { createLock, createResult, lockDigest, runWithProvider, verifyResults, withLockDigest } from '../src/index.mjs';
 const picks = {
   contract: { repository: 'https://github.com/Bitspark/triple-store-one-interface', commit: 'a'.repeat(40), version: '0.3.2' },
   harness: { repository: 'https://github.com/Bitspark/triple-store-one-harness', commit: 'b'.repeat(40) },
@@ -28,4 +28,11 @@ test('verification rejects mismatched, duplicate, and missing results', () => {
   assert.equal(check.errors.some((error) => error.includes('belongs to')), true);
   assert.equal(check.errors.some((error) => error.includes('duplicate')), true);
   assert.equal(check.errors.some((error) => error.includes('missing result for load')), true);
+});
+
+test('runWithProvider closes the runtime instance after the callback', async () => {
+  let closed = false;
+  const result = await runWithProvider(async () => ({ close: async () => { closed = true; } }), {}, async () => 'ok');
+  assert.equal(result, 'ok');
+  assert.equal(closed, true);
 });
