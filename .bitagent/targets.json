@@ -1,23 +1,13 @@
 {
-  "sources": [
-    "https://github.com/Bitspark/bitagent-provider-runtime"
-  ],
+  "sources": [],
   "targets": {
     "typecheck": {
       "purpose": "build",
-      "children": ["install", "typecheck-only"]
+      "children": ["typecheck-only"]
     },
     "test": {
       "purpose": "test",
-      "children": ["install", "test-only"]
-    },
-    "lock-fixtures": {
-      "purpose": "test",
-      "children": ["install", "test-only"]
-    },
-    "install": {
-      "purpose": "build",
-      "commands": { "any": ["npm", "ci", "--allow-git=all", "--no-audit", "--no-fund"] }
+      "children": ["test-only"]
     },
     "typecheck-only": {
       "purpose": "build",

@@ -35,6 +35,26 @@ test('canonicalJson sorts object keys while preserving array order', () => {
   assert.equal(canonicalJson({ z: 1, a: { y: 2, b: 3 }, list: [2, 1] }), '{"a":{"b":3,"y":2},"list":[2,1],"z":1}');
 });
 
+test('lock normalization lowercases commits and sorts set-like arrays', () => {
+  const lock = validLock();
+  lock.picks[0].source.commit = lock.picks[0].source.commit.toUpperCase();
+  lock.picks[1].fulfils[0].contractCommit = lock.picks[1].fulfils[0].contractCommit.toUpperCase();
+  lock.picks[2].dependsOn.reverse();
+  const checked = validateLock(lock);
+  assert.equal(checked.picks[0].source.commit, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+  assert.deepEqual(checked.picks[2].dependsOn, ['fixture-implementation', 'fixture-interface']);
+  assert.equal(checked.picks[1].fulfils[0].contractCommit, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+});
+
+test('set-like ordering does not alter the lock digest', () => {
+  const first = createLock(validLock());
+  const secondInput = validLock();
+  secondInput.picks[2].dependsOn.reverse();
+  secondInput.picks[1].fulfils.reverse();
+  const second = createLock(secondInput);
+  assert.equal(first.digest, second.digest);
+});
+
 test('valid lock has a sha256 digest and a dependency plan', () => {
   const lock = validLock();
   validateLock(lock);
@@ -69,6 +89,10 @@ test('lock rejects role collisions and interface contract mismatches', () => {
   const wrongContract = validLock();
   wrongContract.picks[1].fulfils[0].contractCommit = 'dddddddddddddddddddddddddddddddddddddddd';
   assert.throws(() => validateLock(wrongContract), /interface|contract/i);
+
+  const wrongVersion = validLock();
+  wrongVersion.picks[1].fulfils[0].version = '2.0.0';
+  assert.throws(() => validateLock(wrongVersion), /version|interface/i);
 });
 
 test('versioned request, manifest, result, and audit fixtures validate', () => {
