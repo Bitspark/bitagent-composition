@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  parseJson,
+  canonicalJson,
+  digestLock,
+  validateLock,
+  validateBundleRequest,
+  validateBundleManifest,
+  validateBundleResult,
+  validateAuditReport,
+  planComposition,
+  createLock,
+  createBundleRequest,
+  createBundleManifest,
+  createBundleResult,
+  createAuditReport,
+} from '../src/phase1.mjs';
+
+const fixtureDirectory = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const readFixture = (name) => parseJson(readFileSync(path.join(fixtureDirectory, name), 'utf8'), name);
+
+function validLock() {
+  return readFixture('valid-lock.json');
+}
+
+test('parseJson rejects duplicate object keys before canonicalization', () => {
+  assert.throws(() => parseJson('{"pick":1,"pick":2}', 'duplicate-fixture'), /duplicate/i);
+});
+
+test('canonicalJson sorts object keys while preserving array order', () => {
+  assert.equal(canonicalJson({ z: 1, a: { y: 2, b: 3 }, list: [2, 1] }), '{"a":{"b":3,"y":2},"list":[2,1],"z":1}');
+});
+
+test('valid lock has a sha256 digest and a dependency plan', () => {
+  const lock = validLock();
+  validateLock(lock);
+  const digest = digestLock(lock);
+  assert.match(digest, /^sha256:[0-9a-f]{64}$/);
+  const plan = planComposition(lock);
+  assert.deepEqual(plan.order, ['fixture-interface', 'fixture-implementation', 'fixture-harness']);
+  assert.deepEqual(plan.layers, [
+    ['fixture-interface'],
+    ['fixture-implementation'],
+    ['fixture-harness'],
+  ]);
+});
+
+test('planner rejects dependency cycles', () => {
+  const lock = validLock();
+  lock.picks[0].dependsOn = ['fixture-harness'];
+  assert.throws(() => planComposition(lock), /cycle/i);
+});
+
+test('planner rejects an unsatisfied interface claim', () => {
+  const lock = validLock();
+  lock.picks[1].fulfils[0].interface = 'missing-interface';
+  assert.throws(() => validateLock(lock), /interface/i);
+});
+
+test('versioned request, manifest, result, and audit fixtures validate', () => {
+  const request = readFixture('valid-request.json');
+  const manifest = readFixture('valid-manifest.json');
+  const result = readFixture('valid-result.json');
+  const audit = readFixture('valid-audit.json');
+  assert.equal(validateBundleRequest(request).form, 'bitagent.composition.bundle-request/1');
+  assert.equal(validateBundleManifest(manifest).form, 'bitagent.composition.bundle/1');
+  assert.equal(validateBundleResult(result).form, 'bitagent.composition.bundle-result/1');
+  assert.equal(validateAuditReport(audit).form, 'bitagent.composition.audit-report/1');
+});
+
+test('strict validators reject unknown fields and malformed digests', () => {
+  const lock = validLock();
+  lock.unexpected = true;
+  assert.throws(() => validateLock(lock), /unknown|unexpected|property/i);
+
+  const result = readFixture('valid-result.json');
+  result.lockDigest = 'not-a-digest';
+  assert.throws(() => validateBundleResult(result), /digest/i);
+});
+
+test('constructors create validated versioned records', () => {
+  const lock = createLock(validLock());
+  assert.equal(lock.form, 'bitagent.composition.lock/1');
+  assert.match(digestLock(lock), /^sha256:[0-9a-f]{64}$/);
+
+  const requestFixture = readFixture('valid-request.json');
+  const request = createBundleRequest(requestFixture);
+  assert.equal(request.form, 'bitagent.composition.bundle-request/1');
+
+  const manifest = createBundleManifest(readFixture('valid-manifest.json'));
+  assert.equal(manifest.form, 'bitagent.composition.bundle/1');
+  const result = createBundleResult(readFixture('valid-result.json'));
+  assert.equal(result.form, 'bitagent.composition.bundle-result/1');
+  const audit = createAuditReport(readFixture('valid-audit.json'));
+  assert.equal(audit.form, 'bitagent.composition.audit-report/1');
+});
