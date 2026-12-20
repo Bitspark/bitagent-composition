@@ -1,81 +1,68 @@
 # bitagent-composition
 
-`bitagent-composition` is the family-neutral seam for product locks, composition results, and evidence checks. It has no knowledge of stores, kernels, runners, stations, or their operation names.
+`bitagent-composition` owns family-neutral composition contracts and pure planning. It does not contain store, SQL, kernel, runner, station, or benchmark policy.
+
+## Phase 1 forms
+
+The current target surface uses these versioned forms.
+
+- `bitagent.composition.lock/1`
+- `bitagent.composition.bundle-request/1`
+- `bitagent.composition.bundle/1`
+- `bitagent.composition.bundle-result/1`
+- `bitagent.composition.audit-report/1`
+
+Locks select immutable Git commits or artifact digests. Picks declare roles, kinds, interface claims, dependencies, build profiles, and outputs. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
+
+The pure library validates every Phase 1 form, plans an acyclic dependency graph, checks selected interface claims, and constructs validated records. It does not fetch repositories, execute package scripts, write archives, or run candidate code. Those effects belong to later adapters behind explicit interfaces.
+
+## Library
+
+```js
+import {
+  digestLock,
+  parseJson,
+  planComposition,
+  validateBundleRequest,
+  validateLock,
+} from '@bitspark/bitagent-composition/phase1';
+
+const lock = validateLock(parseJson(lockText, 'lock.json'));
+const digest = digestLock(lock);
+const plan = planComposition(lock);
+const request = validateBundleRequest(requestObject);
+```
+
+`src/index.mjs` re-exports the Phase 1 surface and retains `runWithProvider` for the provider-runtime lifecycle handoff. The old permissive lock and per-case result forms are not accepted as the new bundle forms.
+
+## CLI
+
+The pure Phase 1 CLI is `bitagent-bundle`.
+
+```text
+node bin/bitagent-bundle.mjs lock verify --file lock.json
+node bin/bitagent-bundle.mjs plan --options request.json
+node bin/bitagent-bundle.mjs verify --manifest manifest.json --result result.json
+node bin/bitagent-bundle.mjs inspect --manifest manifest.json
+node bin/bitagent-bundle.mjs audit --config audit.json
+```
+
+Each successful command writes machine-readable JSON to stdout. Diagnostics go to stderr. `compose` is recognized but deliberately reports that operational materialization is a later phase. It does not claim to create an archive.
 
 ## Ownership
 
-The product or runs repository supplies a lock through `createLock`. The selected implementation, harness, and other artifacts are represented as named picks. `withLockDigest` derives the one digest that identifies the complete selection.
+- Interfaces own domain types, registries, profiles, and schemas.
+- Implementations own domain behavior and their own build declarations.
+- Harnesses own executable cases and correctness interpretation.
+- Provider runtime owns opening, holding, restoring, observing, and closing.
+- Runs repositories own concrete locks, results, reports, pages, and policy.
+- This repository owns generic composition forms, validation, dependency planning, and later bundle orchestration through injected adapters.
 
-A harness or implementation supplies result records through `createResult`. The composition runner invokes `verifyResults` to ensure every record belongs to the exact lock, has a declared case and outcome, and carries its evidence class.
-
-The `bitagent-composition` package consumes only these generic records. It does not open providers, fetch repositories, or run domain cases.
-
-## Lock contract
-
-```ts
-export interface Pick {
-  repository: string
-  commit: string
-  version?: string
-  artifact?: string
-  [key: string]: unknown
-}
-
-export interface CompositionLock {
-  schema: 'bitagent-composition/lock'
-  version: 1
-  product: string
-  picks: Record<string, Pick>
-  inputs?: Record<string, unknown>
-  metadata?: Record<string, unknown>
-  digest?: string
-}
-```
-
-A lock is valid only when each pick contains a repository and a full Git commit. The digest covers the canonical lock without its `digest` field, so changing any nested pick or input changes the digest.
-
-## Result contract
-
-```ts
-export type Outcome = 'passed' | 'failed' | 'not-run' | 'broken'
-export type EvidenceClass = 'contract' | 'implementation' | 'performance' | 'comparison' | 'verification'
-
-export interface CompositionResult {
-  schema: 'bitagent-composition/result'
-  version: 1
-  lockDigest: string
-  case: string
-  variant?: string
-  outcome: Outcome
-  evidence: EvidenceClass
-  details?: Record<string, unknown>
-  measured?: Record<string, number>
-}
-```
-
-A result records evidence for one case and belongs to exactly one lock digest. The package does not decide whether a domain-specific failed case is acceptable. Consumers classify expected failures in their own domain-owned data.
-
-## Verification
-
-```js
-const lock = withLockDigest(createLock({ product: 'store-one', picks }))
-const result = createResult({ lockDigest: lock.digest, case: 'list', outcome: 'passed', evidence: 'contract' })
-const check = verifyResults(lock, [result], { expectedCases: ['list'] })
-```
-
-`verifyResults` returns `{ ok, errors, results }`. It reports missing expected cases, duplicate case and variant keys, malformed records, and lock-digest mismatches. It does not contact GitHub or an artifact store. The repository-level verification reader can add those sources around this pure validation seam.
-
-The command line reader validates a lock and a JSON array of results:
+## Validation
 
 ```text
-npx bitagent-composition-verify lock.json results.json
+npm test
+npm run typecheck
 ```
 
-## Repository boundary
-
-The Store One runs repository should keep composition data and pages. It should use this package for lock and result validation instead of maintaining a second `pins.json` schema. Store-specific providers and harnesses remain outside this package.
-
-The runtime handoff is available through `runWithProvider`. It accepts a
-`RuntimeProvider`, gives one opened `RuntimeInstance` to the supplied case
-function, and closes that instance in a `finally` path. It owns lifecycle
-guarantees while the callback owns domain cases and judgments.
+Phase 1 tests are fixture-based and cover duplicate-key rejection, canonical digesting, dependency order and cycles, interface claims, strict schemas, and CLI-compatible records. Git checkout, package installation, deterministic ZIP creation, sandboxing, caching, runner integration, and family adapters remain later phases.

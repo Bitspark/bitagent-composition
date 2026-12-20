@@ -1,0 +1,23 @@
+{
+  "form": "bitagent.composition.bundle/1",
+  "bundleId": "fixture-bundle",
+  "compositionId": "fixture-composition",
+  "family": "fixture",
+  "product": "fixture-product",
+  "lockDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "tool": {
+    "repository": "Bitspark/bitagent-composition",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "version": "0.2.0"
+  },
+  "mode": "runtime-and-source",
+  "components": [],
+  "files": [],
+  "entrypoints": [],
+  "reproducibility": {
+    "deterministicArchive": true,
+    "sourceDateEpoch": 0,
+    "environmentPinned": false,
+    "limitations": ["fixture"]
+  }
+}

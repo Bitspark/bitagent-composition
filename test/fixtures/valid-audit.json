@@ -1,0 +1,11 @@
+{
+  "form": "bitagent.composition.audit-report/1",
+  "reportId": "fixture-audit",
+  "status": "passed",
+  "startedAt": "2026-01-01T00:00:00Z",
+  "finishedAt": "2026-01-01T00:00:01Z",
+  "compositionId": "fixture-composition",
+  "findings": [],
+  "limitations": [],
+  "sources": []
+}
