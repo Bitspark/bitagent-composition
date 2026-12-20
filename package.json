@@ -36,7 +36,7 @@
     "typecheck": "node --check src/index.mjs && node --check src/phase1.mjs && node --check bin/bitagent-bundle.mjs"
   },
   "dependencies": {
-    "@bitspark/bitagent-provider-runtime": "git+https://github.com/Bitspark/bitagent-provider-runtime.git#0ddf1dd"
+    "@bitspark/bitagent-provider-runtime": "git+https://github.com/Bitspark/bitagent-provider-runtime.git#94a19caa29b213a29374f501802db33397c01f8a"
   },
   "license": "MIT"
 }
