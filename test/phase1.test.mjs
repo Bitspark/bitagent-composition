@@ -61,6 +61,16 @@ test('planner rejects an unsatisfied interface claim', () => {
   assert.throws(() => validateLock(lock), /interface/i);
 });
 
+test('lock rejects role collisions and interface contract mismatches', () => {
+  const duplicateRole = validLock();
+  duplicateRole.picks[2].role = duplicateRole.picks[1].role;
+  assert.throws(() => validateLock(duplicateRole), /role|duplicate/i);
+
+  const wrongContract = validLock();
+  wrongContract.picks[1].fulfils[0].contractCommit = 'dddddddddddddddddddddddddddddddddddddddd';
+  assert.throws(() => validateLock(wrongContract), /interface|contract/i);
+});
+
 test('versioned request, manifest, result, and audit fixtures validate', () => {
   const request = readFixture('valid-request.json');
   const manifest = readFixture('valid-manifest.json');
