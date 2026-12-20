@@ -92,6 +92,12 @@ test('strict validators reject unknown fields and malformed digests', () => {
   assert.throws(() => validateBundleResult(result), /digest/i);
 });
 
+test('bundle requests reject a lock with a stale embedded digest', () => {
+  const request = readFixture('valid-request.json');
+  request.lock.digest = 'sha256:0000000000000000000000000000000000000000000000000000000000000000';
+  assert.throws(() => validateBundleRequest(request), /lock_digest_mismatch|canonical lock digest/i);
+});
+
 test('legacy lock and result forms are not accepted as Phase 1 forms', () => {
   assert.throws(() => validateLock({ schema: 'bitagent-composition/lock', version: 1, product: 'old', picks: {} }), /unknown|bitagent\.composition\.lock\/1/);
   assert.throws(() => validateBundleResult({ schema: 'bitagent-composition/result', version: 1 }), /unknown|bitagent\.composition\.bundle-result\/1/);
