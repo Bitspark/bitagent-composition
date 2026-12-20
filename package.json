@@ -1,7 +1,7 @@
 {
   "name": "bitagent-composition",
   "version": "0.1.0",
-  "description": "A generic lock, result, and composition verification seam for Bitagent products.",
+  "description": "A generic lock-driven composition seam for Bitagent products.",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -11,11 +11,18 @@
       "types": "./src/index.d.ts",
       "import": "./src/index.mjs"
     },
-    "./schema/lock": "./schema/lock.schema.json",
-    "./schema/result": "./schema/result.schema.json"
+    "./phase1": {
+      "types": "./src/phase1.d.ts",
+      "import": "./src/phase1.mjs"
+    },
+    "./schema/lock": "./schema/composition-lock.schema.json",
+    "./schema/bundle-request": "./schema/bundle-request.schema.json",
+    "./schema/bundle-manifest": "./schema/bundle-manifest.schema.json",
+    "./schema/bundle-result": "./schema/bundle-result.schema.json",
+    "./schema/audit-report": "./schema/audit-report.schema.json"
   },
   "bin": {
-    "bitagent-composition-verify": "./bin/verify-composition.mjs"
+    "bitagent-bundle": "./bin/bitagent-bundle.mjs"
   },
   "files": [
     "src",
@@ -26,11 +33,10 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "typecheck": "node --check src/index.mjs && node --check bin/verify-composition.mjs"
+    "typecheck": "node --check src/index.mjs && node --check src/phase1.mjs && node --check bin/bitagent-bundle.mjs"
   },
   "dependencies": {
     "@bitspark/bitagent-provider-runtime": "git+https://github.com/Bitspark/bitagent-provider-runtime.git#0ddf1dd"
   },
   "license": "MIT"
 }
-
