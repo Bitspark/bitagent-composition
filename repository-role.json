@@ -9,5 +9,5 @@
     "composition-audit-report",
     "composition-planning"
   ],
-  "uses": ["bitagent-provider-runtime"]
+  "uses": []
 }
