@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Bitspark/bitagent-composition/blob/main/schema/result.schema.json",
+  "title": "Bitagent composition result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "version", "lockDigest", "case", "outcome", "evidence"],
+  "properties": {
+    "schema": { "const": "bitagent-composition/result" },
+    "version": { "const": 1 },
+    "lockDigest": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+    "case": { "type": "string", "minLength": 1 },
+    "variant": { "type": "string", "minLength": 1 },
+    "outcome": { "enum": ["passed", "failed", "not-run", "broken"] },
+    "evidence": { "enum": ["contract", "implementation", "performance", "comparison", "verification"] },
+    "details": { "type": "object" },
+    "measured": { "type": "object", "additionalProperties": { "type": "number" } }
+  }
+}

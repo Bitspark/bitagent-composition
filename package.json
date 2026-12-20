@@ -1,0 +1,22 @@
+{
+  "name": "bitagent-composition",
+  "version": "0.1.0",
+  "description": "A generic lock, result, and composition verification seam for Bitagent products.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    }
+  },
+  "bin": {
+    "bitagent-composition-verify": "./bin/verify-composition.mjs"
+  },
+  "files": ["src", "bin", "schema", "README.md", "docs"],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "node --check src/index.mjs && node --check bin/verify-composition.mjs"
+  },
+  "license": "MIT"
+}
