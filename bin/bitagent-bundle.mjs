@@ -69,6 +69,7 @@ function readJson(file) {
 
 function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
+  if (code.includes('lock_digest')) return 'schema';
   if (code.includes('dependency') || code.includes('cycle') || code.includes('interface') || code.includes('role') || code.includes('source') || code.includes('commit')) return 'graph';
   if (code.includes('archive')) return 'archive';
   if (code.includes('policy') || code.includes('execution')) return 'policy';
@@ -85,6 +86,7 @@ function requireOption(options, name) {
 function runLockVerify(options) {
   const lock = validateLock(readJson(requireOption(options, 'file')));
   const lockDigest = digestLock(lock);
+  if (lock.digest !== undefined && lock.digest !== lockDigest) throw Object.assign(new Error('embedded lock digest does not match the canonical digest'), { code: 'lock_digest_mismatch' });
   process.stdout.write(`${JSON.stringify({ ok: true, form: lockForm, lockDigest, compositionId: lock.compositionId, picks: lock.picks.length })}\n`);
 }
 

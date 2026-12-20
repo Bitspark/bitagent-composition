@@ -82,6 +82,11 @@ test('strict validators reject unknown fields and malformed digests', () => {
   assert.throws(() => validateBundleResult(result), /digest/i);
 });
 
+test('legacy lock and result forms are not accepted as Phase 1 forms', () => {
+  assert.throws(() => validateLock({ schema: 'bitagent-composition/lock', version: 1, product: 'old', picks: {} }), /unknown|bitagent\.composition\.lock\/1/);
+  assert.throws(() => validateBundleResult({ schema: 'bitagent-composition/result', version: 1 }), /unknown|bitagent\.composition\.bundle-result\/1/);
+});
+
 test('constructors create validated versioned records', () => {
   const lock = createLock(validLock());
   assert.equal(lock.form, 'bitagent.composition.lock/1');
