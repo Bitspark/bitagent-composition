@@ -41,6 +41,7 @@
     },
     "pick": {
       "type": "object", "additionalProperties": false, "required": ["id", "role", "kind", "exclusive", "source"],
+      "allOf": [{ "if": { "properties": { "kind": { "const": "interface" } } }, "then": { "required": ["version"] } }],
       "properties": {
         "id": { "type": "string", "minLength": 1 }, "role": { "type": "string", "minLength": 1 }, "version": { "type": "string", "minLength": 1 }, "exclusive": { "type": "boolean" },
         "kind": { "enum": ["interface", "implementation", "harness", "declaration", "runner", "tool", "data", "artifact"] },
