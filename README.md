@@ -12,7 +12,7 @@ The current target surface uses these versioned forms.
 - `bitagent.composition.bundle-result/1`
 - `bitagent.composition.audit-report/1`
 
-Locks select immutable Git commits or artifact digests. Picks declare roles, kinds, interface claims, dependencies, build profiles, and outputs. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
+Locks select immutable Git commits or artifact digests. Picks declare roles, kinds (including `runtime` for lifecycle providers), interface claims, dependencies, build profiles, and outputs. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
 
 The pure library validates every Phase 1 form, plans an acyclic dependency graph, checks selected interface claims, and constructs validated records. It does not fetch repositories, execute package scripts, write archives, or run candidate code. Those effects belong to later adapters behind explicit interfaces.
 
@@ -42,7 +42,7 @@ The pure Phase 1 CLI is `bitagent-bundle`.
 ```text
 node bin/bitagent-bundle.mjs lock verify --file lock.json
 node bin/bitagent-bundle.mjs plan --options request.json
-node bin/bitagent-bundle.mjs verify --manifest manifest.json --result result.json
+node bin/bitagent-bundle.mjs verify --manifest manifest.json --result result.json --request request.json
 node bin/bitagent-bundle.mjs inspect --manifest manifest.json
 node bin/bitagent-bundle.mjs audit --config audit.json
 ```

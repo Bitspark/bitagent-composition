@@ -44,7 +44,7 @@
       "allOf": [{ "if": { "properties": { "kind": { "const": "interface" } } }, "then": { "required": ["version"] } }],
       "properties": {
         "id": { "type": "string", "minLength": 1 }, "role": { "type": "string", "minLength": 1 }, "version": { "type": "string", "minLength": 1 }, "exclusive": { "type": "boolean" },
-        "kind": { "enum": ["interface", "implementation", "harness", "declaration", "runner", "tool", "data", "artifact"] },
+        "kind": { "enum": ["interface", "implementation", "harness", "declaration", "runner", "runtime", "tool", "data", "artifact"] },
         "source": { "oneOf": [{ "$ref": "#/$defs/gitSource" }, { "$ref": "#/$defs/artifactSource" }] },
         "fulfils": { "type": "array", "items": { "$ref": "#/$defs/interfaceRequirement" }, "uniqueItems": true },
         "dependsOn": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },

@@ -11,13 +11,25 @@ Unicode UTF-16 code-unit order, and set-like `dependsOn`, `fulfils`, and
 role is exclusive. Interface picks declare a version, and every claim must
 match both that version and its contract commit when one is supplied.
 
+The request digest is `sha256:` over the validated request's canonical JSON,
+including its normalized lock and all requested policies. A lock network policy
+is the upper bound. Request execution may narrow it from `required` to an
+allowlist or `off`, but it may not broaden `off` or an allowlist. An execution
+allowlist must be a subset of the lock allowlist. This makes the lock the
+authority for what the selected composition permits.
+
 ```text
 node bin/bitagent-bundle.mjs lock verify --file lock.json
 node bin/bitagent-bundle.mjs plan --options request.json
-node bin/bitagent-bundle.mjs verify --manifest manifest.json --result result.json
+node bin/bitagent-bundle.mjs verify --manifest manifest.json --result result.json --request request.json
 node bin/bitagent-bundle.mjs inspect --manifest manifest.json
 node bin/bitagent-bundle.mjs audit --config audit.json
 ```
+
+The declared typecheck runs TypeScript over `src/index.d.ts` and
+`src/phase1.d.ts`, then performs JavaScript syntax checks on the executable
+modules. This keeps the public declaration files syntactically and
+structurally valid while the implementation remains JavaScript.
 
 Materialization, archive creation, sandboxing, and provider-runtime bundle
 opening are later phases. The CLI reports `compose` as unavailable instead of

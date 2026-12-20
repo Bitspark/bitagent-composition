@@ -7,6 +7,7 @@ import {
   parseJson,
   canonicalJson,
   digestLock,
+  digestBundleRequest,
   validateLock,
   validateBundleRequest,
   validateBundleManifest,
@@ -35,15 +36,20 @@ test('canonicalJson sorts object keys while preserving array order', () => {
   assert.equal(canonicalJson({ z: 1, a: { y: 2, b: 3 }, list: [2, 1] }), '{"a":{"b":3,"y":2},"list":[2,1],"z":1}');
 });
 
-test('lock normalization lowercases commits and sorts set-like arrays', () => {
+test('locks require lowercase commits and sort set-like arrays', () => {
   const lock = validLock();
   lock.picks[0].source.commit = lock.picks[0].source.commit.toUpperCase();
-  lock.picks[1].fulfils[0].contractCommit = lock.picks[1].fulfils[0].contractCommit.toUpperCase();
-  lock.picks[2].dependsOn.reverse();
-  const checked = validateLock(lock);
-  assert.equal(checked.picks[0].source.commit, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+  assert.throws(() => validateLock(lock), /lowercase|commit|source/i);
+  const sortedLock = validLock();
+  sortedLock.picks[2].dependsOn.reverse();
+  const checked = validateLock(sortedLock);
   assert.deepEqual(checked.picks[2].dependsOn, ['fixture-implementation', 'fixture-interface']);
-  assert.equal(checked.picks[1].fulfils[0].contractCommit, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+});
+
+test('runtime picks are accepted as a distinct non-interface kind', () => {
+  const lock = validLock();
+  lock.picks[2].kind = 'runtime';
+  assert.doesNotThrow(() => validateLock(lock));
 });
 
 test('set-like ordering does not alter the lock digest', () => {
@@ -104,6 +110,27 @@ test('versioned request, manifest, result, and audit fixtures validate', () => {
   assert.equal(validateBundleManifest(manifest).form, 'bitagent.composition.bundle/1');
   assert.equal(validateBundleResult(result).form, 'bitagent.composition.bundle-result/1');
   assert.equal(validateAuditReport(audit).form, 'bitagent.composition.audit-report/1');
+});
+
+test('request identity is canonical and lock policy is the network upper bound', () => {
+  const request = readFixture('valid-request.json');
+  const first = digestBundleRequest(request);
+  const reorderedInput = readFixture('valid-request.json');
+  const reordered = { execution: reorderedInput.execution, output: reorderedInput.output, lock: reorderedInput.lock, form: reorderedInput.form, verification: reorderedInput.verification, build: reorderedInput.build };
+  assert.equal(first, digestBundleRequest(reordered));
+
+  const forbidden = readFixture('valid-request.json');
+  forbidden.execution.network = 'allowlist';
+  forbidden.execution.allowedHosts = ['registry.example'];
+  assert.throws(() => validateBundleRequest(forbidden), /broader|lock policy|allowlist/i);
+
+  const scoped = readFixture('valid-request.json');
+  scoped.lock.policy = { network: 'allowlist', allowedHosts: ['registry.example', 'git.example'] };
+  scoped.execution.network = 'allowlist';
+  scoped.execution.allowedHosts = ['git.example'];
+  assert.doesNotThrow(() => validateBundleRequest(scoped));
+  scoped.execution.allowedHosts = ['outside.example'];
+  assert.throws(() => validateBundleRequest(scoped), /outside|allowlist/i);
 });
 
 test('strict validators reject unknown fields and malformed digests', () => {

@@ -7,9 +7,9 @@ export const bundleResultForm = 'bitagent.composition.bundle-result/1';
 export const auditReportForm = 'bitagent.composition.audit-report/1';
 export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm });
 
-const SHA1 = /^[0-9a-f]{40}$/i;
+const SHA1 = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const KINDS = new Set(['interface', 'implementation', 'harness', 'declaration', 'runner', 'tool', 'data', 'artifact']);
+const KINDS = new Set(['interface', 'implementation', 'harness', 'declaration', 'runner', 'runtime', 'tool', 'data', 'artifact']);
 const OUTPUT_KINDS = new Set(['runtime', 'source', 'metadata', 'evidence']);
 const MODES = new Set(['runtime', 'source', 'runtime-and-source']);
 const RESULT_STATUSES = new Set(['succeeded', 'failed']);
@@ -33,7 +33,7 @@ const text = (value, path) => { if (typeof value !== 'string' || value.trim() ==
 const integer = (value, path, min = 0) => { if (!Number.isInteger(value) || value < min) fail('schema_invalid', `must be an integer >= ${min}`, path); return value; };
 const unknown = (value, allowed, path) => { for (const key of Object.keys(value)) if (!allowed.has(key)) fail('unknown_field', `unknown field ${key}`, `${path}.${key}`); };
 const digest = (value, path) => { if (typeof value !== 'string' || !DIGEST.test(value)) fail('digest_invalid', 'must be a sha256: digest', path); return value; };
-const sha1 = (value, path) => { if (typeof value !== 'string' || !SHA1.test(value)) fail('source_invalid', 'must be a full 40-character commit', path); return value.toLowerCase(); };
+const sha1 = (value, path) => { if (typeof value !== 'string' || !SHA1.test(value)) fail('source_invalid', 'must be a full 40-character lowercase commit', path); return value; };
 const safePath = (value, path) => {
   text(value, path);
   if (value.includes('\0') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/') || value.startsWith('\\') || value.split(/[\\/]+/).includes('..')) fail('unsafe_output_path', 'must be a relative path without traversal', path);
@@ -226,10 +226,21 @@ function validateBundleOutput(value, path) {
 function validateBuild(value, path) { const build = record(value, path); unknown(build, new Set(['installDependencies', 'runTests', 'failOnTestFailure', 'cleanCheckout', 'cachePolicy', 'sourceDateEpoch']), path); for (const key of ['installDependencies', 'runTests', 'failOnTestFailure', 'cleanCheckout']) if (typeof build[key] !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.${key}`); if (!['disabled', 'read-only', 'read-write'].includes(build.cachePolicy)) fail('policy_invalid', 'unknown cache policy', `${path}.cachePolicy`); if (hasOwn(build, 'sourceDateEpoch')) integer(build.sourceDateEpoch, `${path}.sourceDateEpoch`); return build; }
 function validateVerification(value, path) { const verification = record(value, path); unknown(verification, new Set(['verifyGitCommit', 'verifyTreeDigest', 'verifyInterfaceClaims', 'reopenArchive', 'maxArchiveBytes']), path); for (const key of ['verifyGitCommit', 'verifyTreeDigest', 'verifyInterfaceClaims', 'reopenArchive']) if (typeof verification[key] !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.${key}`); if (hasOwn(verification, 'maxArchiveBytes')) integer(verification.maxArchiveBytes, `${path}.maxArchiveBytes`, 1); return verification; }
 function validateExecution(value, path) { const execution = record(value, path); unknown(execution, new Set(['workDirectory', 'network', 'allowedHosts', 'timeoutMs', 'environment']), path); if (hasOwn(execution, 'workDirectory')) text(execution.workDirectory, `${path}.workDirectory`); if (!['off', 'allowlist', 'required'].includes(execution.network)) fail('policy_invalid', 'invalid network policy', `${path}.network`); const result = { ...execution }; if (hasOwn(execution, 'allowedHosts')) { array(execution.allowedHosts, `${path}.allowedHosts`); uniqueStrings(execution.allowedHosts, `${path}.allowedHosts`); result.allowedHosts = sortSet(execution.allowedHosts); } if (hasOwn(execution, 'timeoutMs')) integer(execution.timeoutMs, `${path}.timeoutMs`, 1); if (hasOwn(execution, 'environment')) { const environment = record(execution.environment, `${path}.environment`); for (const [key, value] of Object.entries(environment)) if (typeof value !== 'string') fail('schema_invalid', 'environment values must be strings', `${path}.environment.${key}`); } if (execution.network === 'allowlist' && (!Array.isArray(execution.allowedHosts) || execution.allowedHosts.length === 0)) fail('policy_invalid', 'allowlist requires allowedHosts', `${path}.allowedHosts`); return result; }
+function validateNetworkCompatibility(policy, execution) {
+  if (!policy || !execution) return;
+  const rank = { off: 0, allowlist: 1, required: 2 };
+  if (rank[execution.network] > rank[policy.network]) fail('policy_invalid', 'execution network policy is broader than the lock policy', 'request.execution.network');
+  if (policy.network === 'allowlist' && execution.network === 'allowlist') {
+    const permitted = new Set(policy.allowedHosts ?? []);
+    for (const host of execution.allowedHosts ?? []) if (!permitted.has(host)) fail('policy_invalid', `execution host ${host} is outside the lock allowlist`, 'request.execution.allowedHosts');
+  }
+}
 
 export function validateBundleRequest(value) {
-  const request = record(value, 'request'); unknown(request, new Set(['form', 'lock', 'expectedLockDigest', 'profile', 'output', 'build', 'verification', 'execution']), 'request'); if (request.form !== bundleRequestForm) fail('schema_invalid', `must be ${bundleRequestForm}`, 'request.form'); const checkedLock = validateLock(request.lock); const lockDigest = digestLock(checkedLock); if (hasOwn(request, 'expectedLockDigest')) digest(request.expectedLockDigest, 'request.expectedLockDigest'); if (request.expectedLockDigest && request.expectedLockDigest !== lockDigest) fail('lock_digest_mismatch', 'does not match the canonical lock digest', 'request.expectedLockDigest'); if (hasOwn(request, 'profile')) text(request.profile, 'request.profile'); validateBundleOutput(request.output, 'request.output'); if (hasOwn(request, 'build')) validateBuild(request.build, 'request.build'); if (hasOwn(request, 'verification')) validateVerification(request.verification, 'request.verification'); if (hasOwn(request, 'execution')) validateExecution(request.execution, 'request.execution'); return { ...request, lock: checkedLock };
+  const request = record(value, 'request'); unknown(request, new Set(['form', 'lock', 'expectedLockDigest', 'profile', 'output', 'build', 'verification', 'execution']), 'request'); if (request.form !== bundleRequestForm) fail('schema_invalid', `must be ${bundleRequestForm}`, 'request.form'); const checkedLock = validateLock(request.lock); const lockDigest = digestLock(checkedLock); if (hasOwn(request, 'expectedLockDigest')) digest(request.expectedLockDigest, 'request.expectedLockDigest'); if (request.expectedLockDigest && request.expectedLockDigest !== lockDigest) fail('lock_digest_mismatch', 'does not match the canonical lock digest', 'request.expectedLockDigest'); if (hasOwn(request, 'profile')) text(request.profile, 'request.profile'); validateBundleOutput(request.output, 'request.output'); if (hasOwn(request, 'build')) validateBuild(request.build, 'request.build'); if (hasOwn(request, 'verification')) validateVerification(request.verification, 'request.verification'); const execution = hasOwn(request, 'execution') ? validateExecution(request.execution, 'request.execution') : undefined; validateNetworkCompatibility(checkedLock.policy, execution); return { ...request, lock: checkedLock, ...(execution === undefined ? {} : { execution }) };
 }
+
+export function digestBundleRequest(request) { const checked = validateBundleRequest(request); return `sha256:${createHash('sha256').update(canonicalJson(checked), 'utf8').digest('hex')}`; }
 export function createBundleRequest(input = {}) { return validateBundleRequest({ ...input, form: input.form ?? bundleRequestForm }); }
 
 function validateTool(value, path) { const tool = record(value, path); unknown(tool, new Set(['repository', 'commit', 'version']), path); text(tool.repository, `${path}.repository`); sha1(tool.commit, `${path}.commit`); text(tool.version, `${path}.version`); return tool; }

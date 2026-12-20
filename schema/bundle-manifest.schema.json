@@ -12,7 +12,7 @@
     "reproducibility": { "$ref": "#/$defs/reproducibility" }
   },
   "$defs": {
-    "sha1": { "type": "string", "pattern": "^[0-9a-fA-F]{40}$" }, "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "sha1": { "type": "string", "pattern": "^[0-9a-f]{40}$" }, "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "tool": { "type": "object", "additionalProperties": false, "required": ["repository", "commit", "version"], "properties": { "repository": { "type": "string", "minLength": 1 }, "commit": { "$ref": "#/$defs/sha1" }, "version": { "type": "string", "minLength": 1 } } },
     "component": {
       "type": "object", "additionalProperties": false, "required": ["pickId", "role", "kind", "outputRoots"],

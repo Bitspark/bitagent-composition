@@ -1,6 +1,6 @@
 export type Sha1 = string;
 export type Sha256 = `sha256:${string}`;
-export type PickKind = 'interface' | 'implementation' | 'harness' | 'declaration' | 'runner' | 'tool' | 'data' | 'artifact';
+export type PickKind = 'interface' | 'implementation' | 'harness' | 'declaration' | 'runner' | 'runtime' | 'tool' | 'data' | 'artifact';
 export type BundleMode = 'runtime' | 'source' | 'runtime-and-source';
 
 export interface GitSource { type: 'git'; repository: string; url: string; commit: Sha1; treeDigest?: Sha256; subdirectory?: string }
@@ -48,6 +48,8 @@ export function validateLock(value: unknown): CompositionLock;
 export function digestLock(lock: CompositionLock): Sha256;
 export function createLock(input: Omit<CompositionLock, 'form' | 'digest'> & Partial<Pick<CompositionLock, 'form'>>): CompositionLock;
 export function validateBundleRequest(value: unknown): BundleRequest;
+/** Computes the canonical request identity used by bundle results. */
+export function digestBundleRequest(request: BundleRequest): Sha256;
 export function createBundleRequest(input: Omit<BundleRequest, 'form'> & Partial<Pick<BundleRequest, 'form'>>): BundleRequest;
 export function validateBundleManifest(value: unknown): BundleManifest;
 export function createBundleManifest(input: Omit<BundleManifest, 'form'> & Partial<Pick<BundleManifest, 'form'>>): BundleManifest;

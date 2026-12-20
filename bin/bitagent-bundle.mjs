@@ -6,6 +6,7 @@ import {
   bundleManifestForm,
   bundleRequestForm,
   bundleResultForm,
+  digestBundleRequest,
   digestLock,
   lockForm,
   parseJson,
@@ -31,7 +32,7 @@ const usage = `Usage:
   bitagent-bundle lock verify --file lock.json
   bitagent-bundle plan --options options.json
   bitagent-bundle compose --options options.json
-  bitagent-bundle verify --manifest manifest.json [--result result.json]
+  bitagent-bundle verify --manifest manifest.json [--result result.json] [--request request.json]
   bitagent-bundle inspect --manifest manifest.json
   bitagent-bundle audit --config audit.json`;
 
@@ -110,10 +111,12 @@ function runVerify(options) {
   const manifest = validateBundleManifest(readJson(requireOption(options, 'manifest')));
   const resultFile = options.result;
   const result = resultFile === undefined ? undefined : validateBundleResult(readJson(resultFile));
+  const request = options.request === undefined ? undefined : validateBundleRequest(readJson(options.request));
   const output = { ok: true, form: bundleManifestForm, bundleId: manifest.bundleId, lockDigest: manifest.lockDigest, files: manifest.files.length, components: manifest.components.length };
   if (result !== undefined) {
     if (result.lockDigest !== manifest.lockDigest) throw Object.assign(new Error('bundle result lockDigest does not match manifest lockDigest'), { code: 'identity_mismatch' });
     if (result.compositionId !== manifest.compositionId) throw Object.assign(new Error('bundle result compositionId does not match manifest compositionId'), { code: 'identity_mismatch' });
+    if (request !== undefined && result.requestDigest !== digestBundleRequest(request)) throw Object.assign(new Error('bundle result requestDigest does not match request'), { code: 'identity_mismatch' });
     output.result = { form: bundleResultForm, resultId: result.resultId, status: result.status };
   }
   process.stdout.write(`${JSON.stringify(output)}\n`);
