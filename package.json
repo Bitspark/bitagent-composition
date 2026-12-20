@@ -1,19 +1,15 @@
 {
-  "name": "bitagent-composition",
+  "name": "@bitspark/bitagent-composition",
   "version": "0.1.0",
   "description": "A generic lock-driven composition seam for Bitagent products.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "exports": {
     ".": {
       "types": "./src/index.d.ts",
       "import": "./src/index.mjs"
-    },
-    "./phase1": {
-      "types": "./src/phase1.d.ts",
-      "import": "./src/phase1.mjs"
     },
     "./schema/lock": "./schema/composition-lock.schema.json",
     "./schema/bundle-request": "./schema/bundle-request.schema.json",
@@ -34,9 +30,6 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "typecheck": "node --check src/index.mjs && node --check src/phase1.mjs && node --check bin/bitagent-bundle.mjs"
-  },
-  "dependencies": {
-    "@bitspark/bitagent-provider-runtime": "git+https://github.com/Bitspark/bitagent-provider-runtime.git#94a19caa29b213a29374f501802db33397c01f8a"
   },
   "license": "MIT"
 }

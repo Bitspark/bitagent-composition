@@ -7,7 +7,7 @@ export interface GitSource { type: 'git'; repository: string; url: string; commi
 export interface ArtifactSource { type: 'artifact'; uri: string; digest: Sha256; mediaType: string }
 export interface InterfaceRequirement { interface: string; version: string; contractCommit?: Sha1 }
 export interface OutputSelection { name: string; path: string; required?: boolean; kind?: 'runtime' | 'source' | 'metadata' | 'evidence' }
-export interface CompositionPick { id: string; role: string; kind: PickKind; source: GitSource | ArtifactSource; fulfils?: readonly InterfaceRequirement[]; dependsOn?: readonly string[]; buildProfile?: string; outputs?: readonly OutputSelection[] }
+export interface CompositionPick { id: string; role: string; kind: PickKind; version?: string; exclusive: boolean; source: GitSource | ArtifactSource; fulfils?: readonly InterfaceRequirement[]; dependsOn?: readonly string[]; buildProfile?: string; outputs?: readonly OutputSelection[] }
 export interface LockInput { name: string; digest: Sha256; mediaType: string }
 export interface LockPolicy { network: 'off' | 'allowlist' | 'required'; allowedHosts?: readonly string[]; limits?: Readonly<Record<string, number>> }
 export interface CompositionLock { form: 'bitagent.composition.lock/1'; compositionId: string; family: string; product: string; profile?: string; picks: readonly CompositionPick[]; inputs?: readonly LockInput[]; policy?: LockPolicy; digest?: Sha256 }
@@ -15,7 +15,7 @@ export interface CompositionLock { form: 'bitagent.composition.lock/1'; composit
 export interface BundleOutputOptions { archivePath: string; format: 'zip'; mode: BundleMode; includeEvidence: boolean; includeTestReports: boolean; rootDirectory: string }
 export interface BundleBuildOptions { installDependencies: boolean; runTests: boolean; failOnTestFailure: boolean; cleanCheckout: boolean; cachePolicy: 'disabled' | 'read-only' | 'read-write'; sourceDateEpoch?: number }
 export interface BundleVerificationOptions { verifyGitCommit: boolean; verifyTreeDigest: boolean; verifyInterfaceClaims: boolean; reopenArchive: boolean; maxArchiveBytes?: number }
-export interface BundleExecutionOptions { workDirectory?: string; network: 'disabled' | 'allowlist' | 'required'; networkAllowlist?: readonly string[]; timeoutMs?: number; environment?: Readonly<Record<string, string>> }
+export interface BundleExecutionOptions { workDirectory?: string; network: 'off' | 'allowlist' | 'required'; allowedHosts?: readonly string[]; timeoutMs?: number; environment?: Readonly<Record<string, string>> }
 export interface BundleRequest { form: 'bitagent.composition.bundle-request/1'; lock: CompositionLock; expectedLockDigest?: Sha256; profile?: string; output: BundleOutputOptions; build?: BundleBuildOptions; verification?: BundleVerificationOptions; execution?: BundleExecutionOptions }
 
 export interface BundleTool { repository: string; commit: Sha1; version: string }

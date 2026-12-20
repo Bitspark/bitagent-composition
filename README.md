@@ -25,7 +25,7 @@ import {
   planComposition,
   validateBundleRequest,
   validateLock,
-} from '@bitspark/bitagent-composition/phase1';
+} from '@bitspark/bitagent-composition';
 
 const lock = validateLock(parseJson(lockText, 'lock.json'));
 const digest = digestLock(lock);
@@ -33,7 +33,7 @@ const plan = planComposition(lock);
 const request = validateBundleRequest(requestObject);
 ```
 
-`src/index.mjs` re-exports the Phase 1 surface and retains `runWithProvider` for the provider-runtime lifecycle handoff. The old permissive lock and per-case result forms are not accepted as the new bundle forms.
+`src/index.mjs` is the pure composition surface. Provider lifecycle helpers belong to `bitagent-provider-runtime` and are intentionally not a dependency of this package. The old permissive lock and per-case result forms are not accepted as the new bundle forms. Main runs still use their existing forms. Migration to these versioned forms is a later integration step.
 
 ## CLI
 

@@ -11,6 +11,8 @@
         "id": "fixture-interface",
         "role": "fixture-interface",
         "kind": "interface",
+        "version": "1.0.0",
+        "exclusive": true,
         "source": {
           "type": "git",
           "repository": "Bitspark/fixture-interface",
@@ -22,6 +24,7 @@
         "id": "fixture-implementation",
         "role": "fixture-implementation",
         "kind": "implementation",
+        "exclusive": true,
         "source": {
           "type": "git",
           "repository": "Bitspark/fixture-implementation",
@@ -52,6 +55,7 @@
         "id": "fixture-harness",
         "role": "fixture-harness",
         "kind": "harness",
+        "exclusive": true,
         "source": {
           "type": "git",
           "repository": "Bitspark/fixture-harness",
@@ -103,7 +107,7 @@
     "maxArchiveBytes": 1048576
   },
   "execution": {
-    "network": "disabled",
+    "network": "off",
     "timeoutMs": 1000,
     "environment": {}
   }

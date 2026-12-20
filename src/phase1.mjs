@@ -33,7 +33,7 @@ const text = (value, path) => { if (typeof value !== 'string' || value.trim() ==
 const integer = (value, path, min = 0) => { if (!Number.isInteger(value) || value < min) fail('schema_invalid', `must be an integer >= ${min}`, path); return value; };
 const unknown = (value, allowed, path) => { for (const key of Object.keys(value)) if (!allowed.has(key)) fail('unknown_field', `unknown field ${key}`, `${path}.${key}`); };
 const digest = (value, path) => { if (typeof value !== 'string' || !DIGEST.test(value)) fail('digest_invalid', 'must be a sha256: digest', path); return value; };
-const sha1 = (value, path) => { if (typeof value !== 'string' || !SHA1.test(value)) fail('source_invalid', 'must be a full 40-character commit', path); return value; };
+const sha1 = (value, path) => { if (typeof value !== 'string' || !SHA1.test(value)) fail('source_invalid', 'must be a full 40-character commit', path); return value.toLowerCase(); };
 const safePath = (value, path) => {
   text(value, path);
   if (value.includes('\0') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/') || value.startsWith('\\') || value.split(/[\\/]+/).includes('..')) fail('unsafe_output_path', 'must be a relative path without traversal', path);
@@ -44,6 +44,18 @@ const uniqueStrings = (values, path) => {
   const seen = new Set();
   values.forEach((value, index) => { text(value, `${path}[${index}]`); if (seen.has(value)) fail('duplicate_entry', `duplicate value ${value}`, `${path}[${index}]`); seen.add(value); });
 };
+
+// Canonical ordering uses Unicode UTF-16 code-unit order. Set-like arrays are
+// normalized before hashing, while ordered arrays such as picks retain order.
+const compareCodeUnits = (left, right) => {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = left.charCodeAt(index) - right.charCodeAt(index);
+    if (difference !== 0) return difference;
+  }
+  return left.length - right.length;
+};
+const sortSet = (values) => [...values].sort((left, right) => compareCodeUnits(canonicalJson(left), canonicalJson(right)));
 
 // JSON.parse discards duplicate keys. This scanner rejects them before parsing.
 function scanJson(source, name) {
@@ -103,7 +115,7 @@ export function canonicalJson(value) {
   if (typeof value === 'number') { if (!Number.isFinite(value)) fail('schema_invalid', 'canonical values require finite numbers'); return JSON.stringify(value); }
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (isRecord(value)) {
-    const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort();
+    const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort(compareCodeUnits);
     return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
   }
   fail('schema_invalid', `canonical values cannot contain ${typeof value}`);
@@ -113,10 +125,10 @@ function validateSource(value, path) {
   const source = record(value, path);
   if (source.type === 'git') {
     unknown(source, new Set(['type', 'repository', 'url', 'commit', 'treeDigest', 'subdirectory']), path);
-    text(source.repository, `${path}.repository`); text(source.url, `${path}.url`); sha1(source.commit, `${path}.commit`);
+    text(source.repository, `${path}.repository`); text(source.url, `${path}.url`); const commit = sha1(source.commit, `${path}.commit`);
     if (hasOwn(source, 'treeDigest')) digest(source.treeDigest, `${path}.treeDigest`);
     if (hasOwn(source, 'subdirectory')) safePath(source.subdirectory, `${path}.subdirectory`);
-    return source;
+    return { ...source, commit };
   }
   if (source.type === 'artifact') {
     unknown(source, new Set(['type', 'uri', 'digest', 'mediaType']), path);
@@ -137,51 +149,75 @@ function validateOutput(value, path) {
 function validateRequirement(value, path) {
   const requirement = record(value, path);
   unknown(requirement, new Set(['interface', 'version', 'contractCommit']), path); text(requirement.interface, `${path}.interface`); text(requirement.version, `${path}.version`);
-  if (hasOwn(requirement, 'contractCommit')) sha1(requirement.contractCommit, `${path}.contractCommit`);
-  return requirement;
+  const result = { ...requirement };
+  if (hasOwn(requirement, 'contractCommit')) result.contractCommit = sha1(requirement.contractCommit, `${path}.contractCommit`);
+  return result;
 }
 
 function validatePick(value, path) {
   const pick = record(value, path);
-  unknown(pick, new Set(['id', 'role', 'kind', 'source', 'fulfils', 'dependsOn', 'buildProfile', 'outputs']), path);
-  text(pick.id, `${path}.id`); text(pick.role, `${path}.role`); if (!KINDS.has(pick.kind)) fail('schema_invalid', 'unknown pick kind', `${path}.kind`); validateSource(pick.source, `${path}.source`);
-  if (hasOwn(pick, 'fulfils')) { array(pick.fulfils, `${path}.fulfils`).forEach((value, index) => validateRequirement(value, `${path}.fulfils[${index}]`)); }
-  if (hasOwn(pick, 'dependsOn')) { array(pick.dependsOn, `${path}.dependsOn`); uniqueStrings(pick.dependsOn, `${path}.dependsOn`); }
+  unknown(pick, new Set(['id', 'role', 'kind', 'version', 'exclusive', 'source', 'fulfils', 'dependsOn', 'buildProfile', 'outputs']), path);
+  text(pick.id, `${path}.id`); text(pick.role, `${path}.role`); if (!KINDS.has(pick.kind)) fail('schema_invalid', 'unknown pick kind', `${path}.kind`); if (pick.kind === 'interface' || hasOwn(pick, 'version')) text(pick.version, `${path}.version`); if (typeof pick.exclusive !== 'boolean') fail('schema_invalid', 'must be a boolean', `${path}.exclusive`); const source = validateSource(pick.source, `${path}.source`);
+  const result = { ...pick, source };
+  if (hasOwn(pick, 'fulfils')) { const fulfils = array(pick.fulfils, `${path}.fulfils`).map((value, index) => validateRequirement(value, `${path}.fulfils[${index}]`)); result.fulfils = sortSet(fulfils); }
+  if (hasOwn(pick, 'dependsOn')) { array(pick.dependsOn, `${path}.dependsOn`); uniqueStrings(pick.dependsOn, `${path}.dependsOn`); result.dependsOn = sortSet(pick.dependsOn); }
   if (hasOwn(pick, 'buildProfile')) text(pick.buildProfile, `${path}.buildProfile`);
   if (hasOwn(pick, 'outputs')) {
     const names = new Set(); array(pick.outputs, `${path}.outputs`).forEach((value, index) => { const output = validateOutput(value, `${path}.outputs[${index}]`); if (names.has(output.name)) fail('duplicate_entry', `duplicate output ${output.name}`, `${path}.outputs[${index}].name`); names.add(output.name); });
   }
-  return pick;
+  return result;
 }
 
 function validatePolicy(value, path) {
   const policy = record(value, path); unknown(policy, new Set(['network', 'allowedHosts', 'limits']), path);
   if (!['off', 'allowlist', 'required'].includes(policy.network)) fail('policy_invalid', 'network must be off, allowlist, or required', `${path}.network`);
-  if (hasOwn(policy, 'allowedHosts')) { array(policy.allowedHosts, `${path}.allowedHosts`); uniqueStrings(policy.allowedHosts, `${path}.allowedHosts`); }
+  const result = { ...policy };
+  if (hasOwn(policy, 'allowedHosts')) { array(policy.allowedHosts, `${path}.allowedHosts`); uniqueStrings(policy.allowedHosts, `${path}.allowedHosts`); result.allowedHosts = sortSet(policy.allowedHosts); }
   if (hasOwn(policy, 'limits')) { const limits = record(policy.limits, `${path}.limits`); for (const [key, value] of Object.entries(limits)) if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) fail('policy_invalid', 'limit must be a finite non-negative number', `${path}.limits.${key}`); }
   if (policy.network === 'allowlist' && (!Array.isArray(policy.allowedHosts) || policy.allowedHosts.length === 0)) fail('policy_invalid', 'allowlist requires allowedHosts', `${path}.allowedHosts`);
-  return policy;
+  return result;
 }
 
-export function validateLock(value) {
+function validateLockInternal(value, checkEmbeddedDigest) {
   const lock = record(value, 'lock'); unknown(lock, new Set(['form', 'compositionId', 'family', 'product', 'profile', 'picks', 'inputs', 'policy', 'digest']), 'lock');
   if (lock.form !== lockForm) fail('schema_invalid', `must be ${lockForm}`, 'lock.form'); text(lock.compositionId, 'lock.compositionId'); text(lock.family, 'lock.family'); text(lock.product, 'lock.product'); if (hasOwn(lock, 'profile')) text(lock.profile, 'lock.profile');
   const picks = array(lock.picks, 'lock.picks'); if (picks.length === 0) fail('schema_invalid', 'must contain at least one pick', 'lock.picks');
-  const ids = new Set(); const roles = new Set();
-  picks.forEach((value, index) => { const pick = validatePick(value, `lock.picks[${index}]`); if (ids.has(pick.id)) fail('duplicate_entry', `duplicate pick id ${pick.id}`, `lock.picks[${index}].id`); ids.add(pick.id); if (roles.has(pick.role)) fail('duplicate_entry', `duplicate exclusive role ${pick.role}`, `lock.picks[${index}].role`); roles.add(pick.role); });
-  if (hasOwn(lock, 'inputs')) { const names = new Set(); array(lock.inputs, 'lock.inputs').forEach((value, index) => { const input = record(value, `lock.inputs[${index}]`); unknown(input, new Set(['name', 'digest', 'mediaType']), `lock.inputs[${index}]`); text(input.name, `lock.inputs[${index}].name`); digest(input.digest, `lock.inputs[${index}].digest`); text(input.mediaType, `lock.inputs[${index}].mediaType`); if (names.has(input.name)) fail('duplicate_entry', `duplicate input ${input.name}`, `lock.inputs[${index}].name`); names.add(input.name); }); }
-  if (hasOwn(lock, 'policy')) validatePolicy(lock.policy, 'lock.policy'); if (hasOwn(lock, 'digest')) digest(lock.digest, 'lock.digest');
-  for (const pick of picks) for (const [index, requirement] of (pick.fulfils ?? []).entries()) {
-    const target = picks.find((candidate) => candidate.id === requirement.interface || candidate.role === requirement.interface);
-    if (!target) fail('interface_requirement_unsatisfied', `no selected interface named ${requirement.interface}`, `lock.picks.${pick.id}.fulfils[${index}]`);
-    if (requirement.contractCommit && target.source.type === 'git' && target.source.commit !== requirement.contractCommit) fail('interface_requirement_unsatisfied', `contract commit does not match ${requirement.interface}`, `lock.picks.${pick.id}.fulfils[${index}].contractCommit`);
+  const ids = new Set(); const roles = new Map();
+  const normalizedPicks = picks.map((value, index) => {
+    const pick = validatePick(value, `lock.picks[${index}]`);
+    if (ids.has(pick.id)) fail('duplicate_entry', `duplicate pick id ${pick.id}`, `lock.picks[${index}].id`); ids.add(pick.id);
+    if (roles.has(pick.role) && (roles.get(pick.role) || pick.exclusive)) fail('duplicate_entry', `duplicate exclusive role ${pick.role}`, `lock.picks[${index}].role`);
+    roles.set(pick.role, roles.get(pick.role) || pick.exclusive); return pick;
+  });
+  let normalizedInputs;
+  if (hasOwn(lock, 'inputs')) {
+    const names = new Set();
+    normalizedInputs = array(lock.inputs, 'lock.inputs').map((value, index) => {
+      const input = record(value, `lock.inputs[${index}]`); unknown(input, new Set(['name', 'digest', 'mediaType']), `lock.inputs[${index}]`); text(input.name, `lock.inputs[${index}].name`); digest(input.digest, `lock.inputs[${index}].digest`); text(input.mediaType, `lock.inputs[${index}].mediaType`);
+      if (names.has(input.name)) fail('duplicate_entry', `duplicate input ${input.name}`, `lock.inputs[${index}].name`); names.add(input.name); return input;
+    });
   }
-  return lock;
+  const normalizedPolicy = hasOwn(lock, 'policy') ? validatePolicy(lock.policy, 'lock.policy') : undefined;
+  const normalized = { ...lock, picks: normalizedPicks };
+  if (normalizedInputs !== undefined) normalized.inputs = normalizedInputs;
+  if (normalizedPolicy !== undefined) normalized.policy = normalizedPolicy;
+  if (hasOwn(lock, 'digest')) digest(lock.digest, 'lock.digest');
+  for (const pick of normalizedPicks) for (const [index, requirement] of (pick.fulfils ?? []).entries()) {
+    const target = normalizedPicks.find((candidate) => candidate.id === requirement.interface || candidate.role === requirement.interface);
+    if (!target) fail('interface_requirement_unsatisfied', `no selected interface named ${requirement.interface}`, `lock.picks.${pick.id}.fulfils[${index}]`);
+    if (target.kind !== 'interface') fail('interface_requirement_unsatisfied', `${requirement.interface} is not an interface pick`, `lock.picks.${pick.id}.fulfils[${index}].interface`);
+    if (target.version !== requirement.version) fail('interface_requirement_unsatisfied', `interface version does not match ${requirement.interface}`, `lock.picks.${pick.id}.fulfils[${index}].version`);
+    if (requirement.contractCommit && (target.source.type !== 'git' || target.source.commit !== requirement.contractCommit)) fail('interface_requirement_unsatisfied', `contract commit does not match ${requirement.interface}`, `lock.picks.${pick.id}.fulfils[${index}].contractCommit`);
+  }
+  if (checkEmbeddedDigest && hasOwn(normalized, 'digest') && normalized.digest !== digestLock(normalized)) fail('lock_digest_mismatch', 'does not match the canonical lock digest', 'lock.digest');
+  return normalized;
 }
 
+export function validateLock(value) { return validateLockInternal(value, true); }
+
 const withoutDigest = (lock) => { const copy = { ...lock }; delete copy.digest; return copy; };
-export function digestLock(lock) { const checked = validateLock(lock); return `sha256:${createHash('sha256').update(canonicalJson(withoutDigest(checked)), 'utf8').digest('hex')}`; }
-export function createLock(input = {}) { const lock = { ...input, form: input.form ?? lockForm }; delete lock.digest; return { ...lock, digest: digestLock(lock) }; }
+export function digestLock(lock) { const checked = validateLockInternal(lock, false); return `sha256:${createHash('sha256').update(canonicalJson(withoutDigest(checked)), 'utf8').digest('hex')}`; }
+export function createLock(input = {}) { const lock = { ...input, form: input.form ?? lockForm }; delete lock.digest; const checked = validateLockInternal(lock, false); return { ...checked, digest: digestLock(checked) }; }
 
 function validateBundleOutput(value, path) {
   const output = record(value, path); unknown(output, new Set(['archivePath', 'format', 'mode', 'includeEvidence', 'includeTestReports', 'rootDirectory']), path); text(output.archivePath, `${path}.archivePath`); if (output.archivePath.includes('\0')) fail('unsafe_output_path', 'cannot contain NUL', `${path}.archivePath`); if (output.format !== 'zip') fail('schema_invalid', 'format must be zip', `${path}.format`); if (!MODES.has(output.mode)) fail('schema_invalid', 'unknown bundle mode', `${path}.mode`); if (typeof output.includeEvidence !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.includeEvidence`); if (typeof output.includeTestReports !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.includeTestReports`); safePath(output.rootDirectory, `${path}.rootDirectory`); return output;
@@ -189,10 +225,10 @@ function validateBundleOutput(value, path) {
 
 function validateBuild(value, path) { const build = record(value, path); unknown(build, new Set(['installDependencies', 'runTests', 'failOnTestFailure', 'cleanCheckout', 'cachePolicy', 'sourceDateEpoch']), path); for (const key of ['installDependencies', 'runTests', 'failOnTestFailure', 'cleanCheckout']) if (typeof build[key] !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.${key}`); if (!['disabled', 'read-only', 'read-write'].includes(build.cachePolicy)) fail('policy_invalid', 'unknown cache policy', `${path}.cachePolicy`); if (hasOwn(build, 'sourceDateEpoch')) integer(build.sourceDateEpoch, `${path}.sourceDateEpoch`); return build; }
 function validateVerification(value, path) { const verification = record(value, path); unknown(verification, new Set(['verifyGitCommit', 'verifyTreeDigest', 'verifyInterfaceClaims', 'reopenArchive', 'maxArchiveBytes']), path); for (const key of ['verifyGitCommit', 'verifyTreeDigest', 'verifyInterfaceClaims', 'reopenArchive']) if (typeof verification[key] !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.${key}`); if (hasOwn(verification, 'maxArchiveBytes')) integer(verification.maxArchiveBytes, `${path}.maxArchiveBytes`, 1); return verification; }
-function validateExecution(value, path) { const execution = record(value, path); unknown(execution, new Set(['workDirectory', 'network', 'networkAllowlist', 'timeoutMs', 'environment']), path); if (hasOwn(execution, 'workDirectory')) text(execution.workDirectory, `${path}.workDirectory`); if (!['disabled', 'allowlist', 'required'].includes(execution.network)) fail('policy_invalid', 'invalid network policy', `${path}.network`); if (hasOwn(execution, 'networkAllowlist')) { array(execution.networkAllowlist, `${path}.networkAllowlist`); uniqueStrings(execution.networkAllowlist, `${path}.networkAllowlist`); } if (hasOwn(execution, 'timeoutMs')) integer(execution.timeoutMs, `${path}.timeoutMs`, 1); if (hasOwn(execution, 'environment')) { const environment = record(execution.environment, `${path}.environment`); for (const [key, value] of Object.entries(environment)) if (typeof value !== 'string') fail('schema_invalid', 'environment values must be strings', `${path}.environment.${key}`); } if (execution.network === 'allowlist' && (!Array.isArray(execution.networkAllowlist) || execution.networkAllowlist.length === 0)) fail('policy_invalid', 'allowlist requires networkAllowlist', `${path}.networkAllowlist`); return execution; }
+function validateExecution(value, path) { const execution = record(value, path); unknown(execution, new Set(['workDirectory', 'network', 'allowedHosts', 'timeoutMs', 'environment']), path); if (hasOwn(execution, 'workDirectory')) text(execution.workDirectory, `${path}.workDirectory`); if (!['off', 'allowlist', 'required'].includes(execution.network)) fail('policy_invalid', 'invalid network policy', `${path}.network`); const result = { ...execution }; if (hasOwn(execution, 'allowedHosts')) { array(execution.allowedHosts, `${path}.allowedHosts`); uniqueStrings(execution.allowedHosts, `${path}.allowedHosts`); result.allowedHosts = sortSet(execution.allowedHosts); } if (hasOwn(execution, 'timeoutMs')) integer(execution.timeoutMs, `${path}.timeoutMs`, 1); if (hasOwn(execution, 'environment')) { const environment = record(execution.environment, `${path}.environment`); for (const [key, value] of Object.entries(environment)) if (typeof value !== 'string') fail('schema_invalid', 'environment values must be strings', `${path}.environment.${key}`); } if (execution.network === 'allowlist' && (!Array.isArray(execution.allowedHosts) || execution.allowedHosts.length === 0)) fail('policy_invalid', 'allowlist requires allowedHosts', `${path}.allowedHosts`); return result; }
 
 export function validateBundleRequest(value) {
-  const request = record(value, 'request'); unknown(request, new Set(['form', 'lock', 'expectedLockDigest', 'profile', 'output', 'build', 'verification', 'execution']), 'request'); if (request.form !== bundleRequestForm) fail('schema_invalid', `must be ${bundleRequestForm}`, 'request.form'); validateLock(request.lock); const lockDigest = digestLock(request.lock); if (hasOwn(request.lock, 'digest') && request.lock.digest !== lockDigest) fail('lock_digest_mismatch', 'does not match the canonical lock digest', 'request.lock.digest'); if (hasOwn(request, 'expectedLockDigest')) digest(request.expectedLockDigest, 'request.expectedLockDigest'); if (request.expectedLockDigest && request.expectedLockDigest !== lockDigest) fail('lock_digest_mismatch', 'does not match the canonical lock digest', 'request.expectedLockDigest'); if (hasOwn(request, 'profile')) text(request.profile, 'request.profile'); validateBundleOutput(request.output, 'request.output'); if (hasOwn(request, 'build')) validateBuild(request.build, 'request.build'); if (hasOwn(request, 'verification')) validateVerification(request.verification, 'request.verification'); if (hasOwn(request, 'execution')) validateExecution(request.execution, 'request.execution'); return request;
+  const request = record(value, 'request'); unknown(request, new Set(['form', 'lock', 'expectedLockDigest', 'profile', 'output', 'build', 'verification', 'execution']), 'request'); if (request.form !== bundleRequestForm) fail('schema_invalid', `must be ${bundleRequestForm}`, 'request.form'); const checkedLock = validateLock(request.lock); const lockDigest = digestLock(checkedLock); if (hasOwn(request, 'expectedLockDigest')) digest(request.expectedLockDigest, 'request.expectedLockDigest'); if (request.expectedLockDigest && request.expectedLockDigest !== lockDigest) fail('lock_digest_mismatch', 'does not match the canonical lock digest', 'request.expectedLockDigest'); if (hasOwn(request, 'profile')) text(request.profile, 'request.profile'); validateBundleOutput(request.output, 'request.output'); if (hasOwn(request, 'build')) validateBuild(request.build, 'request.build'); if (hasOwn(request, 'verification')) validateVerification(request.verification, 'request.verification'); if (hasOwn(request, 'execution')) validateExecution(request.execution, 'request.execution'); return { ...request, lock: checkedLock };
 }
 export function createBundleRequest(input = {}) { return validateBundleRequest({ ...input, form: input.form ?? bundleRequestForm }); }
 

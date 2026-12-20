@@ -40,9 +40,9 @@
       "properties": { "name": { "type": "string", "minLength": 1 }, "path": { "$ref": "#/$defs/safePath" }, "required": { "type": "boolean" }, "kind": { "enum": ["runtime", "source", "metadata", "evidence"] } }
     },
     "pick": {
-      "type": "object", "additionalProperties": false, "required": ["id", "role", "kind", "source"],
+      "type": "object", "additionalProperties": false, "required": ["id", "role", "kind", "exclusive", "source"],
       "properties": {
-        "id": { "type": "string", "minLength": 1 }, "role": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 }, "role": { "type": "string", "minLength": 1 }, "version": { "type": "string", "minLength": 1 }, "exclusive": { "type": "boolean" },
         "kind": { "enum": ["interface", "implementation", "harness", "declaration", "runner", "tool", "data", "artifact"] },
         "source": { "oneOf": [{ "$ref": "#/$defs/gitSource" }, { "$ref": "#/$defs/artifactSource" }] },
         "fulfils": { "type": "array", "items": { "$ref": "#/$defs/interfaceRequirement" }, "uniqueItems": true },

@@ -36,8 +36,8 @@
     "execution": {
       "type": "object", "additionalProperties": false, "required": ["network"],
       "properties": {
-        "workDirectory": { "type": "string", "minLength": 1 }, "network": { "enum": ["disabled", "allowlist", "required"] },
-        "networkAllowlist": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "timeoutMs": { "type": "integer", "minimum": 1 },
+        "workDirectory": { "type": "string", "minLength": 1 }, "network": { "enum": ["off", "allowlist", "required"] },
+        "allowedHosts": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "timeoutMs": { "type": "integer", "minimum": 1 },
         "environment": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     }
