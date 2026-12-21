@@ -241,16 +241,32 @@ function lifecycleEnvironment(request) {
   return environment;
 }
 
+function quoteWindowsArgument(value) {
+  const text = String(value);
+  if (text !== '' && !/[\s"]/u.test(text)) return text;
+  return `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1')}"`;
+}
+
+function windowsCommandLine(argv) {
+  return argv.map((value) => quoteWindowsArgument(value)).join(' ');
+}
+
 function commandExecutable(argv) {
-  if (process.platform === 'win32' && argv[0] === 'npm') {
+  if (process.platform !== 'win32') return { file: argv[0], args: argv.slice(1) };
+  const command = String(argv[0]);
+  const extensions = path.extname(command) ? [''] : ['.com', '.exe', '.bat', '.cmd', ''];
+  const candidates = [];
+  if (path.isAbsolute(command) || command.includes('\\') || command.includes('/')) {
+    for (const extension of extensions) candidates.push(`${command}${extension}`);
+  } else {
     const pathValue = process.env.Path ?? process.env.PATH ?? '';
-    for (const directory of pathValue.split(path.delimiter).filter(Boolean)) {
-      const cli = path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js');
-      if (existsSync(cli)) return { file: process.execPath, args: [cli, ...argv.slice(1)] };
-    }
-    fail('build_command_unavailable', 'npm-cli.js was not found beside npm on PATH');
+    for (const directory of pathValue.split(path.delimiter).filter(Boolean)) for (const extension of extensions) candidates.push(path.join(directory, `${command}${extension}`));
   }
-  return { file: argv[0], args: argv.slice(1) };
+  const executable = candidates.find((candidate) => existsSync(candidate));
+  if (!executable) fail('build_command_unavailable', `command ${command} was not found on PATH`);
+  const extension = path.extname(executable).toLowerCase();
+  if (extension === '.cmd' || extension === '.bat') return { file: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', windowsCommandLine([executable, ...argv.slice(1)])] };
+  return { file: executable, args: argv.slice(1) };
 }
 
 function runTargetCommand({ pickId, targetName, target, command, workspace, request, facts }) {
