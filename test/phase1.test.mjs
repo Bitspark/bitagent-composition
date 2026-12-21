@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { contractFixturePath } from './contract-fixtures.mjs';
 import test from 'node:test';
 import {
   parseJson,
@@ -21,8 +22,7 @@ import {
   createAuditReport,
 } from '../src/phase1.mjs';
 
-const fixtureDirectory = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
-const readFixture = (name) => parseJson(readFileSync(path.join(fixtureDirectory, name), 'utf8'), name);
+const readFixture = (name) => parseJson(readFileSync(contractFixturePath(name), 'utf8'), name);
 
 function validLock() {
   return readFixture('valid-lock.json');

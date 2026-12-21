@@ -1,10 +1,12 @@
 # bitagent-composition
 
-`bitagent-composition` owns family-neutral composition contracts and pure planning. It does not contain store, SQL, kernel, runner, station, or benchmark policy.
+`bitagent-composition` implements family-neutral composition validation and pure planning. The versioned contracts live in `bitagent-composition-interface`. It does not contain store, SQL, kernel, runner, station, or benchmark policy.
 
 ## Phase 1 forms
 
-The current target surface uses these versioned forms.
+The versioned forms are owned by `@bitspark/bitagent-composition-interface`.
+This package implements their validation and planning. The contract home
+supplies the schemas and fixtures at one pinned commit.
 
 - `bitagent.composition.lock/1`
 - `bitagent.composition.bundle-request/1`
@@ -33,7 +35,11 @@ const plan = planComposition(lock);
 const request = validateBundleRequest(requestObject);
 ```
 
-`src/index.mjs` is the pure composition surface. Provider lifecycle helpers belong to `bitagent-provider-runtime` and are intentionally not a dependency of this package. The old permissive lock and per-case result forms are not accepted as the new bundle forms. Main runs still use their existing forms. Migration to these versioned forms is a later integration step.
+`src/index.mjs` is the pure composition surface. Provider lifecycle helpers
+belong to `bitagent-provider-runtime` and are intentionally not a dependency of
+this package. The old permissive lock and per-case result forms are not
+accepted as the new bundle forms. Main runs still use their existing forms.
+Migration to these versioned forms is a later integration step.
 
 ## CLI
 
@@ -56,7 +62,7 @@ Each successful command writes machine-readable JSON to stdout. Diagnostics go t
 - Harnesses own executable cases and correctness interpretation.
 - Provider runtime owns opening, holding, restoring, observing, and closing.
 - Runs repositories own concrete locks, results, reports, pages, and policy.
-- This repository owns generic composition forms, validation, dependency planning, and later bundle orchestration through injected adapters.
+- This repository owns generic composition validation, dependency planning, and later bundle orchestration through injected adapters. The contract home owns the generic forms.
 
 ## Validation
 

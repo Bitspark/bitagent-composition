@@ -3,12 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { contractFixturePath } from './contract-fixtures.mjs';
 import test from 'node:test';
 import { digestBundleRequest, parseJson } from '../src/phase1.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'bin', 'bitagent-bundle.mjs');
-const fixture = (name) => path.join(root, 'test', 'fixtures', name);
+const fixture = (name) => contractFixturePath(name);
 const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' });
 
 test('lock verify prints the canonical versioned digest', () => {

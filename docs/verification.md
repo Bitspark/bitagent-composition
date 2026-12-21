@@ -2,8 +2,9 @@
 # fetch sources, install dependencies, execute provider code, or write archives.
 
 The pure operations validate the versioned lock, bundle-request, bundle-manifest,
-bundle-result, and audit-report forms. Planning validates the pick dependency
-graph and interface claims without running package scripts.
+bundle-result, and audit-report forms from `bitagent-composition-interface`.
+Planning validates the pick dependency graph and interface claims without
+running package scripts.
 
 Lock identity is canonical. Git commits are lower-case, object keys use
 Unicode UTF-16 code-unit order, and set-like `dependsOn`, `fulfils`, and

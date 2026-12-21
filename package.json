@@ -10,12 +10,7 @@
     ".": {
       "types": "./src/index.d.ts",
       "import": "./src/index.mjs"
-    },
-    "./schema/lock": "./schema/composition-lock.schema.json",
-    "./schema/bundle-request": "./schema/bundle-request.schema.json",
-    "./schema/bundle-manifest": "./schema/bundle-manifest.schema.json",
-    "./schema/bundle-result": "./schema/bundle-result.schema.json",
-    "./schema/audit-report": "./schema/audit-report.schema.json"
+    }
   },
   "bin": {
     "bitagent-bundle": "./bin/bitagent-bundle.mjs"
@@ -23,7 +18,6 @@
   "files": [
     "src",
     "bin",
-    "schema",
     "README.md",
     "docs"
   ],
@@ -34,5 +28,8 @@
   "devDependencies": {
     "typescript": "7.0.2"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#6dcee3c22fd172c6d62de686a39ba2e14d2cac52"
+  }
 }
