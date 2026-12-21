@@ -15,11 +15,12 @@ identity, results, and manifests.
 
 ## Reproducibility modes
 
-The mode describes what can be reproduced from the bundle.
+The reproducibility mode is a semantic classification. It complements the
+wire-level output modes (`source`, `runtime`, and `runtime-and-source`).
 
-* `portable-source` contains the locked source blobs and deterministic archive
+* `portable-source` (the `source` output mode) contains the locked source blobs and deterministic archive
   metadata. It does not install dependencies, build, or run tests.
-* `host-runtime` contains outputs produced on the observed build host. The
+* `host-runtime` (the current `runtime` and `runtime-and-source` modes) contains outputs produced on the observed build host. The
   manifest records machine facts and limitations. Observing a host does not
   pin that host, so `environmentPinned` is true only when an executor and
   toolchain identity are explicitly fixed and verified.

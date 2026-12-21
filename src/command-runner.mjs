@@ -74,12 +74,14 @@ export function runCommand(commandValue, options = {}) {
   if (!Number.isSafeInteger(forceKillDelayMs) || forceKillDelayMs < 0) fail('command_options_invalid', 'forceKillDelayMs must be a non-negative safe integer');
   const signal = options.signal;
   if (signal !== undefined && (typeof signal !== 'object' || typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function')) fail('command_options_invalid', 'signal must be an AbortSignal');
+  if (options.env !== undefined && (options.env === null || typeof options.env !== 'object' || Array.isArray(options.env) || Object.entries(options.env).some(([name, value]) => typeof name !== 'string' || (value !== undefined && typeof value !== 'string')))) fail('command_options_invalid', 'env must map strings to strings or undefined');
   const env = options.env === undefined ? process.env : { ...process.env, ...options.env };
   const startedAt = Date.now();
   const file = command[0];
   const args = command.slice(1);
   const detached = options.detached ?? process.platform !== 'win32';
   const windowsHide = options.windowsHide ?? true;
+  if (typeof detached !== 'boolean' || typeof windowsHide !== 'boolean') fail('command_options_invalid', 'detached and windowsHide must be booleans');
 
   if (signal?.aborted) {
     return Promise.resolve({
