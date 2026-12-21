@@ -154,6 +154,10 @@ export function runCommand(commandValue, options = {}) {
       return;
     }
     signal?.addEventListener('abort', abort, { once: true });
+    // The signal may have aborted between the preflight check and listener
+    // registration. Re-check after attaching so that a child cannot outlive
+    // a caller cancellation that won the race with spawn().
+    if (signal?.aborted) abort();
     if (timeoutMs !== undefined && timeoutMs > 0) timeout = setTimeout(timeoutHandler, timeoutMs);
     else if (timeoutMs === 0) timeoutHandler();
     child.stdout?.on('data', (chunk) => {
