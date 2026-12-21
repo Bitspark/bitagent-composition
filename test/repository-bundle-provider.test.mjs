@@ -6,8 +6,10 @@ import {
   createRepositoryBundleProvider,
   repositoryArtifactKind,
   repositoryBundleKind,
+  repositoryBundleContract,
   repositoryManifestKind,
 } from '../src/repository-bundle-provider.mjs';
+import { validateDataPackContract } from '../src/phase1.mjs';
 
 const pack = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
 
@@ -59,4 +61,12 @@ test('artifact references validate their transport identity', () => {
   const ref = artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: 0 });
   assert.equal(ref.kind, repositoryArtifactKind);
   assert.deepEqual(ref.slots, {});
+});
+
+test('repository provider contract declares transformed materialized slots', () => {
+  const contract = validateDataPackContract(repositoryBundleContract);
+  assert.equal(contract.kind, repositoryBundleKind);
+  assert.equal(contract.materializedSlots, 'transform');
+  assert.equal(contract.logical.ports.lock.max, 1);
+  assert.equal(contract.materialized.ports.archive.max, 1);
 });
