@@ -178,9 +178,9 @@ interface ManagedScope extends ContextScope {
 
 interface DataPackCodec<C, D> {
   createComposeContext(scope: ContextScope, meta: NodeMetadata): C;
-  compose(node: ComposeNode, context: C, meta: NodeMetadata): MaterializedPack | PromiseLike<MaterializedPack>;
+  compose(node: ComposeNode, context: C, meta: NodeMetadata): DataPackMaterialization | PromiseLike<DataPackMaterialization>;
   createDecomposeContext(scope: ContextScope, meta: NodeMetadata): D;
-  decompose(node: DecomposeNode, context: D, meta: NodeMetadata): LogicalPack | PromiseLike<LogicalPack>;
+  decompose(node: DecomposeNode, context: D, meta: NodeMetadata): DataPackDeclaration | PromiseLike<DataPackDeclaration>;
 }
 
 interface RegistryOptions { readonly signal?: AbortSignal; }
@@ -191,13 +191,13 @@ interface DataPackRegistryOptions extends RegistryOptions {
 
 interface DataPackRegistrySurface {
   register<C, D>(kind: string, codec: DataPackCodec<C, D>, contract: DataPackContract): this;
-  canonicalize(pack: LogicalPack | MaterializedPack, phase: 'logical' | 'materialized'): LogicalPack | MaterializedPack;
-  hash(pack: LogicalPack | MaterializedPack, phase: 'logical' | 'materialized'): Sha256;
-  compose(pack: LogicalPack, options?: RegistryOptions): Promise<MaterializedPack>;
-  decompose(pack: MaterializedPack, options?: RegistryOptions): Promise<LogicalPack>;
+  canonicalize(pack: DataPackDeclaration | DataPackMaterialization, phase: 'logical' | 'materialized'): DataPackDeclaration | DataPackMaterialization;
+  hash(pack: DataPackDeclaration | DataPackMaterialization, phase: 'logical' | 'materialized'): Sha256;
+  compose(pack: DataPackDeclaration, options?: RegistryOptions): Promise<DataPackMaterialization>;
+  decompose(pack: DataPackMaterialization, options?: RegistryOptions): Promise<DataPackDeclaration>;
   withOperation<T>(work: (scope: OperationScope) => T | PromiseLike<T>, options?: RegistryOptions): Promise<T>;
-  composeInScope(pack: LogicalPack, scope: ManagedScope): Promise<MaterializedPack>;
-  decomposeInScope(pack: MaterializedPack, scope: ManagedScope): Promise<LogicalPack>;
+  composeInScope(pack: DataPackDeclaration, scope: ManagedScope): Promise<DataPackMaterialization>;
+  decomposeInScope(pack: DataPackMaterialization, scope: ManagedScope): Promise<DataPackDeclaration>;
 }
 
 declare const DataPackRegistry: {
@@ -220,16 +220,16 @@ never part of a logical `DataPack`.
 ```ts
 export type SlotMap<P> = Readonly<Record<string, readonly P[]>>;
 
-export type MaterializedPack = {
+export type DataPackMaterialization = {
   readonly kind: string;
   readonly facts: readonly BundleFact[];
-  readonly slots: SlotMap<MaterializedPack>;
+  readonly slots: SlotMap<DataPackMaterialization>;
 };
 
-export type LogicalPack = {
+export type DataPackDeclaration = {
   readonly kind: string;
   readonly facts: readonly BundleFact[];
-  readonly slots: SlotMap<LogicalPack>;
+  readonly slots: SlotMap<DataPackDeclaration>;
 };
 
 ### Filesystem adapter types
@@ -240,7 +240,7 @@ export type BundleHandle = {
   readonly facts: readonly BundleFact[];
   readonly slots: SlotMap<BundleHandle>;
   /** Registry-owned materialized pack, including transformed child slots. */
-  readonly materialized?: MaterializedPack;
+  readonly materialized?: DataPackMaterialization;
 };
 
 export type BundleOutput = {
@@ -248,7 +248,7 @@ export type BundleOutput = {
   writeFile(relativePath: string, bytes: Uint8Array): Promise<void>;
   readFile(relativePath: string): Promise<Uint8Array>;
   setExecutable(relativePath: string, executable: boolean): Promise<void>;
-  copy(bundle: MaterializedPack, relativePath?: string): Promise<void>;
+  copy(bundle: DataPackMaterialization, relativePath?: string): Promise<void>;
   newContext(relativePath?: string): BundleOutput;
 };
 
@@ -273,7 +273,7 @@ const result = await registry.compose(declaration);
 ```
 
 The declaration passed to `compose` remains the path-free `{ kind, facts,
-slots }` contract. `MaterializedPack` is the recursive serializable result.
+slots }` contract. `DataPackMaterialization` is the recursive serializable result.
 `BundleHandle` is the registry-owned runtime result with a session-local root
 path. That path is excluded from recipe hashes. Filesystem providers receive
 materialized child packs and use the scoped `BundleScope` for child operations.

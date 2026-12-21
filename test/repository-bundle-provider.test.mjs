@@ -13,7 +13,7 @@ import {
 } from '../src/codecs/repository-bundle-provider.mjs';
 import { validateDataPackContract } from '../src/data/model.mjs';
 import { BundleRegistry } from '../src/providers/bundle-registry.mjs';
-import { DataPackRegistry } from '../src/impl/registry.mjs';
+import { DataPackRegistry } from '../src/core/registry.mjs';
 
 const pack = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
 const services = () => ({
@@ -138,7 +138,7 @@ test('artifact references validate their transport identity', () => {
 test('repository provider contract declares transformed materialized slots', () => {
   const contract = validateDataPackContract(repositoryBundleContract);
   assert.equal(contract.kind, repositoryBundleKind);
-  assert.equal(contract.materializedSlots, 'transform');
+  assert.equal(contract.slotMode, 'replace');
   assert.equal(contract.logical.ports.lock.max, 1);
   assert.equal(contract.materialized.ports.archive.max, 1);
 });

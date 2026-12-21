@@ -25,7 +25,7 @@ const bundle = await registry.compose({
 });
 ```
 
-The implementation receives recursive `MaterializedPack` slots, a
+The implementation receives recursive `DataPackMaterialization` slots, a
 `BundleNodeMetadata` value, and writes through the kind's
 `DataPackContext<BundleOutput>` capability. Its v2 assembly manifest stores an
 array of entries for every port. It does not read the host filesystem, invoke

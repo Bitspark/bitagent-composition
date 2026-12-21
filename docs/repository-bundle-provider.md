@@ -14,7 +14,7 @@ capabilities supplied by the caller through `services`.
 ```ts
 interface RepositoryBundleImplementation {
   compose(input: {
-    node: LogicalPack
+    node: DataPackDeclaration
     output?: unknown
     context: DataPackContext<unknown>
     meta?: unknown
@@ -22,7 +22,7 @@ interface RepositoryBundleImplementation {
   }): RepositoryBundleComposeResult | Promise<RepositoryBundleComposeResult>
 
   decompose(input: {
-    node: MaterializedPack
+    node: DataPackMaterialization
     archive?: RepositoryArtifactReference
     input?: unknown
     context: DataPackContext<unknown>

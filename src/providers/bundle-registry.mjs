@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { canonicalJson, canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateDataPackContract, validateKindSlotSchema } from '../data/model.mjs';
 import { createBundleInput } from './bundle-input.mjs';
-import { DataPackRegistry } from '../impl/registry.mjs';
+import { DataPackRegistry } from '../core/registry.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -333,7 +333,7 @@ export class BundleRegistry {
       try {
         contract = isRecord(registrationSchema) && Object.hasOwn(registrationSchema, 'logical') && Object.hasOwn(registrationSchema, 'materialized')
           ? validateDataPackContract({ kind, ...registrationSchema }, kind)
-          : { kind, logical: validateKindSlotSchema(registrationSchema), materialized: validateKindSlotSchema(registrationSchema), materializedSlots: 'preserve' };
+          : { kind, logical: validateKindSlotSchema(registrationSchema), materialized: validateKindSlotSchema(registrationSchema), slotMode: 'preserve' };
       } catch (error) { fail('schema_invalid', `kind ${kind} has an invalid data-pack contract: ${error instanceof Error ? error.message : String(error)}`); }
     }
     const composeContext = typeof contextOptions === 'function'
@@ -347,7 +347,7 @@ export class BundleRegistry {
       kind,
       logical: { ports: {}, unknownPorts: 'allow' },
       materialized: { ports: {}, unknownPorts: 'allow' },
-      materializedSlots: 'preserve',
+      slotMode: 'preserve',
     };
     try {
       this.#dataRegistry.register(kind, {
@@ -564,7 +564,7 @@ export class BundleRegistry {
         fail('materialization_failed', `bundle kind ${prepared.declaration.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { operation: 'compose', path: Object.freeze([...nodePath]), kind: prepared.declaration.kind, recipeHash: prepared.hash, cause: error });
       }
       const materialized = freezeTree(materializedBundle(output, prepared.declaration.kind, (kind) => this.#implementations.get(kind)?.contract));
-      if (prepared.contract?.materializedSlots !== 'transform' && canonicalJson(materialized.slots) !== canonicalJson(slots)) fail('materialization_invalid', 'implementation must preserve the recursively materialized child slots', { operation: 'compose', path: Object.freeze([...nodePath]) });
+      if (prepared.contract?.slotMode !== 'replace' && canonicalJson(materialized.slots) !== canonicalJson(slots)) fail('materialization_invalid', 'implementation must preserve the recursively materialized child slots', { operation: 'compose', path: Object.freeze([...nodePath]) });
       const facts = materialized.facts;
       ensureSafeTree(outputDirectory);
       const destination = path.join(this.#recipeDirectory, prepared.hash.slice('sha256:'.length));

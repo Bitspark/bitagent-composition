@@ -10,6 +10,30 @@
     ".": {
       "types": "./src/index.d.ts",
       "import": "./src/index.mjs"
+    },
+    "./data": {
+      "types": "./src/data/index.d.ts",
+      "import": "./src/data/index.mjs"
+    },
+    "./spi": {
+      "types": "./src/spi/index.d.ts",
+      "import": "./src/spi/index.mjs"
+    },
+    "./core": {
+      "types": "./src/core/index.d.ts",
+      "import": "./src/core/index.mjs"
+    },
+    "./codecs": {
+      "types": "./src/codecs/index.d.ts",
+      "import": "./src/codecs/index.mjs"
+    },
+    "./providers": {
+      "types": "./src/providers/index.d.ts",
+      "import": "./src/providers/index.mjs"
+    },
+    "./examples": {
+      "types": "./src/examples/index.d.ts",
+      "import": "./src/examples/index.mjs"
     }
   },
   "bin": {

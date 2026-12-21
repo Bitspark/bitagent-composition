@@ -21,14 +21,14 @@ export function verifyArchiveFile(input: { archivePath: string; into: string; ex
 export const genericBundleArchiveForm: 'bitspark.bundle-archive/1';
 
 /** A registry-owned physical result. Its path is operational and never part of a logical declaration. */
-export interface BundleHandle { readonly kind: string; readonly path: string; readonly facts: readonly import('./data/model.js').BundleFact[]; readonly slots: import('./data/model.js').SlotMap<BundleHandle>; readonly materialized?: import('./data/model.js').MaterializedPack }
+export interface BundleHandle { readonly kind: string; readonly path: string; readonly facts: readonly import('./data/model.js').BundleFact[]; readonly slots: import('./data/model.js').SlotMap<BundleHandle>; readonly materialized?: import('./data/model.js').DataPackMaterialization }
 export interface BundleRegistrySurface {
   canonicalize(pack: import('./data/model.js').BundleDeclaration, phase?: 'logical'): import('./data/model.js').BundleDeclaration;
-  canonicalize(pack: import('./data/model.js').MaterializedPack, phase: 'materialized'): import('./data/model.js').MaterializedPack;
-  hash(pack: import('./data/model.js').BundleDeclaration | import('./data/model.js').MaterializedPack, phase?: 'logical' | 'materialized'): import('./data/model.js').Sha256;
+  canonicalize(pack: import('./data/model.js').DataPackMaterialization, phase: 'materialized'): import('./data/model.js').DataPackMaterialization;
+  hash(pack: import('./data/model.js').BundleDeclaration | import('./data/model.js').DataPackMaterialization, phase?: 'logical' | 'materialized'): import('./data/model.js').Sha256;
   compose(declaration: import('./data/model.js').BundleDeclaration, options?: BundleOperationOptions): Promise<BundleHandle>;
-  decompose(bundle: BundleHandle, options?: BundleOperationOptions): Promise<import('./data/model.js').LogicalPack>;
-  decomposePack(pack: import('./data/model.js').MaterializedPack, options?: BundleOperationOptions): Promise<import('./data/model.js').LogicalPack>;
+  decompose(bundle: BundleHandle, options?: BundleOperationOptions): Promise<import('./data/model.js').DataPackDeclaration>;
+  decomposePack(pack: import('./data/model.js').DataPackMaterialization, options?: BundleOperationOptions): Promise<import('./data/model.js').DataPackDeclaration>;
   withOperation<T>(callback: (operation: BundleOperationScope) => T | Promise<T>, options?: BundleOperationOptions): Promise<T>;
   readonly recipeHash?: (declaration: import('./data/model.js').BundleDeclaration) => import('./data/model.js').Sha256;
 }
@@ -39,15 +39,15 @@ export interface BundleOperationScope {
 
   close(outcome?: 'success' | 'failure', error?: unknown): Promise<void>;
   compose(declaration: import('./data/model.js').BundleDeclaration): Promise<BundleHandle>;
-  decompose(bundle: BundleHandle): Promise<import('./data/model.js').LogicalPack>;
-  decomposePack(pack: import('./data/model.js').MaterializedPack): Promise<import('./data/model.js').LogicalPack>;
+  decompose(bundle: BundleHandle): Promise<import('./data/model.js').DataPackDeclaration>;
+  decomposePack(pack: import('./data/model.js').DataPackMaterialization): Promise<import('./data/model.js').DataPackDeclaration>;
 }
 export interface BundleOutput {
   mkdir(relativePath?: string): Promise<void>;
   writeFile(relativePath: string, bytes: Uint8Array): Promise<void>;
   readFile(relativePath: string): Promise<Uint8Array>;
   setExecutable(relativePath: string, executable: boolean): Promise<void>;
-  copy(bundle: import('./data/model.js').MaterializedPack | BundleHandle, relativePath?: string): Promise<void>;
+  copy(bundle: import('./data/model.js').DataPackMaterialization | BundleHandle, relativePath?: string): Promise<void>;
   newContext(relativePath?: string): BundleOutput;
 }
 export interface BundleScope {
@@ -79,11 +79,11 @@ export interface DataPackContext<T> {
   defer?(cleanup: (outcome: 'success' | 'failure', error?: unknown) => void | Promise<void>): void;
 }
 export type BundleContextFactory<T> = (scope: BundleScope, meta: BundleNodeMetadata) => T;
-export interface BundleComposeNode { readonly kind: string; readonly facts: readonly import('./data/model.js').BundleFact[]; readonly slots: import('./data/model.js').SlotMap<import('./data/model.js').MaterializedPack> }
-export interface BundleDecomposeNode { readonly kind: string; readonly facts: readonly import('./data/model.js').BundleFact[]; readonly slots: import('./data/model.js').SlotMap<import('./data/model.js').LogicalPack> }
+export interface BundleComposeNode { readonly kind: string; readonly facts: readonly import('./data/model.js').BundleFact[]; readonly slots: import('./data/model.js').SlotMap<import('./data/model.js').DataPackMaterialization> }
+export interface BundleDecomposeNode { readonly kind: string; readonly facts: readonly import('./data/model.js').BundleFact[]; readonly slots: import('./data/model.js').SlotMap<import('./data/model.js').DataPackDeclaration> }
 export interface DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput> {
-  compose: (pack: BundleComposeNode, context: DataPackContext<TCompose>, meta: BundleNodeMetadata) => import('./data/model.js').MaterializedPack | Promise<import('./data/model.js').MaterializedPack>
-  decompose?: (pack: BundleDecomposeNode, context: DataPackContext<TDecompose>, meta: BundleNodeMetadata) => import('./data/model.js').LogicalPack | Promise<import('./data/model.js').LogicalPack>
+  compose: (pack: BundleComposeNode, context: DataPackContext<TCompose>, meta: BundleNodeMetadata) => import('./data/model.js').DataPackMaterialization | Promise<import('./data/model.js').DataPackMaterialization>
+  decompose?: (pack: BundleDecomposeNode, context: DataPackContext<TDecompose>, meta: BundleNodeMetadata) => import('./data/model.js').DataPackDeclaration | Promise<import('./data/model.js').DataPackDeclaration>
 }
 export type BundleRegistrationContexts<TCompose, TDecompose> = { compose?: BundleContextFactory<TCompose>; decompose?: BundleContextFactory<TDecompose> };
 export class BundleRegistryError extends Error { code: string; details?: BundleErrorDetails }
@@ -96,11 +96,11 @@ export class BundleRegistry {
   register<TCompose = BundleOutput, TDecompose = BundleInput>(kind: string, implementation: DataPackKind<TCompose, TDecompose>, contexts?: BundleContextFactory<TCompose> | BundleRegistrationContexts<TCompose, TDecompose> | import('./data/model.js').KindSlotSchema | import('./data/model.js').DataPackContract, schema?: import('./data/model.js').KindSlotSchema | import('./data/model.js').DataPackContract): this;
   recipeHash(declaration: import('./data/model.js').BundleDeclaration): import('./data/model.js').Sha256;
   canonicalize(declaration: import('./data/model.js').BundleDeclaration, phase?: 'logical'): import('./data/model.js').BundleDeclaration;
-  canonicalize(pack: import('./data/model.js').MaterializedPack, phase: 'materialized'): import('./data/model.js').MaterializedPack;
-  hash(pack: import('./data/model.js').BundleDeclaration | import('./data/model.js').MaterializedPack, phase?: 'logical' | 'materialized'): import('./data/model.js').Sha256;
+  canonicalize(pack: import('./data/model.js').DataPackMaterialization, phase: 'materialized'): import('./data/model.js').DataPackMaterialization;
+  hash(pack: import('./data/model.js').BundleDeclaration | import('./data/model.js').DataPackMaterialization, phase?: 'logical' | 'materialized'): import('./data/model.js').Sha256;
   compose(declaration: import('./data/model.js').BundleDeclaration, options?: BundleOperationOptions): Promise<BundleHandle>;
-  decompose(bundle: BundleHandle, options?: BundleOperationOptions): Promise<import('./data/model.js').LogicalPack>;
-  decomposePack(pack: import('./data/model.js').MaterializedPack, options?: BundleOperationOptions): Promise<import('./data/model.js').LogicalPack>;
+  decompose(bundle: BundleHandle, options?: BundleOperationOptions): Promise<import('./data/model.js').DataPackDeclaration>;
+  decomposePack(pack: import('./data/model.js').DataPackMaterialization, options?: BundleOperationOptions): Promise<import('./data/model.js').DataPackDeclaration>;
   withOperation<T>(callback: (operation: BundleOperationScope) => T | Promise<T>, options?: BundleOperationOptions): Promise<T>;
   close(): void;
   dispose(): void;
@@ -140,7 +140,7 @@ export {
   createRepositoryBundleProvider,
   repositoryBundleContract,
 } from './codecs/repository-bundle-provider.js';
-export { DataPackRegistry, DataPackRegistryError, DataPackError } from './impl/registry.js';
+export { DataPackRegistry, DataPackRegistryError, DataPackError } from './core/registry.js';
 export type {
   Awaitable,
   DataPackPhase,

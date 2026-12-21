@@ -156,7 +156,7 @@ export function createRepositoryBundleProvider(services, implementation) {
 export const repositoryBundleContract = Object.freeze({
   form: 'bitspark.bundle-kind-contract/1',
   kind: repositoryBundleKind,
-  materializedSlots: 'transform',
+  slotMode: 'replace',
   logical: Object.freeze({
     ports: Object.freeze({
       lock: Object.freeze({ min: 1, max: 1, ordering: 'ordered', expectedKinds: [repositoryLockKind] }),

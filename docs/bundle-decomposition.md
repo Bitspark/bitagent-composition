@@ -7,16 +7,16 @@ inside its operation scope.
 ```ts
 type SlotMap<P> = Readonly<Record<string, readonly P[]>>;
 
-type MaterializedPack = {
+type DataPackMaterialization = {
   readonly kind: string;
   readonly facts: readonly BundleFact[];
-  readonly slots: SlotMap<MaterializedPack>;
+  readonly slots: SlotMap<DataPackMaterialization>;
 };
 
-type LogicalPack = {
+type DataPackDeclaration = {
   readonly kind: string;
   readonly facts: readonly BundleFact[];
-  readonly slots: SlotMap<LogicalPack>;
+  readonly slots: SlotMap<DataPackDeclaration>;
 };
 
 type DataPackContext<T> = {
@@ -32,19 +32,19 @@ type BundleNodeMetadata = {
 
 type DataPackKind<C = BundleOutput, D = BundleInput> = {
   compose(
-    pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<MaterializedPack> },
+    pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<DataPackMaterialization> },
     context: DataPackContext<C>,
     metadata: BundleNodeMetadata,
-  ): MaterializedPack | Promise<MaterializedPack>;
+  ): DataPackMaterialization | Promise<DataPackMaterialization>;
   decompose?(
-    pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<LogicalPack> },
+    pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<DataPackDeclaration> },
     context: DataPackContext<D>,
     metadata: BundleNodeMetadata,
-  ): LogicalPack | Promise<LogicalPack>;
+  ): DataPackDeclaration | Promise<DataPackDeclaration>;
 };
 ```
 
-`MaterializedPack` is recursive and serializable. A returned `BundleHandle`
+`DataPackMaterialization` is recursive and serializable. A returned `BundleHandle`
 adds the registry-owned physical root directory for callers that need to keep
 using the materialized result. `BundleHandle.materialized` retains the complete
 materialized pack, including transformed child ports. Handles do not enter

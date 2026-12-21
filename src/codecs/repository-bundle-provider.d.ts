@@ -1,4 +1,4 @@
-import type { BundleFact, DataPackContract, LogicalPack, MaterializedPack, SlotMap } from '../data/model.js';
+import type { BundleFact, DataPackContract, DataPackDeclaration, DataPackMaterialization, SlotMap } from '../data/model.js';
 import type { BundleNodeMetadata, BundleOperationScope, CapabilityToken, DataPackContext, DataPackKind } from '../index.js';
 import type { ComposeNode, DataPackCodec, DecomposeNode, NodeMetadata } from '../spi/codec.js';
 import type { ContextScope } from '../spi/scope.js';
@@ -10,7 +10,7 @@ export const repositoryArtifactKind: 'bitspark.artifact.ref/1';
 export const repositoryManifestKind: 'bitspark.repository.manifest/1';
 export const repositoryComponentKind: 'bitspark.repository.component/1';
 
-export interface RepositoryArtifactReference extends MaterializedPack {
+export interface RepositoryArtifactReference extends DataPackMaterialization {
   readonly kind: typeof repositoryArtifactKind;
 }
 export type RepositoryAwaitable<T> = T | PromiseLike<T>;
@@ -71,13 +71,13 @@ export interface RepositoryBundleDecomposeInput {
 }
 export interface RepositoryBundleComposeResult {
   readonly facts: readonly BundleFact[];
-  readonly manifest: MaterializedPack;
+  readonly manifest: DataPackMaterialization;
   readonly archive: RepositoryArtifactReference;
-  readonly components?: readonly MaterializedPack[];
+  readonly components?: readonly DataPackMaterialization[];
 }
 export interface RepositoryBundleDecomposeResult {
   readonly facts: readonly BundleFact[];
-  readonly slots: SlotMap<LogicalPack>;
+  readonly slots: SlotMap<DataPackDeclaration>;
 }
 export interface RepositoryBundleProvider {
   compose(input: RepositoryBundleComposeInput & { readonly services?: RepositoryBundleServices }): RepositoryBundleComposeResult | Promise<RepositoryBundleComposeResult>;
@@ -91,4 +91,4 @@ export interface RepositoryBundleImplementation {
 export function artifactReference(input: { uri: string; digest: string; size: number; mediaType?: string; manifestDigest?: string }): RepositoryArtifactReference;
 export function createRepositoryBundleCodec(provider: RepositoryBundleProvider): RepositoryBundleCodec;
 export function createRepositoryBundleProvider(services: RepositoryBundleServices | RepositoryBundleServiceFactory, implementation: RepositoryBundleImplementation): RepositoryBundleProvider & { readonly services?: RepositoryBundleServices };
-export const repositoryBundleContract: DataPackContract & { readonly kind: typeof repositoryBundleKind; readonly materializedSlots: 'transform' };
+export const repositoryBundleContract: DataPackContract & { readonly kind: typeof repositoryBundleKind; readonly slotMode: 'replace' };

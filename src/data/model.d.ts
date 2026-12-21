@@ -48,7 +48,7 @@ export interface DataPackContract {
   readonly kind: string;
   readonly logical: KindSlotSchema;
   readonly materialized: KindSlotSchema;
-  readonly materializedSlots?: 'preserve' | 'transform';
+  readonly slotMode?: 'preserve' | 'augment' | 'replace';
 }
 export type BundleSlotSchemaResolver =
   | KindSlotSchema
@@ -56,8 +56,8 @@ export type BundleSlotSchemaResolver =
   | Readonly<Record<string, KindSlotSchema | DataPackContract>>
   | ((kind: string) => KindSlotSchema | DataPackContract | undefined)
 export interface BundleDeclaration { kind: string; facts: readonly BundleFact[]; slots: SlotMap<BundleDeclaration> }
-export interface LogicalPack { kind: string; facts: readonly BundleFact[]; slots: SlotMap<LogicalPack> }
-export interface MaterializedPack { kind: string; facts: readonly BundleFact[]; slots: SlotMap<MaterializedPack> }
+export interface DataPackDeclaration { kind: string; facts: readonly BundleFact[]; slots: SlotMap<DataPackDeclaration> }
+export interface DataPackMaterialization { kind: string; facts: readonly BundleFact[]; slots: SlotMap<DataPackMaterialization> }
 
 export interface StepEvidence { status: 'passed' | 'failed' | 'skipped'; operation: string; exitCode?: number; stdoutDigest?: Sha256; stderrDigest?: Sha256; durationMs?: number }
 export interface OutputEvidence { name: string; path: string; sha256?: Sha256; bytes?: number; present: boolean }

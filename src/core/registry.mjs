@@ -229,7 +229,8 @@ export class DataPackRegistry {
       abortIfNeeded(scope);
       if (!isRecord(output) || output.kind !== declaration.kind) fail('materialization_invalid', `codec changed kind from ${declaration.kind}`, { kind: declaration.kind, path: nodePath });
       const materialized = freezeTree(this.canonicalize(output, 'materialized'));
-      if (registration.contract.materializedSlots !== 'transform' && !equalSlots(materialized.slots, childSlots)) fail('materialization_invalid', 'codec must preserve recursively materialized child slots', { kind: declaration.kind, path: nodePath });
+      if (registration.contract.slotMode === 'preserve' && !equalSlots(materialized.slots, childSlots)) fail('materialization_invalid', 'codec must preserve recursively materialized child slots', { kind: declaration.kind, path: nodePath });
+      if (registration.contract.slotMode === 'augment') { for (const [slot, children] of Object.entries(childSlots)) { if (!equalSlots(materialized.slots?.[slot] ?? [], children)) fail('materialization_invalid', 'augmenting codec must retain each input slot', { kind: declaration.kind, slot, path: nodePath }); } }
       completed.set(hash, materialized);
       return materialized;
     })();
