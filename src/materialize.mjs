@@ -19,8 +19,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   canonicalJson,
+  bundleManifestForm,
   digestBundleRequest,
   digestLock,
+  lockForm,
   machineFactValuesForm,
   parseJson,
   planComposition,
@@ -243,7 +245,7 @@ export function parseZip(bytes) {
   let cursor = centralOffset;
   for (let index = 0; index < count; index += 1) {
     if (bytes.readUInt32LE(cursor) !== ZIP_CENTRAL) fail('archive_invalid', 'archive central directory is malformed');
-    const flags = bytes.readUInt16LE(cursor + 8); const method = bytes.readUInt16LE(cursor + 10); const crc = bytes.readUInt32LE(cursor + 16); const compressedSize = bytes.readUInt32LE(cursor + 20); const size = bytes.readUInt32LE(cursor + 24); const nameLength = bytes.readUInt16LE(cursor + 28); const extraLength = bytes.readUInt16LE(cursor + 30); const commentLength = bytes.readUInt16LE(cursor + 32); const externalAttributes = bytes.readUInt32LE(cursor + 38); const localOffset = bytes.readUInt32LE(cursor + 42);
+    const flags = bytes.readUInt16LE(cursor + 8); const method = bytes.readUInt16LE(cursor + 10); const crc = bytes.readUInt32LE(cursor + 16); const compressedSize = bytes.readUInt32LE(cursor + 20); const size = bytes.readUInt32LE(cursor + 24); const nameLength = bytes.readUInt16LE(cursor + 28); const extraLength = bytes.readUInt16LE(cursor + 30); const commentLength = bytes.readUInt16LE(cursor + 32); const diskNumberStart = bytes.readUInt16LE(cursor + 34); const internalAttributes = bytes.readUInt16LE(cursor + 36); const externalAttributes = bytes.readUInt32LE(cursor + 38); const localOffset = bytes.readUInt32LE(cursor + 42);
     const name = bytes.subarray(cursor + 46, cursor + 46 + nameLength).toString('utf8');
     safeArchivePath(name);
     if (flags & 1 || method !== 0 || compressedSize !== size) fail('archive_invalid', `archive entry ${name} is compressed or encrypted`);
@@ -261,24 +263,30 @@ export function parseZip(bytes) {
     const localName = bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength).toString('utf8');
     const centralVersionMade = bytes.readUInt16LE(cursor + 4);
     const centralVersionNeeded = bytes.readUInt16LE(cursor + 6);
-    if (localVersion !== 20 || centralVersionMade !== 20 || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || method !== 0 || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
+    if (localVersion !== 20 || centralVersionMade !== 20 || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || method !== 0 || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0 || diskNumberStart !== 0 || internalAttributes !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
     const data = bytes.subarray(dataOffset, dataOffset + size);
     if (data.length !== size || crc32(data) !== crc) fail('archive_invalid', `archive entry ${name} failed its CRC`);
     entries.push({ name, bytes: Buffer.from(data), executable: ((externalAttributes >>> 16) & 0o111) !== 0 });
     cursor += 46 + nameLength + extraLength + commentLength;
   }
-  if (centralOffset + centralSize !== endOffset || endOffset + 22 !== bytes.length || bytes.readUInt16LE(endOffset + 4) !== 0 || bytes.readUInt16LE(endOffset + 6) !== 0 || bytes.readUInt16LE(endOffset + 8) !== count) fail('archive_invalid', 'archive has non-canonical trailing or end-record bytes');
+  if (centralOffset + centralSize !== endOffset || endOffset + 22 !== bytes.length || bytes.readUInt16LE(endOffset + 4) !== 0 || bytes.readUInt16LE(endOffset + 6) !== 0 || bytes.readUInt16LE(endOffset + 8) !== count || bytes.readUInt16LE(endOffset + 20) !== 0) fail('archive_invalid', 'archive has non-canonical trailing or end-record bytes');
   if (new Set(entries.map((entry) => entry.name)).size !== entries.length) fail('archive_invalid', 'archive contains duplicate entries');
   return entries;
 }
 
 function verifyArchiveEntries(entries, expected = {}) {
-  const manifestEntries = entries.filter((entry) => entry.name === 'manifest.json' || (entry.name.endsWith('/manifest.json') && entry.name.indexOf('/') === entry.name.lastIndexOf('/')));
+  const expectedRootDirectory = expected.rootDirectory === undefined ? undefined : asArchivePath(expected.rootDirectory);
+  const manifestEntries = entries.filter((entry) => entry.name === 'manifest.json' || entry.name.endsWith('/manifest.json'));
   const rootManifests = manifestEntries.filter((entry) => {
     const rootDirectory = entry.name === 'manifest.json' ? '' : entry.name.slice(0, -'/manifest.json'.length);
+    if (expectedRootDirectory !== undefined && rootDirectory !== expectedRootDirectory) return false;
     const lockName = rootDirectory ? `${rootDirectory}/lock.json` : 'lock.json';
-    return entries.some((candidate) => candidate.name === lockName);
+    const lockEntry = entries.find((candidate) => candidate.name === lockName);
+    if (!lockEntry) return false;
+    const manifest = parseJson(entry.bytes.toString('utf8'), 'archive manifest candidate');
+    const lock = parseJson(lockEntry.bytes.toString('utf8'), 'archive lock candidate');
+    return manifest.form === bundleManifestForm && lock.form === lockForm;
   });
   if (rootManifests.length !== 1) fail('archive_invalid', 'archive must contain one root manifest.json beside lock.json');
   const manifestEntry = rootManifests[0];
@@ -290,7 +298,7 @@ function verifyArchiveEntries(entries, expected = {}) {
   if (!lockEntry) fail('archive_invalid', 'archive has no lock.json');
   const lock = validateLock(parseJson(lockEntry.bytes.toString('utf8'), 'archive lock'));
   const lockDigest = digestLock(lock);
-  if (manifest.lockDigest !== lockDigest) fail('identity_mismatch', 'manifest lockDigest does not match lock.json');
+  if (manifest.lockDigest !== lockDigest) fail('archive_invalid', 'manifest lockDigest does not match lock.json');
   if (expected.lockDigest && expected.lockDigest !== lockDigest) fail('archive_digest_mismatch', 'archive lock digest differs from expectedLockDigest');
   if (expected.manifestDigest && expected.manifestDigest !== manifestDigest) fail('archive_digest_mismatch', 'archive manifest digest differs from expected digest');
   const declared = new Map(manifest.files.map((file) => [file.path, file]));
@@ -319,13 +327,13 @@ function extractEntries(entries, into) {
   }
 }
 
-export function verifyArchiveFile({ archivePath, into, expectedBundleDigest, expectedLockDigest, expectedManifestDigest, maxArchiveBytes } = {}) {
+export function verifyArchiveFile({ archivePath, into, expectedBundleDigest, expectedLockDigest, expectedManifestDigest, expectedRootDirectory, maxArchiveBytes } = {}) {
   const archive = path.resolve(archivePath);
   const bytes = readFileSync(archive);
   if (maxArchiveBytes !== undefined && bytes.length > maxArchiveBytes) fail('archive_invalid', `archive exceeds ${maxArchiveBytes} bytes`);
   if (expectedBundleDigest && digestBytes(bytes) !== expectedBundleDigest) fail('bundle_digest_mismatch', 'archive digest differs from expected bundle digest');
   const entries = parseZip(bytes);
-  const checked = verifyArchiveEntries(entries, { lockDigest: expectedLockDigest, manifestDigest: expectedManifestDigest });
+  const checked = verifyArchiveEntries(entries, { lockDigest: expectedLockDigest, manifestDigest: expectedManifestDigest, rootDirectory: expectedRootDirectory });
   const destination = path.resolve(into);
   if (existsSync(destination) && (!statSync(destination).isDirectory() || readdirSync(destination).length !== 0)) fail('archive_invalid', `extraction folder is not empty: ${destination}`);
   extractEntries(entries, destination);
@@ -420,7 +428,7 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
     temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
     extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
     writeFileSync(temporary, zipBytes, { flag: 'wx' });
-    verifyArchiveFile({ archivePath: temporary, into: extraction, expectedBundleDigest: digestBytes(zipBytes), expectedLockDigest: lockDigest, expectedManifestDigest: digestBytes(manifestBytes), maxArchiveBytes: request.verification?.maxArchiveBytes });
+      verifyArchiveFile({ archivePath: temporary, into: extraction, expectedBundleDigest: digestBytes(zipBytes), expectedLockDigest: lockDigest, expectedManifestDigest: digestBytes(manifestBytes), expectedRootDirectory: request.output.rootDirectory, maxArchiveBytes: request.verification?.maxArchiveBytes });
     if (existsSync(archivePath)) rmSync(archivePath, { force: true });
     renameSync(temporary, archivePath);
     rmSync(extraction, { recursive: true, force: true });

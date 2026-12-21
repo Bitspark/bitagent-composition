@@ -121,16 +121,17 @@ function runCompose(options) {
 
 function runVerify(options) {
   if (options.archive !== undefined) {
+    const request = options.request === undefined ? undefined : validateBundleRequest(readJson(options.request));
     const verified = verifyArchiveFile({
       archivePath: requireOption(options, 'archive'),
       into: requireOption(options, 'into'),
       expectedBundleDigest: options['expect-bundle-digest'],
       expectedLockDigest: options['expect-lock-digest'],
       expectedManifestDigest: options['expect-manifest-digest'],
+      expectedRootDirectory: request?.output.rootDirectory,
       maxArchiveBytes: options['max-archive-bytes'] === undefined ? undefined : Number(options['max-archive-bytes']),
     });
     const result = options.result === undefined ? undefined : validateBundleResult(readJson(options.result));
-    const request = options.request === undefined ? undefined : validateBundleRequest(readJson(options.request));
     if (request !== undefined && digestLock(request.lock) !== verified.proof.lockDigest) throw Object.assign(new Error('bundle request lockDigest does not match archive lockDigest'), { code: 'identity_mismatch' });
     if (result !== undefined) {
       if (result.lockDigest !== verified.proof.lockDigest) throw Object.assign(new Error('bundle result lockDigest does not match archive lockDigest'), { code: 'identity_mismatch' });

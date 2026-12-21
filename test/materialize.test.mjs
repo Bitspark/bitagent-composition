@@ -186,6 +186,7 @@ test('verify uses the root manifest when a component also contains manifest.json
     execFileSync('git', ['-C', implementationRepo.root, '-c', 'user.name=composition-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'component manifest']);
     implementationRepo.commit = git(implementationRepo.root, 'rev-parse', 'HEAD');
     const request = replacePickSource(requestFor(interfaceRepo, implementationRepo, 'bundle.zip'), 'implementation', { commit: implementationRepo.commit });
+    request.output.rootDirectory = 'fixture/deep-compose';
     const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
     const composed = composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
     assert.doesNotThrow(() => verifyArchiveFile({ archivePath: composed.archivePath, into: path.join(directory, 'unpacked') }));
@@ -302,6 +303,27 @@ test('verify rejects non-canonical local ZIP versions and trailing bytes', () =>
     const trailingPath = path.join(directory, 'trailing.zip');
     writeFileSync(trailingPath, Buffer.concat([readFileSync(composed.archivePath), Buffer.from([0])]))
     assert.throws(() => verifyArchiveFile({ archivePath: trailingPath, into: path.join(directory, 'trailing-out') }), (error) => error.code === 'archive_invalid');
+    const endComment = Buffer.from(readFileSync(composed.archivePath));
+    endComment.writeUInt16LE(1, endComment.length - 2);
+    const endCommentPath = path.join(directory, 'end-comment.zip');
+    writeFileSync(endCommentPath, endComment);
+    assert.throws(() => verifyArchiveFile({ archivePath: endCommentPath, into: path.join(directory, 'end-comment-out') }), (error) => error.code === 'archive_invalid');
+    const centralFields = Buffer.from(readFileSync(composed.archivePath));
+    const centralOffset = centralFields.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    assert.ok(centralOffset > 0);
+    centralFields.writeUInt16LE(1, centralOffset + 34);
+    const centralFieldsPath = path.join(directory, 'central-fields.zip');
+    writeFileSync(centralFieldsPath, centralFields);
+    assert.throws(() => verifyArchiveFile({ archivePath: centralFieldsPath, into: path.join(directory, 'central-fields-out') }), (error) => error.code === 'archive_invalid');
+    const changedLockEntries = parseZip(readFileSync(composed.archivePath)).map((entry) => {
+      if (!entry.name.endsWith('/lock.json')) return entry;
+      const changedLock = { ...JSON.parse(entry.bytes.toString('utf8')), product: 'changed' };
+      delete changedLock.digest;
+      return { ...entry, bytes: Buffer.from(JSON.stringify(changedLock)) };
+    });
+    const changedLockPath = path.join(directory, 'changed-lock.zip');
+    writeFileSync(changedLockPath, writeZip(changedLockEntries));
+    assert.throws(() => verifyArchiveFile({ archivePath: changedLockPath, into: path.join(directory, 'changed-lock-out') }), (error) => error.code === 'archive_invalid');
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

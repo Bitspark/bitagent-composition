@@ -47,6 +47,14 @@ UTF-16 path order, writes the lock and manifest, reopens the archive, and writes
 a bundle result. Runtime bundles, dependency installation, provider execution,
 and test reports remain later phases.
 
+The requested `output.rootDirectory` is the authoritative archive root, including
+relative paths with more than one segment. Reopen verification binds the root
+manifest and lock to that request. Standalone archive verification identifies the
+root pair by the bundle-manifest and lock forms, so component files named
+`manifest.json` or `lock.json` cannot become a second root. The ZIP reader also
+requires the canonical stored-entry headers, zero archive comments, zero central
+directory disk and internal attributes, and an end record at the end of the file.
+
 ```text
 node bin/bitagent-bundle.mjs compose --options request.json --sources sources.json --out out
 node bin/bitagent-bundle.mjs verify --archive out/bundle.zip --into unpacked
