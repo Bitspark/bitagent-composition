@@ -118,38 +118,52 @@ system network controls for a later consumer process.
 ## Recursive bundle declarations
 
 The generic bundle registry is the recursion boundary. A declaration has a
-kind, tuple facts, and named recursive slots.
+kind, tuple facts, and named ports whose values are ordered child arrays.
 
 ```json
 {
   "kind": "bitspark.application/1",
   "facts": [["repository", "Bitspark/example"]],
   "slots": {
-    "runtime": {
+    "runtime": [{
       "kind": "bitspark.node-package/1",
       "facts": [["profile", "production"]],
       "slots": {}
-    }
+    }]
   }
 }
 ```
 
 Each registered kind supplies the domain implementation. The registry validates
-and hashes the declaration, materializes child slots first, and then passes a
-resolved data pack and a per-kind scoped context to its implementation. The
+and hashes the declaration after canonical normalization, materializes child
+slots first, and then passes recursive materialized packs and a per-kind scoped
+context to its implementation. The
 context is the only side-effect surface. A kind can receive a different
-capability type from every other kind.
+capability type from every other kind. The registry opens one operation scope
+for each compose or decompose call, closes it after traversal, and runs its
+registered cleanup in either outcome. `withOperation` allows several calls to
+share one explicit scope.
 
 ```ts
+export type SlotMap<P> = Readonly<Record<string, readonly P[]>>;
+
+export type MaterializedPack = {
+  readonly kind: string;
+  readonly facts: readonly BundleFact[];
+  readonly slots: SlotMap<MaterializedPack>;
+};
+
+export type LogicalPack = {
+  readonly kind: string;
+  readonly facts: readonly BundleFact[];
+  readonly slots: SlotMap<LogicalPack>;
+};
+
 export type BundleHandle = {
   readonly kind: string;
   readonly path: string;
   readonly facts: readonly BundleFact[];
-  readonly slots: Readonly<Record<string, BundleHandle>>;
-};
-
-export type BundleMaterialization = {
-  facts: readonly BundleFact[];
+  readonly slots: SlotMap<BundleHandle>;
 };
 
 export type BundleOutput = {
@@ -157,7 +171,7 @@ export type BundleOutput = {
   writeFile(relativePath: string, bytes: Uint8Array): Promise<void>;
   readFile(relativePath: string): Promise<Uint8Array>;
   setExecutable(relativePath: string, executable: boolean): Promise<void>;
-  copy(bundle: BundleHandle, relativePath?: string): Promise<void>;
+  copy(bundle: MaterializedPack, relativePath?: string): Promise<void>;
   newContext(relativePath?: string): BundleOutput;
 };
 
@@ -174,12 +188,6 @@ export type BundleScope = {
   newContext(segment?: string): BundleScope;
 };
 
-export type DataPack = {
-  readonly kind: string;
-  readonly facts: readonly BundleFact[];
-  readonly slots: Readonly<Record<string, DataPack>>;
-};
-
 export type DataPackContext<T> = {
   context(): T;
   newContext(segment: string): DataPackContext<T>;
@@ -187,13 +195,13 @@ export type DataPackContext<T> = {
 
 export type DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput> = {
   compose(
-    pack: { kind: string; facts: readonly BundleFact[]; slots: Readonly<Record<string, BundleHandle>> },
+    pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<MaterializedPack> },
     context: DataPackContext<TCompose>,
-  ): BundleMaterialization | Promise<BundleMaterialization>;
+  ): MaterializedPack | Promise<MaterializedPack>;
   decompose?(
-    pack: { kind: string; facts: readonly BundleFact[]; slots: Readonly<Record<string, DataPack>> },
+    pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<LogicalPack> },
     context: DataPackContext<TDecompose>,
-  ): DataPack | Promise<DataPack>;
+  ): LogicalPack | Promise<LogicalPack>;
 };
 
 const registry = new BundleRegistry();
@@ -204,10 +212,11 @@ const result = await registry.compose(declaration);
 ```
 
 The declaration passed to `compose` remains the path-free `{ kind, facts,
-slots }` contract. `Bundle` is the registry-owned runtime handle for an already
-composed child. Its path is session-local and is not included in recipe hashes.
-Providers should treat that path as opaque and use the scoped capability
-returned by `context()` for child operations.
+slots }` contract. `MaterializedPack` is the recursive serializable result.
+`BundleHandle` is the registry-owned runtime result with a session-local root
+path. That path is excluded from recipe hashes. Providers receive materialized
+child packs and use the scoped capability returned by `context()` for child
+operations.
 
 The shipped context-only kinds are `bitspark.bundle.file/1` for declarative
 text or base64 files, `bitspark.bundle.directory/1` for composing child slots,
@@ -245,7 +254,7 @@ registry. It rematerializes the declaration and compares file bytes and
 executable bits before extracting, which gives end-to-end archive verification
 without coupling the generic archive to lock-specific manifests.
 
-The registry owns recipe addresses, in-flight reuse, cycle rejection, symmetric compose/decompose traversal, and session-local output directories. Decomposition recursively transforms materialized child handles into logical child packs before invoking the parent decomposer. A recipe address is derived from the kind, canonical facts, and slot names with their child recipe addresses. New bundle meanings such as repositories, single files, directories, npm packages, or pip packages are independent registered kinds. Their facts and composers own the corresponding domain rules. The registry fills `result.path` with the session-local directory, while `result.facts` describes the materialized output. Neither the path nor the returned facts participate in the recipe address. Call `registry.close()` after consumers finish with returned handles.
+The registry owns recipe addresses, in-flight reuse, cycle rejection, symmetric compose/decompose traversal, operation scopes, and session-local output directories. Decomposition recursively transforms materialized child packs into logical child packs before invoking the parent decomposer. A recipe address is derived from the kind, canonical facts, and normalized slot lists with their child recipe addresses. New bundle meanings such as repositories, single files, directories, npm packages, or pip packages are independent registered kinds. Their facts and composers own the corresponding domain rules. The registry fills `result.path` with the session-local directory, while `result.facts` describes the materialized output. Neither the path nor the returned facts participate in the recipe address. Call `registry.close()` after consumers finish with returned handles.
 
 ## Validation
 

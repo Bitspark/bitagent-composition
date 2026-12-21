@@ -7,27 +7,40 @@ export function decomposeBundleArchive(input: { archivePath: string; into: strin
 export function verifyArchiveFile(input: { archivePath: string; into: string; expectedBundleDigest?: import('./phase1.d.ts').Sha256; expectedLockDigest?: import('./phase1.d.ts').Sha256; expectedManifestDigest?: import('./phase1.d.ts').Sha256; maxArchiveBytes?: number }): { proof: import('./phase1.d.ts').VerifiedBundleContract; manifest: import('./phase1.d.ts').BundleManifest; lock: import('./phase1.d.ts').CompositionLock; archivePath: string; into: string; bytes: number };
 
 /** A registry-owned physical result. Its path is operational and never part of a logical declaration. */
-export interface BundleHandle { readonly kind: string; readonly path: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: Readonly<Record<string, BundleHandle>> }
-export interface BundleMaterialization { readonly facts: readonly import('./phase1.d.ts').BundleFact[] }
+export interface BundleHandle { readonly kind: string; readonly path: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<BundleHandle> }
+export interface BundleOperationScope {
+  readonly signal: AbortSignal;
+  acquire<T>(capability: ((scope: BundleOperationScope) => T) | { acquire(scope: BundleOperationScope): T }): T;
+  defer(cleanup: (outcome: 'success' | 'failure', error?: unknown) => void | Promise<void>): void;
+
+  close(outcome?: 'success' | 'failure', error?: unknown): Promise<void>;
+  compose(declaration: import('./phase1.d.ts').BundleDeclaration): Promise<BundleHandle>;
+  decompose(bundle: BundleHandle): Promise<import('./phase1.d.ts').LogicalPack>;
+}
 export interface BundleOutput {
   mkdir(relativePath?: string): Promise<void>;
   writeFile(relativePath: string, bytes: Uint8Array): Promise<void>;
   readFile(relativePath: string): Promise<Uint8Array>;
   setExecutable(relativePath: string, executable: boolean): Promise<void>;
-  copy(bundle: BundleHandle, relativePath?: string): Promise<void>;
+  copy(bundle: import('./phase1.d.ts').MaterializedPack | BundleHandle, relativePath?: string): Promise<void>;
   newContext(relativePath?: string): BundleOutput;
 }
-export interface BundleScope { readonly output?: BundleOutput; readonly input?: BundleInput; newContext(segment?: string): BundleScope }
+export interface BundleScope {
+  readonly output?: BundleOutput;
+  readonly input?: BundleInput;
+  readonly signal?: AbortSignal;
+  readonly operation?: BundleOperationScope;
+  acquire?<T>(capability: ((scope: BundleOperationScope) => T) | { acquire(scope: BundleOperationScope): T }): T;
+  defer?(cleanup: (outcome: 'success' | 'failure', error?: unknown) => void | Promise<void>): void;
+  newContext(segment?: string): BundleScope;
+}
 export interface DataPackContext<T> { context(): T; newContext(segment: string): DataPackContext<T> }
 export type BundleContextFactory<T> = (scope: BundleScope) => T;
-/** A path-free logical recursive declaration. */
-export interface DataPack { readonly kind: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: Readonly<Record<string, DataPack>> }
-/** The registry-resolved form supplied to a composer. */
-export interface ResolvedDataPack { readonly kind: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: Readonly<Record<string, BundleHandle>> }
-export interface DecomposeNode { readonly kind: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: Readonly<Record<string, DataPack>> }
+export interface ComposeNode { readonly kind: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<import('./phase1.d.ts').MaterializedPack> }
+export interface DecomposeNode { readonly kind: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<import('./phase1.d.ts').LogicalPack> }
 export interface DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput> {
-  compose: (pack: ResolvedDataPack, context: DataPackContext<TCompose>) => BundleMaterialization | Promise<BundleMaterialization>
-  decompose?: (pack: DecomposeNode, context: DataPackContext<TDecompose>) => DataPack | Promise<DataPack>
+  compose: (pack: ComposeNode, context: DataPackContext<TCompose>) => import('./phase1.d.ts').MaterializedPack | Promise<import('./phase1.d.ts').MaterializedPack>
+  decompose?: (pack: DecomposeNode, context: DataPackContext<TDecompose>) => import('./phase1.d.ts').LogicalPack | Promise<import('./phase1.d.ts').LogicalPack>
 }
 export type BundleRegistrationContexts<TCompose, TDecompose> = { compose?: BundleContextFactory<TCompose>; decompose?: BundleContextFactory<TDecompose> };
 export class BundleRegistryError extends Error { code: string; details?: unknown }
@@ -35,23 +48,25 @@ export interface BundleRegistryOptions { sessionDirectory?: string }
 export class BundleRegistry {
   constructor(options?: BundleRegistryOptions);
   readonly sessionDirectory: string;
-  register<TCompose = BundleOutput, TDecompose = BundleInput>(kind: string, implementation: DataPackKind<TCompose, TDecompose>, contexts?: BundleContextFactory<TCompose> | BundleRegistrationContexts<TCompose, TDecompose>): this;
+  register<TCompose = BundleOutput, TDecompose = BundleInput>(kind: string, implementation: DataPackKind<TCompose, TDecompose>, contexts?: BundleContextFactory<TCompose> | BundleRegistrationContexts<TCompose, TDecompose> | import('./phase1.d.ts').KindSlotSchema, schema?: import('./phase1.d.ts').KindSlotSchema): this;
   recipeHash(declaration: import('./phase1.d.ts').BundleDeclaration): import('./phase1.d.ts').Sha256;
+  canonicalize(declaration: import('./phase1.d.ts').BundleDeclaration): import('./phase1.d.ts').BundleDeclaration;
   compose(declaration: import('./phase1.d.ts').BundleDeclaration): Promise<BundleHandle>;
-  decompose(bundle: BundleHandle): Promise<DataPack>;
+  decompose(bundle: BundleHandle): Promise<import('./phase1.d.ts').LogicalPack>;
+  withOperation<T>(callback: (operation: BundleOperationScope) => T | Promise<T>): Promise<T>;
   close(): void;
   dispose(): void;
 }
-export function canonicalizeBundleDeclaration(declaration: import('./phase1.d.ts').BundleDeclaration): import('./phase1.d.ts').BundleDeclaration;
+export function canonicalizeBundleDeclaration(declaration: import('./phase1.d.ts').BundleDeclaration, schema?: import('./phase1.d.ts').BundleSlotSchemaResolver): import('./phase1.d.ts').BundleDeclaration;
 export function createBundleRegistry(options?: BundleRegistryOptions): BundleRegistry;
 export const bundleAssemblyKind: 'bitspark.bundle-assembly/1';
-export const bundleAssemblyManifestForm: 'bitspark.bundle-assembly-manifest/v1';
+export const bundleAssemblyManifestForm: 'bitspark.bundle-assembly-manifest/v2';
 export const bundleAssemblyComposer: DataPackKind;
 export function registerBundleAssembly(registry: Pick<BundleRegistry, 'register'>): BundleRegistry;
 export class BundleInputError extends Error { code: string; details?: unknown }
 export interface BundleInputEntry { path: string; type: 'file' | 'directory'; executable: boolean }
 export interface BundleInput { readonly bundle: Pick<BundleHandle, 'path' | 'facts'>; readFile(relativePath: string): Promise<Uint8Array>; list(relativePath?: string): Promise<readonly BundleInputEntry[]>; child(relativePath: string, facts?: readonly import('./phase1.d.ts').BundleFact[]): BundleInput }
-export interface BundleDecomposition { readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: Readonly<Record<string, BundleInput>>; readonly manifest?: unknown }
+export interface BundleDecomposition { readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<BundleInput>; readonly manifest?: unknown }
 export function createBundleInput(bundle: Pick<BundleHandle, 'path' | 'facts'>): BundleInput;
 export function decomposeBundleAssembly(input: BundleInput | Pick<BundleHandle, 'path' | 'facts'>): Promise<BundleDecomposition>;
 export const repositoryBundleKind: 'bitspark.repository/1';

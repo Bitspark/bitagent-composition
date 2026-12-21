@@ -72,7 +72,7 @@ function registerContextGraph(registry, seen) {
       assert.equal(nestedCapability.kind, 'leaf');
       assert.notEqual(nestedCapability.scope, capability.scope);
       await nestedCapability.writeFile('marker.txt', Buffer.from('nested leaf\n'));
-      return { facts: [['kind', 'leaf']] };
+      return { kind: pack.kind, facts: [['kind', 'leaf']], slots };
     },
     decompose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
   }, capabilityFactory('leaf', seen));
@@ -84,7 +84,7 @@ function registerContextGraph(registry, seen) {
       const capability = context.context();
       assert.equal(capability.kind, 'counter');
       await capability.writeFile('counter.txt', Buffer.from('counter\n'));
-      return { facts: [['kind', 'counter']] };
+      return { kind: pack.kind, facts: [['kind', 'counter']], slots };
     },
     decompose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
   }, capabilityFactory('counter', seen));
@@ -105,7 +105,7 @@ function registerContextGraph(registry, seen) {
       assert.equal(nestedCapability.kind, 'parent');
       assert.notEqual(nestedCapability.scope, capability.scope);
       await nestedCapability.writeFile('marker.txt', Buffer.from('parent nested\n'));
-      return { facts: [['kind', 'parent']] };
+      return { kind: pack.kind, facts: [['kind', 'parent']], slots };
     },
     async decompose(pack, context) {
       const capability = context.context();
@@ -213,7 +213,7 @@ test('per-kind context and archive failures retain explicit error boundaries', a
     let lazyFactoryCalls = 0;
     registry.register('e2e.context-lazy/1', {
       async compose(pack) {
-        return { facts: pack.facts };
+        return { kind: pack.kind, facts: pack.facts, slots: pack.slots };
       },
     }, () => {
       lazyFactoryCalls += 1;
@@ -232,7 +232,7 @@ test('per-kind context and archive failures retain explicit error boundaries', a
         const { facts } = pack;
         const capability = context.context();
         await capability.writeFile('../escape.txt', Buffer.from('blocked'));
-        return { facts };
+        return { kind: pack.kind, facts, slots };
       },
     }, capabilityFactory('unsafe', []));
     await assert.rejects(
@@ -244,7 +244,7 @@ test('per-kind context and archive failures retain explicit error boundaries', a
       async compose(pack, context) {
         const { facts } = pack;
         context.context();
-        return { facts };
+        return { kind: pack.kind, facts, slots };
       },
     }, () => { throw new Error('capability unavailable'); });
     await assert.rejects(

@@ -1,7 +1,7 @@
 import { cpSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateKindSlotSchema } from './phase1.mjs';
+import { canonicalJson, canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateKindSlotSchema } from './phase1.mjs';
 import { createBundleInput } from './input.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -24,6 +24,9 @@ export class BundleRegistryError extends Error {
 }
 
 const fail = (code, message, details = undefined) => { throw new BundleRegistryError(code, message, details); };
+const throwIfAborted = (operation) => {
+  if (operation?.signal?.aborted) fail('operation_cancelled', 'bundle operation was cancelled');
+};
 
 function isWithin(parent, candidate) {
   const relative = path.relative(parent, candidate);
@@ -192,10 +195,6 @@ function createOperationScope() {
       if (typeof cleanup !== 'function') fail('cleanup_invalid', 'operation cleanup must be a function');
       cleanups.push(cleanup);
     },
-    fork() {
-      assertOpen();
-      return scope;
-    },
     async close(outcome = 'success', error = undefined) {
       if (closed) return;
       closed = true;
@@ -267,18 +266,23 @@ export class BundleRegistry {
   register(kind, implementation, contexts = undefined, schema = undefined) {
     if (typeof kind !== 'string' || kind.trim() === '') fail('kind_invalid', 'bundle kind must be a non-empty string');
     if (!isRecord(implementation) || typeof implementation.compose !== 'function') fail('implementation_invalid', `kind ${kind} must supply compose(pack, context)`);
+    const contextsAreSchema = isRecord(contexts)
+      && Object.prototype.hasOwnProperty.call(contexts, 'ports')
+      && Object.prototype.hasOwnProperty.call(contexts, 'unknownPorts');
+    const contextOptions = contextsAreSchema ? undefined : contexts;
     const registrationSchema = schema
-      ?? (isRecord(contexts) && Object.prototype.hasOwnProperty.call(contexts, 'schema') ? contexts.schema : undefined)
+      ?? (contextsAreSchema ? contexts : undefined)
+      ?? (isRecord(contextOptions) && Object.prototype.hasOwnProperty.call(contextOptions, 'schema') ? contextOptions.schema : undefined)
       ?? implementation.schema;
     let normalizedSchema;
     if (registrationSchema !== undefined) {
       try { normalizedSchema = validateKindSlotSchema(registrationSchema); }
       catch (error) { fail('schema_invalid', `kind ${kind} has an invalid slot schema: ${error instanceof Error ? error.message : String(error)}`); }
     }
-    const composeContext = typeof contexts === 'function'
-      ? contexts
-      : (isRecord(contexts) && typeof contexts.compose === 'function' ? contexts.compose : (scope) => scope.output);
-    const decomposeContext = isRecord(contexts) && typeof contexts.decompose === 'function' ? contexts.decompose : (scope) => scope.input;
+    const composeContext = typeof contextOptions === 'function'
+      ? contextOptions
+      : (isRecord(contextOptions) && typeof contextOptions.compose === 'function' ? contextOptions.compose : (scope) => scope.output);
+    const decomposeContext = isRecord(contextOptions) && typeof contextOptions.decompose === 'function' ? contextOptions.decompose : (scope) => scope.input;
     if (typeof composeContext !== 'function' || typeof decomposeContext !== 'function') fail('context_factory_invalid', `kind ${kind} must supply context factories`);
     if (this.#implementations.has(kind)) fail('kind_duplicate', `bundle kind is already registered: ${kind}`);
     this.#implementations.set(kind, { implementation, composeContext, decomposeContext, schema: normalizedSchema });
@@ -286,7 +290,12 @@ export class BundleRegistry {
   }
 
   recipeHash(declaration) {
-    return digestBundleDeclaration(declaration, (kind) => this.#implementations.get(kind)?.schema);
+    return digestBundleDeclaration(this.canonicalize(declaration), (kind) => this.#implementations.get(kind)?.schema);
+  }
+
+  canonicalize(declaration) {
+    if (this.#closed) fail('registry_closed', 'bundle registry is closed');
+    return freezeTree(validateBundleDeclaration(declaration, (kind) => this.#implementations.get(kind)?.schema));
   }
 
   async compose(declaration) {
@@ -314,10 +323,15 @@ export class BundleRegistry {
       await operationScope.close('success');
       return result;
     } catch (error) {
+      let cleanupError;
       try { await operationScope.close('failure', error); }
-      catch (cleanupError) {
-        if (error instanceof BundleRegistryError) {
-          error.details = { ...(error.details ?? {}), cleanupError };
+      catch (failure) { cleanupError = failure; }
+      if (cleanupError !== undefined) {
+        if (error !== null && typeof error === 'object') {
+          error.cleanupError = cleanupError;
+          if (error instanceof BundleRegistryError) error.details = { ...(error.details ?? {}), cleanupError };
+        } else {
+          throw new AggregateError([error, cleanupError], 'bundle operation and cleanup failed');
         }
       }
       throw error;
@@ -327,7 +341,7 @@ export class BundleRegistry {
   }
 
   async #composeInOperation(declaration, operation) {
-    const canonical = freezeTree(validateBundleDeclaration(declaration, (kind) => this.#implementations.get(kind)?.schema));
+    const canonical = this.canonicalize(declaration);
     return this.#compose(this.#prepare(canonical), [], operation);
   }
 
@@ -336,6 +350,7 @@ export class BundleRegistry {
   }
 
   async #decompose(bundle, ancestors, operation) {
+    throwIfAborted(operation);
     if (ancestors.some((entry) => entry.bundle === bundle)) fail('bundle_cycle', 'materialized bundle slots contain a cycle', { path: ancestors.map((entry) => entry.slot).filter(Boolean) });
     if (!isRecord(bundle) || typeof bundle.kind !== 'string' || typeof bundle.path !== 'string') fail('bundle_invalid', 'decompose requires a materialized bundle with kind and path');
     const root = absoluteDirectory(bundle.path);
@@ -379,6 +394,7 @@ export class BundleRegistry {
   }
 
   async #compose(prepared, ancestors, operation) {
+    throwIfAborted(operation);
     const cycleAt = ancestors.findIndex((entry) => entry.hash === prepared.hash);
     if (cycleAt !== -1) fail('bundle_cycle', `bundle recipe cycle through ${prepared.hash}`, { path: ancestors.slice(cycleAt).map((entry) => entry.slot).filter(Boolean) });
     const completed = this.#completed.get(prepared.hash);
@@ -392,6 +408,7 @@ export class BundleRegistry {
   }
 
   async #build(prepared, ancestors, operation) {
+    throwIfAborted(operation);
     const resolved = await Promise.all(Object.entries(prepared.slots).map(async ([slot, children]) => [slot, await Promise.all(children.map((child, index) => this.#compose(child, [...ancestors, { hash: prepared.hash, slot, index }], operation)))]));
     const resolvedSlots = Object.freeze(Object.fromEntries(resolved));
     const slots = Object.freeze(Object.fromEntries(resolved.map(([slot, children]) => [slot, Object.freeze(children.map((child) => this.#toMaterialized(child)))])));
@@ -408,6 +425,7 @@ export class BundleRegistry {
         fail('materialization_failed', `bundle kind ${prepared.declaration.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { kind: prepared.declaration.kind, recipeHash: prepared.hash, cause: error });
       }
       const materialized = materializedBundle(output, prepared.declaration.kind, (kind) => this.#implementations.get(kind)?.schema);
+      if (canonicalJson(materialized.slots) !== canonicalJson(slots)) fail('materialization_invalid', 'implementation must preserve the recursively materialized child slots');
       const facts = materialized.facts;
       ensureSafeTree(outputDirectory);
       const destination = path.join(this.#recipeDirectory, prepared.hash.slice('sha256:'.length));

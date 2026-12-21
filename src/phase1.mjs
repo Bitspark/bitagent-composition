@@ -167,7 +167,7 @@ const IDENTITY_NORMALIZERS = new Set(['path', 'string', 'package', 'numeric']);
 
 function validateSlotRule(value, path) {
   const rule = record(value, path);
-  unknown(rule, new Set(['min', 'max', 'order', 'identity']), path);
+  unknown(rule, new Set(['min', 'max', 'order', 'identity', 'expectedKinds']), path);
   integer(rule.min, `${path}.min`);
   if (rule.max !== 'many') integer(rule.max, `${path}.max`);
   if (rule.max !== 'many' && rule.max < rule.min) fail('schema_invalid', 'max must be at least min', path);
@@ -184,11 +184,17 @@ function validateSlotRule(value, path) {
     }
   }
   if (rule.order !== 'ordered' && !hasOwn(rule, 'identity')) fail('schema_invalid', 'set and multiset ports require an identity rule', path);
+  let expectedKinds;
+  if (hasOwn(rule, 'expectedKinds')) {
+    expectedKinds = array(rule.expectedKinds, `${path}.expectedKinds`).map((kind, index) => text(kind, `${path}.expectedKinds[${index}]`));
+    uniqueStrings(expectedKinds, `${path}.expectedKinds`);
+  }
   return {
     min: rule.min,
     max: rule.max,
     order: rule.order,
     ...(hasOwn(rule, 'identity') ? { identity: { ...rule.identity } } : {}),
+    ...(expectedKinds === undefined ? {} : { expectedKinds }),
   };
 }
 
@@ -245,8 +251,18 @@ function normalizeSlotChildren(value, slot, path, active, schema, schemaResolver
     if (rule.max !== 'many' && children.length > rule.max) fail('schema_invalid', `allows at most ${rule.max} children`, path);
   }
   const normalized = children.map((child, index) => validateBundleDeclarationInternal(child, `${path}[${index}]`, active, schemaResolver));
+  if (rule?.expectedKinds) for (const [index, child] of normalized.entries()) if (!rule.expectedKinds.includes(child.kind)) fail('schema_invalid', `child kind ${child.kind} is not allowed in ${slot}`, `${path}[${index}].kind`);
   if (!rule || rule.order === 'ordered') return normalized;
-  const keyed = normalized.map((child, index) => ({ child, index, key: declarationIdentity(child, rule, `${path}[${index}]`, schemaResolver) }));
+  const normalizedIdentity = normalized.map((child, index) => {
+    if (rule.identity?.kind !== 'fact' || rule.identity.normalize === undefined) return child;
+    const factIndex = child.facts.findIndex(([name]) => name === rule.identity.name);
+    if (factIndex < 0) return child;
+    const facts = child.facts.map((fact, current) => current === factIndex
+      ? Object.freeze([fact[0], normalizeIdentityValue(fact[1], rule.identity.normalize, `${path}[${index}].${rule.identity.name}`)])
+      : fact);
+    return { ...child, facts };
+  });
+  const keyed = normalizedIdentity.map((child, index) => ({ child, index, key: declarationIdentity(child, rule, `${path}[${index}]`, schemaResolver) }));
   keyed.sort((left, right) => {
     const keyOrder = compareCodeUnits(left.key, right.key);
     return keyOrder || compareCodeUnits(canonicalJson(left.child), canonicalJson(right.child));

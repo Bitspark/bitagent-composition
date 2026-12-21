@@ -10,7 +10,8 @@ test('assembly materializer copies named child slots and writes a deterministic 
   const registry = new BundleRegistry();
   try {
     registry.register('fixture.file/1', {
-      async compose({ facts, slots }, context) {
+      async compose(pack, context) {
+        const { facts, slots } = pack;
         await context.context().writeFile('value.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
         return { kind: 'fixture.file/1', facts, slots };
       },

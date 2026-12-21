@@ -75,12 +75,12 @@ function collectBundleArchiveEntries(root, prefix = 'bundle') {
 /** Materializes a declaration and writes its directory as a deterministic generic ZIP. */
 export async function composeBundleDeclaration({ declaration: declarationValue, registry, outDirectory, archiveName = 'bundle.zip', sourceDateEpoch = 0 } = {}) {
   if (!(registry instanceof BundleRegistry)) fail('registry_invalid', 'registry must be supplied by the caller');
-  const declaration = validateBundleDeclaration(declarationValue);
+  const declaration = registry.canonicalize(declarationValue);
   if (typeof archiveName !== 'string' || archiveName.length === 0 || archiveName.includes('\0') || archiveName.includes('/') || archiveName.includes('\\') || archiveName === '.' || archiveName === '..') fail('archive_path_invalid', 'archiveName must be a plain file name');
   const destinationDirectory = path.resolve(outDirectory ?? process.cwd());
   const archivePath = path.join(destinationDirectory, archiveName);
   const bundle = await registry.compose(declaration);
-  const recipeHash = digestBundleDeclaration(declaration);
+  const recipeHash = registry.recipeHash(declaration);
   const declarationEntry = { name: 'bundle-declaration.json', bytes: bytesOf(declaration), executable: false };
   const zipBytes = writeZip([declarationEntry, ...collectBundleArchiveEntries(bundle.path)], sourceDateEpoch);
   mkdirSync(path.dirname(archivePath), { recursive: true });

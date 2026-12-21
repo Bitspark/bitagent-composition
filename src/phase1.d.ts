@@ -35,6 +35,7 @@ export interface SlotRule {
   readonly max: number | 'many';
   readonly order: PortOrder;
   readonly identity?: IdentityRule;
+  readonly expectedKinds?: readonly string[];
 }
 export interface KindSlotSchema {
   readonly ports: Readonly<Record<string, SlotRule>>;
