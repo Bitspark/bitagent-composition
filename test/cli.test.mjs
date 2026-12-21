@@ -1,16 +1,34 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { contractFixturePath } from './contract-fixtures.mjs';
 import test from 'node:test';
-import { digestBundleRequest, parseJson } from '../src/phase1.mjs';
+import { createBundleRequest, createLock, digestBundleRequest, digestLock, parseJson } from '../src/phase1.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'bin', 'bitagent-bundle.mjs');
 const fixture = (name) => contractFixturePath(name);
 const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' });
+
+function fixtureRepository(parent) {
+  const repository = path.join(parent, 'source');
+  mkdirSync(path.join(repository, '.bitagent'), { recursive: true });
+  writeFileSync(path.join(repository, 'repository-role.json'), JSON.stringify({ schema: 'bitspark.repository-role/v1', role: 'fixture-interface', serves: [], uses: [] }));
+  writeFileSync(path.join(repository, '.bitagent', 'targets.json'), JSON.stringify({ form: 'bitspark.repository-targets/v1', sources: [], targets: { install: { purpose: 'build', commands: { any: ['node', '--version'] } }, test: { purpose: 'test', children: ['install', 'test-only'] }, 'test-only': { purpose: 'test', commands: { any: ['node', '--version'] } } } }));
+  writeFileSync(path.join(repository, 'source.txt'), 'fixture source\n');
+  execFileSync('git', ['init', '-q', repository]);
+  execFileSync('git', ['-C', repository, 'add', '.']);
+  execFileSync('git', ['-C', repository, '-c', 'user.name=composition-cli-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture']);
+  const commit = execFileSync('git', ['-C', repository, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  return { repository, commit };
+}
+
+function cliRequest(source, archivePath) {
+  const lock = createLock({ compositionId: 'cli-fixture', family: 'fixture', product: 'fixture', picks: [{ id: 'interface', role: 'fixture-interface', kind: 'interface', version: '1.0.0', exclusive: true, source: { type: 'git', repository: 'fixture/interface', url: 'https://example.invalid/interface.git', commit: source.commit } }], policy: { network: 'off' } });
+  return createBundleRequest({ lock, expectedLockDigest: digestLock(lock), output: { archivePath, format: 'zip', mode: 'source', includeEvidence: false, includeTestReports: false, rootDirectory: 'cli-fixture' }, build: { installDependencies: false, runTests: false, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 }, verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true }, execution: { network: 'off' } });
+}
 
 test('lock verify prints the canonical versioned digest', () => {
   const result = run('lock', 'verify', '--file', fixture('valid-lock.json'));
@@ -33,6 +51,52 @@ test('compose requires handed-over sources', () => {
   const output = JSON.parse(result.stdout);
   assert.equal(output.ok, false);
   assert.equal(output.code, 'schema');
+});
+
+test('compose and verify commands print their versioned result forms', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-compose-'));
+  try {
+    const source = fixtureRepository(directory);
+    const request = cliRequest(source, 'bundle.zip');
+    const requestFile = path.join(directory, 'request.json');
+    const sourcesFile = path.join(directory, 'sources.json');
+    const output = path.join(directory, 'out');
+    writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(sourcesFile, JSON.stringify({ form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: source.repository }] }));
+    const composed = run('compose', '--options', requestFile, '--sources', sourcesFile, '--out', output);
+    assert.equal(composed.status, 0, composed.stderr);
+    const result = JSON.parse(composed.stdout);
+    assert.equal(result.form, 'bitagent.composition.bundle-result/1');
+    assert.equal(result.status, 'succeeded');
+    const verified = run('verify', '--archive', path.join(output, 'bundle.zip'), '--into', path.join(directory, 'unpacked'));
+    assert.equal(verified.status, 0, verified.stderr);
+    const proof = JSON.parse(verified.stdout);
+    assert.equal(proof.form, 'bitagent.composition.verified-bundle/1');
+    assert.deepEqual(Object.keys(proof).sort(), ['bundleDigest', 'bundleId', 'entrypoints', 'form', 'lockDigest', 'manifestDigest'].sort());
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose refusal prints its failed bundle result', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-compose-failed-'));
+  try {
+    const source = fixtureRepository(directory);
+    const request = cliRequest(source, 'bundle.zip');
+    request.output.mode = 'runtime';
+    const requestFile = path.join(directory, 'request.json');
+    const sourcesFile = path.join(directory, 'sources.json');
+    writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(sourcesFile, JSON.stringify({ form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: source.repository }] }));
+    const composed = run('compose', '--options', requestFile, '--sources', sourcesFile, '--out', path.join(directory, 'out'));
+    assert.equal(composed.status, 6);
+    const result = JSON.parse(composed.stdout);
+    assert.equal(result.form, 'bitagent.composition.bundle-result/1');
+    assert.equal(result.status, 'failed');
+    assert.equal(result.diagnostics[0].code, 'not-available-yet');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('verify binds a result requestDigest when a request is supplied', () => {

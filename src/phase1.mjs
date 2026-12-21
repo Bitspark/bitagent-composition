@@ -409,13 +409,10 @@ function validateTarget(value, path) {
     if (hasOwn(requires, 'facts')) { array(requires.facts, `${path}.requires.facts`); const seen = new Set(); requires.facts.forEach((item, index) => { const requirement = validateFactRequirement(item, `${path}.requires.facts[${index}]`); if (seen.has(requirement.name)) fail('duplicate_entry', `duplicate fact ${requirement.name}`, `${path}.requires.facts[${index}]`); seen.add(requirement.name); }); }
     if (hasOwn(requires, 'secrets')) {
       array(requires.secrets, `${path}.requires.secrets`);
-      const seen = new Set();
       requires.secrets.forEach((item, index) => {
         const secret = record(item, `${path}.requires.secrets[${index}]`);
         unknown(secret, new Set(['use', 'command', 'tool', 'reach']), `${path}.requires.secrets[${index}]`);
         text(secret.use, `${path}.requires.secrets[${index}].use`); integer(secret.command, `${path}.requires.secrets[${index}].command`); text(secret.tool, `${path}.requires.secrets[${index}].tool`); text(secret.reach, `${path}.requires.secrets[${index}].reach`);
-        if (seen.has(secret.use)) fail('duplicate_entry', `duplicate secret use ${secret.use}`, `${path}.requires.secrets[${index}]`);
-        seen.add(secret.use);
       });
     }
     if (hasOwn(requires, 'needs')) {
