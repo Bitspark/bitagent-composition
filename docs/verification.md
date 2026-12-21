@@ -41,7 +41,8 @@ structurally valid while the implementation remains JavaScript.
 
 Source materialization is intentionally bounded. It requires `mode: "source"`,
 network `off`, `installDependencies: false`, and `runTests: false`. It checks each
-source at the lock commit, reads committed Git blobs, sorts archive entries by
+handed source set against the lock before applying policy and dependency planning,
+then checks each source at the lock commit, reads committed Git blobs, sorts archive entries by
 UTF-16 path order, writes the lock and manifest, reopens the archive, and writes
 a bundle result. Runtime bundles, dependency installation, provider execution,
 and test reports remain later phases.

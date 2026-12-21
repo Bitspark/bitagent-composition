@@ -382,13 +382,13 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
   let extraction;
   try {
     const sources = validateCompositionSources(sourcesValue);
+    const { roots } = validateSourceRoots(request, sources);
     if (request.output.mode !== 'source') fail('not-available-yet', 'only source mode is available');
     if (request.build?.installDependencies || request.build?.runTests) fail('not-available-yet', 'compose does not install dependencies or run tests');
     if (request.build?.cleanCheckout === false) fail('not-available-yet', 'compose requires cleanCheckout to remain enabled');
     if (request.verification?.verifyGitCommit === false) fail('not-available-yet', 'compose requires verifyGitCommit to remain enabled');
     if (request.execution?.network && request.execution.network !== 'off') fail('not-available-yet', 'compose requires network off');
     planComposition(request.lock);
-    const { roots } = validateSourceRoots(request, sources);
     const pickedFiles = new Map();
     for (const pick of request.lock.picks) {
       const root = roots.get(pick.id);
