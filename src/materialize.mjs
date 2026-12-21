@@ -948,7 +948,14 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
     const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
     const runtimeLimitations = request.output.mode === 'source'
       ? ['source-only bundle', 'dependencies are not installed', 'tests are not run']
-      : ['runtime files are selected from declared output paths', 'runtime consumers must execute with network disabled', `runtime platform is ${buildFacts.facts.os}/${buildFacts.facts.architecture} with node ${buildFacts.facts.node}`];
+      : [
+        'runtime files are selected from declared output paths',
+        'runtime consumers must execute with network disabled',
+        `runtime platform is ${buildFacts.facts.os}/${buildFacts.facts.architecture} with node ${buildFacts.facts.node}`,
+        'consumer commands are not declared for directory outputs',
+        'external runtime program needs are not represented in the manifest',
+        'tests run in the isolated build workspace; archive reopening does not rerun them',
+      ];
     if (request.output.mode === 'runtime-and-source') runtimeLimitations.push('source files are included alongside runtime files');
     const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), reproducibility: { deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: true, limitations: runtimeLimitations } });
     const manifestBytes = bytesOf(manifest);

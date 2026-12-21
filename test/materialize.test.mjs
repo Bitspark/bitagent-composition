@@ -160,6 +160,9 @@ test('compose builds a self-contained offline runtime and preserves executable m
     assert.equal(composed.result.components[0].tests.status, 'passed');
     assert.equal(composed.manifest.mode, 'runtime');
     assert.ok(composed.manifest.files.some((file) => file.path.endsWith('/runtime-platform.json')));
+    assert.ok(composed.manifest.reproducibility.limitations.includes('consumer commands are not declared for directory outputs'));
+    assert.ok(composed.manifest.reproducibility.limitations.includes('external runtime program needs are not represented in the manifest'));
+    assert.ok(composed.manifest.reproducibility.limitations.includes('tests run in the isolated build workspace; archive reopening does not rerun them'));
     assert.equal(parseZip(readFileSync(composed.archivePath)).find((entry) => entry.name.endsWith('/components/runtime/launch.mjs')).executable, true);
     const unpacked = path.join(directory, 'unpacked');
     const verified = verifyArchiveFile({ archivePath: composed.archivePath, into: unpacked, expectedBundleDigest: composed.result.archive.sha256 });
