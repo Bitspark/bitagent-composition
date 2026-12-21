@@ -303,58 +303,103 @@ function componentResult(pick, files) {
   return { pickId: pick.id, role: pick.role, source: { ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { treeDigest: pick.source.treeDigest } : {}) }, status: 'succeeded', outputs: files.filter((file) => file.component === pick.id).map((file) => ({ name: file.relative, path: file.name, sha256: digestBytes(file.bytes), bytes: file.bytes.length, present: true })) };
 }
 
+function archiveOutputPath(request, outDirectory) {
+  const outputDirectory = path.resolve(outDirectory ?? path.dirname(request.output.archivePath));
+  return path.isAbsolute(request.output.archivePath) ? request.output.archivePath : path.resolve(outputDirectory, request.output.archivePath);
+}
+
+function resultOutputPath(archivePath) {
+  return archivePath.replace(/\.zip$/i, '.result.json');
+}
+
+function failedBundleResult(request, requestDigest, lockDigest, startedAt, archivePath, error) {
+  const finishedAt = new Date().toISOString();
+  const diagnostic = {
+    code: String(error?.code ?? 'compose_failed'),
+    message: error instanceof Error ? error.message : String(error),
+  };
+  return validateBundleResult({
+    form: 'bitagent.composition.bundle-result/1',
+    resultId: `${request.lock.compositionId}-${requestDigest.slice(7, 19)}-failed`,
+    status: 'failed',
+    startedAt,
+    finishedAt,
+    compositionId: request.lock.compositionId,
+    lockDigest,
+    requestDigest,
+    tool: toolInfo(),
+    components: request.lock.picks.map((pick) => ({
+      pickId: pick.id,
+      role: pick.role,
+      source: { ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}) },
+      status: 'failed',
+      outputs: [],
+    })),
+    diagnostics: [diagnostic],
+    environment: machineFacts(),
+    limitations: ['no archive was published', 'the composition step does not install dependencies or run tests'],
+  });
+}
+
 export function composeBundle({ request: requestValue, sources: sourcesValue, outDirectory } = {}) {
   const startedAt = new Date().toISOString();
   const request = validateBundleRequest(requestValue);
-  const sources = validateCompositionSources(sourcesValue);
   const requestDigest = digestBundleRequest(request);
   const lockDigest = digestLock(request.lock);
-  if (request.output.mode !== 'source') fail('policy_not_available_yet', 'only source mode is available');
-  if (request.build?.installDependencies || request.build?.runTests) fail('policy_not_available_yet', 'compose does not install dependencies or run tests');
-  if (request.execution?.network && request.execution.network !== 'off') fail('policy_not_available_yet', 'compose requires network off');
-  planComposition(request.lock);
-  const { byId, roots } = validateSourceRoots(request, sources);
-  const pickedFiles = new Map();
-  for (const pick of request.lock.picks) {
-    const root = roots.get(pick.id);
-    if (pick.source.type !== 'git') fail('source_invalid', `compose does not materialize artifact pick ${pick.id}`);
-    const actualCommit = gitHead(root);
-    if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('identity_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
-    if (request.build?.cleanCheckout !== false && git(root, ['status', '--porcelain', '--untracked-files=all']).trim() !== '') fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
-    validateDeclarations(root, pick);
-    const files = collectTrackedFiles(root, pick.id, request.output.rootDirectory);
-    if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(files) !== pick.source.treeDigest) fail('identity_mismatch', `pick ${pick.id} tree digest differs from the lock`);
-    pickedFiles.set(pick.id, files);
-  }
-  const allSourceFiles = [...pickedFiles.values()].flat().sort((left, right) => compareUtf16(left.name, right.name));
-  const rootDirectory = asArchivePath(request.output.rootDirectory);
-  const lockBytes = bytesOf(request.lock);
-  const lockName = `${rootDirectory}/lock.json`;
-  const lockEntry = { name: lockName, bytes: lockBytes, executable: false, kind: 'metadata' };
-  const manifestFiles = [{ path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), kind: 'metadata' }, ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), component: file.component, kind: file.kind }))].sort((left, right) => compareUtf16(left.path, right.path));
-  const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: [`${rootDirectory}/components/${pick.id}`] }));
-  const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: [], reproducibility: { deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: true, limitations: ['source-only bundle', 'dependencies are not installed', 'tests are not run'] } });
-  const manifestBytes = bytesOf(manifest);
-  const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
-  const zipBytes = writeZip([lockEntry, ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0);
-  const outputDirectory = path.resolve(outDirectory ?? path.dirname(request.output.archivePath));
-  const archivePath = path.isAbsolute(request.output.archivePath) ? request.output.archivePath : path.resolve(outputDirectory, request.output.archivePath);
-  mkdirSync(path.dirname(archivePath), { recursive: true });
-  const temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
-  const extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
+  const archivePath = archiveOutputPath(request, outDirectory);
+  const resultPath = resultOutputPath(archivePath);
   try {
+    const sources = validateCompositionSources(sourcesValue);
+    if (request.output.mode !== 'source') fail('not-available-yet', 'only source mode is available');
+    if (request.build?.installDependencies || request.build?.runTests) fail('not-available-yet', 'compose does not install dependencies or run tests');
+    if (request.execution?.network && request.execution.network !== 'off') fail('not-available-yet', 'compose requires network off');
+    planComposition(request.lock);
+    const { roots } = validateSourceRoots(request, sources);
+    const pickedFiles = new Map();
+    for (const pick of request.lock.picks) {
+      const root = roots.get(pick.id);
+      if (pick.source.type !== 'git') fail('source_invalid', `compose does not materialize artifact pick ${pick.id}`);
+      const actualCommit = gitHead(root);
+      if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
+      if (request.build?.cleanCheckout !== false && git(root, ['status', '--porcelain', '--untracked-files=all']).trim() !== '') fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
+      validateDeclarations(root, pick);
+      const files = collectTrackedFiles(root, pick.id, request.output.rootDirectory);
+      if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(files) !== pick.source.treeDigest) fail('source_tree_mismatch', `pick ${pick.id} tree digest differs from the lock`);
+      pickedFiles.set(pick.id, files);
+    }
+    const allSourceFiles = [...pickedFiles.values()].flat().sort((left, right) => compareUtf16(left.name, right.name));
+    const rootDirectory = asArchivePath(request.output.rootDirectory);
+    const lockBytes = bytesOf(request.lock);
+    const lockName = `${rootDirectory}/lock.json`;
+    const lockEntry = { name: lockName, bytes: lockBytes, executable: false, kind: 'metadata' };
+    const manifestFiles = [{ path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), kind: 'metadata' }, ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), component: file.component, kind: file.kind }))].sort((left, right) => compareUtf16(left.path, right.path));
+    const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: [`${rootDirectory}/components/${pick.id}`] }));
+    const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: [], reproducibility: { deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: true, limitations: ['source-only bundle', 'dependencies are not installed', 'tests are not run'] } });
+    const manifestBytes = bytesOf(manifest);
+    const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
+    const zipBytes = writeZip([lockEntry, ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0);
+    mkdirSync(path.dirname(archivePath), { recursive: true });
+    const temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
+    const extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
     writeFileSync(temporary, zipBytes, { flag: 'wx' });
     verifyArchiveFile({ archivePath: temporary, into: extraction, expectedBundleDigest: digestBytes(zipBytes), expectedLockDigest: lockDigest, expectedManifestDigest: digestBytes(manifestBytes), maxArchiveBytes: request.verification?.maxArchiveBytes });
     if (existsSync(archivePath)) rmSync(archivePath, { force: true });
     renameSync(temporary, archivePath);
-  } finally {
     rmSync(extraction, { recursive: true, force: true });
     rmSync(temporary, { force: true });
+    const finishedAt = new Date().toISOString();
+    const result = validateBundleResult({ form: 'bitagent.composition.bundle-result/1', resultId: `${manifest.bundleId}-${requestDigest.slice(7, 19)}`, status: 'succeeded', startedAt, finishedAt, compositionId: request.lock.compositionId, lockDigest, requestDigest, tool: manifest.tool, archive: { path: archivePath, sha256: digestBytes(zipBytes), bytes: zipBytes.length, manifestDigest: digestBytes(manifestBytes) }, components: request.lock.picks.map((pick) => componentResult(pick, pickedFiles.get(pick.id) ?? [])), diagnostics: [], environment: machineFacts(), limitations: ['source-only bundle', 'the composition step does not install dependencies or run tests'] });
+    writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+    return { archivePath, resultPath, result, manifest, lockDigest, requestDigest };
+  } catch (error) {
+    // A failed compose must not leave a stale or partial archive under the requested name.
+    try { rmSync(archivePath, { force: true }); } catch { /* preserve the original refusal */ }
+    try {
+      const result = failedBundleResult(request, requestDigest, lockDigest, startedAt, archivePath, error);
+      mkdirSync(path.dirname(resultPath), { recursive: true });
+      writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+    } catch { /* preserve the original refusal if diagnostics cannot be written */ }
+    throw error;
   }
-  const finishedAt = new Date().toISOString();
-  const result = validateBundleResult({ form: 'bitagent.composition.bundle-result/1', resultId: `${manifest.bundleId}-${requestDigest.slice(7, 19)}`, status: 'succeeded', startedAt, finishedAt, compositionId: request.lock.compositionId, lockDigest, requestDigest, tool: manifest.tool, archive: { path: archivePath, sha256: digestBytes(zipBytes), bytes: zipBytes.length, manifestDigest: digestBytes(manifestBytes) }, components: request.lock.picks.map((pick) => componentResult(pick, pickedFiles.get(pick.id) ?? [])), diagnostics: [], environment: machineFacts(), limitations: ['source-only bundle', 'the composition step does not install dependencies or run tests'] });
-  const resultPath = archivePath.replace(/\.zip$/i, '.result.json');
-  writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
-  return { archivePath, resultPath, result, manifest, lockDigest, requestDigest };
 }
 

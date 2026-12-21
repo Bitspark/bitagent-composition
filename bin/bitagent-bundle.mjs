@@ -73,6 +73,7 @@ function readJson(file) {
 
 function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
+  if (code === 'not-available-yet') return 'not-available-yet';
   if (code.includes('lock_digest')) return 'schema';
   if (code.includes('identity')) return 'identity_mismatch';
   if (code.includes('dependency') || code.includes('cycle') || code.includes('interface') || code.includes('role') || code.includes('source') || code.includes('commit') || code.includes('declaration')) return 'graph';
