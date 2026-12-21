@@ -49,7 +49,7 @@ export interface RepositoryBundleComposeInput {
 }
 export interface RepositoryBundleDecomposeInput {
   readonly node: MaterializedPack;
-  readonly archive?: RepositoryArtifactReference;
+  readonly archive: RepositoryArtifactReference;
   readonly input?: unknown;
   readonly context: DataPackContext<unknown>;
   readonly meta?: unknown;

@@ -71,6 +71,15 @@ test('repository provider rejects incomplete capability sets', () => {
   assert.throws(() => createRepositoryBundleProvider({ git: {} }, { compose() {}, decompose() {} }), /service git\.worktreeRoot is required/);
 });
 
+test('repository provider decompose requires one archive artifact', async () => {
+  const provider = createRepositoryBundleProvider(services(), {
+    compose: async () => ({ facts: [], manifest: pack(repositoryManifestKind), archive: artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 }) }),
+    decompose: async () => ({ facts: [], slots: {} }),
+  });
+  const codec = createRepositoryBundleCodec(provider);
+  await assert.rejects(() => codec.decompose(pack(repositoryBundleKind), { context: () => ({}) }), /archive slot must contain exactly one artifact/);
+});
+
 test('artifact references validate their transport identity', () => {
   assert.throws(() => artifactReference({ uri: '', digest: 'sha256:a', size: 1 }), /uri/);
   assert.throws(() => artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: -1 }), /size/);

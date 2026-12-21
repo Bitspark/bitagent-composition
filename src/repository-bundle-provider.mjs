@@ -90,7 +90,9 @@ export function createRepositoryBundleCodec(provider) {
       return resultPack(node, await provider.compose({ node, output: contextValue(context), context, meta }));
     },
     async decompose(node, context, meta = undefined) {
-      const result = await provider.decompose({ node, archive: artifactFromSlots(node.slots), input: contextValue(context), context, meta });
+      const archive = artifactFromSlots(node.slots);
+      if (archive === undefined) fail('repository bundle archive slot must contain exactly one artifact reference');
+      const result = await provider.decompose({ node, archive, input: contextValue(context), context, meta });
       if (!isRecord(result)) fail('repository provider decompose result must be an object');
       const outputSlots = result.slots ?? {};
       if (!isRecord(outputSlots)) fail('repository provider decompose result.slots must be an object');
