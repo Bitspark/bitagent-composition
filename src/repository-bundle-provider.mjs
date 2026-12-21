@@ -43,7 +43,7 @@ export function artifactReference({ uri, digest, size, mediaType = 'application/
   text(mediaType, 'artifact mediaType');
   const artifactFacts = [['digest', digest], ['mediaType', mediaType], ['size', size], ['uri', uri]];
   if (manifestDigest !== undefined) artifactFacts.push(['manifestDigest', text(manifestDigest, 'artifact manifestDigest')]);
-  return Object.freeze({ kind: repositoryArtifactKind, facts: Object.freeze(artifactFacts), slots: Object.freeze({}) });
+  return Object.freeze({ kind: repositoryArtifactKind, facts: Object.freeze(facts(artifactFacts, 'artifact facts')), slots: Object.freeze({}) });
 }
 
 function artifactFromSlots(slots) {

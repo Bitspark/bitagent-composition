@@ -86,6 +86,7 @@ test('artifact references validate their transport identity', () => {
   const ref = artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: 0 });
   assert.equal(ref.kind, repositoryArtifactKind);
   assert.deepEqual(ref.slots, {});
+  assert.equal(Object.isFrozen(ref.facts[0]), true);
 });
 
 test('repository provider contract declares transformed materialized slots', () => {
