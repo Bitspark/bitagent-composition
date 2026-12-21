@@ -7,11 +7,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readlinkSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -368,6 +370,13 @@ function safeWorkspacePath(workspace, relative, field = 'path') {
   return candidate;
 }
 
+function safeSymlinkTarget(value, field = 'runtime symlink target') {
+  if (typeof value !== 'string' || value.length === 0 || value.includes('\0') || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/.test(value)) {
+    fail('runtime_symlink', `${field} must be a non-empty relative POSIX path`);
+  }
+  return value;
+}
+
 function commandForTarget(target, targetName) {
   if (!target.commands) return undefined;
   const candidates = [process.platform, process.platform === 'win32' ? 'windows' : undefined, process.platform === 'darwin' ? 'macos' : undefined, process.platform === 'linux' ? 'linux' : undefined, process.platform === 'win32' ? undefined : 'posix', 'any'].filter(Boolean);
@@ -520,17 +529,39 @@ function lifecycleForPick({ pick, targets, workspace, request, facts }) {
 function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId, executablePaths = new Set()) {
   const root = safeWorkspacePath(workspace, selectedPath, `pick ${pickId} output ${output.name}`);
   if (!existsSync(root)) {
-    if (output.required === false) return { files: [], evidence: [] };
+    if (output.required === false) return { files: [], evidence: [], entrypoints: [] };
     fail('runtime_output_missing', `required output ${output.name} is missing for pick ${pickId}`, { pickId, output: output.name, path: selectedPath });
   }
   const files = [];
   const evidence = [];
   const entrypoints = [];
+  const selectionRoot = canonicalFolder(root);
   const visit = (candidate, relativeToWorkspace, relativeToSelection) => {
     let stat;
     try { stat = lstatSync(candidate); } catch { fail('runtime_output_invalid', `output ${output.name} disappeared while composing`, { pickId, output: output.name }); }
     if (stat.isSymbolicLink()) {
-      fail('runtime_symlink', `runtime output ${output.name} contains a symbolic link that cannot be represented safely in the archive`, { pickId, output: output.name, path: relativeToWorkspace });
+      const rawTarget = readlinkSync(candidate, 'utf8');
+      let resolved;
+      try { resolved = canonicalFolder(realpathSync(candidate)); } catch {
+        fail('runtime_symlink', `runtime output ${output.name} contains an unresolved symbolic link`, { pickId, output: output.name, path: relativeToWorkspace });
+      }
+      const target = path.isAbsolute(rawTarget) || /^[A-Za-z]:[\\/]/.test(rawTarget)
+        ? slash(path.relative(path.dirname(candidate), resolved))
+        : rawTarget.replaceAll('\\', '/');
+      safeSymlinkTarget(target, `runtime output ${output.name} symlink target at ${relativeToWorkspace}`);
+      const resolvedRelative = path.relative(selectionRoot, resolved);
+      if (resolvedRelative === '' || resolvedRelative === '..' || resolvedRelative.startsWith(`..${path.sep}`) || path.isAbsolute(resolvedRelative)) {
+        fail('runtime_symlink', `runtime output ${output.name} links outside its selected output`, { pickId, output: output.name, path: relativeToWorkspace });
+      }
+      const targetStat = lstatSync(resolved);
+      if (!targetStat.isFile() && !targetStat.isDirectory()) fail('runtime_symlink', `runtime output ${output.name} links to a non-regular entry`, { pickId, output: output.name, path: relativeToWorkspace });
+      const name = `${archiveRoot}/${relativeToWorkspace}`;
+      if (files.some((file) => file.name === name)) fail('runtime_output_collision', `runtime outputs for pick ${pickId} overlap at ${name}`, { pickId, path: name });
+      const bytes = Buffer.from(target, 'utf8');
+      files.push({ name, relative: relativeToWorkspace, bytes, executable: false, type: 'symlink', linkTarget: target, kind: 'runtime', component: pickId, outputName: output.name });
+      evidence.push({ name: `${output.name}/${relativeToSelection.replace(/^\.\//, '')}`, path: name, sha256: digestBytes(bytes), bytes: bytes.length, present: true });
+      if (relativeToSelection === '.') entrypoints.push({ name: output.name, path: name, component: pickId });
+      return;
     }
     if (stat.isDirectory()) {
       for (const child of readdirSync(candidate).sort(compareUtf16)) visit(path.join(candidate, child), `${relativeToWorkspace}/${child}`.replace(/^\//, ''), `${relativeToSelection}/${child}`.replace(/^\//, ''));
@@ -626,12 +657,15 @@ export function writeZip(entries, sourceDateEpoch = 0) {
     safeArchivePath(entry.name);
     const name = Buffer.from(entry.name, 'utf8');
     const data = Buffer.from(entry.bytes);
+    const type = entry.type ?? 'file';
+    if (type !== 'file' && type !== 'symlink') fail('archive_invalid', `archive entry ${entry.name} has an unknown type`);
+    if (type === 'symlink') safeSymlinkTarget(entry.linkTarget ?? data.toString('utf8'), `archive entry ${entry.name} symlink target`);
     const crc = crc32(data);
     const header = Buffer.alloc(30 + name.length);
     header.writeUInt32LE(ZIP_LOCAL, 0); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x800, 6); header.writeUInt16LE(0, 8); header.writeUInt16LE(date.time, 10); header.writeUInt16LE(date.date, 12); header.writeUInt32LE(crc, 14); header.writeUInt32LE(data.length, 18); header.writeUInt32LE(data.length, 22); header.writeUInt16LE(name.length, 26); header.writeUInt16LE(0, 28); name.copy(header, 30);
     local.push(header, data);
     const centralHeader = Buffer.alloc(46 + name.length);
-    centralHeader.writeUInt32LE(ZIP_CENTRAL, 0); centralHeader.writeUInt16LE(20, 4); centralHeader.writeUInt16LE(20, 6); centralHeader.writeUInt16LE(0x800, 8); centralHeader.writeUInt16LE(0, 10); centralHeader.writeUInt16LE(date.time, 12); centralHeader.writeUInt16LE(date.date, 14); centralHeader.writeUInt32LE(crc, 16); centralHeader.writeUInt32LE(data.length, 20); centralHeader.writeUInt32LE(data.length, 24); centralHeader.writeUInt16LE(name.length, 28); centralHeader.writeUInt16LE(0, 30); centralHeader.writeUInt16LE(0, 32); centralHeader.writeUInt16LE(0, 34); centralHeader.writeUInt16LE(0, 36); centralHeader.writeUInt32LE(((entry.executable ? 0o100755 : 0o100644) << 16) >>> 0, 38); centralHeader.writeUInt32LE(offset, 42); name.copy(centralHeader, 46);
+    centralHeader.writeUInt32LE(ZIP_CENTRAL, 0); centralHeader.writeUInt16LE(type === 'symlink' ? 0x0314 : 20, 4); centralHeader.writeUInt16LE(20, 6); centralHeader.writeUInt16LE(0x800, 8); centralHeader.writeUInt16LE(0, 10); centralHeader.writeUInt16LE(date.time, 12); centralHeader.writeUInt16LE(date.date, 14); centralHeader.writeUInt32LE(crc, 16); centralHeader.writeUInt32LE(data.length, 20); centralHeader.writeUInt32LE(data.length, 24); centralHeader.writeUInt16LE(name.length, 28); centralHeader.writeUInt16LE(0, 30); centralHeader.writeUInt16LE(0, 32); centralHeader.writeUInt16LE(0, 34); centralHeader.writeUInt16LE(0, 36); centralHeader.writeUInt32LE(((type === 'symlink' ? 0o120777 : (entry.executable ? 0o100755 : 0o100644)) << 16) >>> 0, 38); centralHeader.writeUInt32LE(offset, 42); name.copy(centralHeader, 46);
     central.push(centralHeader);
     offset += header.length + data.length;
   }
@@ -671,11 +705,16 @@ export function parseZip(bytes) {
     const localName = bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength).toString('utf8');
     const centralVersionMade = bytes.readUInt16LE(cursor + 4);
     const centralVersionNeeded = bytes.readUInt16LE(cursor + 6);
-    if (localVersion !== 20 || centralVersionMade !== 20 || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || method !== 0 || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0 || diskNumberStart !== 0 || internalAttributes !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
+    const unixMode = externalAttributes >>> 16;
+    const type = (unixMode & 0xF000) === 0xA000 ? 'symlink' : 'file';
+    const expectedVersionMade = type === 'symlink' ? 0x0314 : 20;
+    if (localVersion !== 20 || centralVersionMade !== expectedVersionMade || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || method !== 0 || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0 || diskNumberStart !== 0 || internalAttributes !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
     const data = bytes.subarray(dataOffset, dataOffset + size);
     if (data.length !== size || crc32(data) !== crc) fail('archive_invalid', `archive entry ${name} failed its CRC`);
-    entries.push({ name, bytes: Buffer.from(data), executable: ((externalAttributes >>> 16) & 0o111) !== 0 });
+    const entryBytes = Buffer.from(data);
+    if (type === 'symlink') safeSymlinkTarget(entryBytes.toString('utf8'), `archive entry ${name} symlink target`);
+    entries.push({ name, bytes: entryBytes, type, linkTarget: type === 'symlink' ? entryBytes.toString('utf8') : undefined, executable: type === 'file' && (unixMode & 0o111) !== 0 });
     cursor += 46 + nameLength + extraLength + commentLength;
   }
   if (centralOffset + centralSize !== endOffset || endOffset + 22 !== bytes.length || bytes.readUInt16LE(endOffset + 4) !== 0 || bytes.readUInt16LE(endOffset + 6) !== 0 || bytes.readUInt16LE(endOffset + 8) !== count || bytes.readUInt16LE(endOffset + 20) !== 0) fail('archive_invalid', 'archive has non-canonical trailing or end-record bytes');
@@ -715,7 +754,8 @@ function verifyArchiveEntries(entries, expected = {}) {
     if (entry.name === manifestEntry.name) continue;
     const file = declared.get(entry.name);
     if (!file) fail('archive_invalid', `archive contains an undeclared file ${entry.name}`);
-    if (file.size !== entry.bytes.length || file.sha256 !== digestBytes(entry.bytes)) fail('archive_invalid', `archive file does not match manifest ${entry.name}`);
+    const fileType = file.type ?? 'file';
+    if (file.size !== entry.bytes.length || file.sha256 !== digestBytes(entry.bytes) || fileType !== entry.type || (fileType === 'symlink' && file.target !== entry.linkTarget)) fail('archive_invalid', `archive file does not match manifest ${entry.name}`);
   }
   for (const file of manifest.files) if (!entries.some((entry) => entry.name === file.path)) fail('archive_invalid', `manifest file is missing from archive ${file.path}`);
   for (const entrypoint of manifest.entrypoints) if (!entries.some((entry) => entry.name === entrypoint.path)) fail('archive_invalid', `entrypoint is missing from archive ${entrypoint.path}`);
@@ -728,13 +768,51 @@ function extractEntries(entries, into) {
     if (rootEntry.isSymbolicLink() || !rootEntry.isDirectory()) fail('archive_path_invalid', `extraction folder is not a regular directory: ${into}`);
   } else mkdirSync(into, { recursive: true });
   if (readdirSync(into).length !== 0) fail('archive_invalid', `extraction folder is not empty: ${into}`);
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  const symlinkNames = new Set(entries.filter((entry) => entry.type === 'symlink').map((entry) => entry.name));
   for (const entry of entries) {
+    const segments = entry.name.split('/');
+    for (let index = 1; index < segments.length; index += 1) {
+      if (symlinkNames.has(segments.slice(0, index).join('/'))) fail('archive_invalid', `archive entry is nested below a symbolic link: ${entry.name}`);
+    }
+  }
+  const directoryState = new Map();
+  const isDirectory = (name, stack = new Set()) => {
+    if (directoryState.has(name)) return directoryState.get(name);
+    if (stack.has(name)) fail('archive_invalid', `archive contains a symbolic-link cycle at ${name}`);
+    const entry = byName.get(name);
+    if (entry === undefined) {
+      const directory = entries.some((candidate) => candidate.name.startsWith(`${name}/`));
+      if (!directory) fail('archive_invalid', `archive symlink target is missing: ${name}`);
+      directoryState.set(name, true);
+      return true;
+    }
+    if (entry.type !== 'symlink') {
+      directoryState.set(name, false);
+      return false;
+    }
+    const targetPath = path.posix.normalize(path.posix.join(path.posix.dirname(name), entry.linkTarget));
+    if (targetPath === '..' || targetPath.startsWith('../')) fail('archive_path_invalid', `archive symlink escapes extraction folder: ${entry.name}`);
+    const result = isDirectory(targetPath, new Set([...stack, name]));
+    directoryState.set(name, result);
+    return result;
+  };
+  const ordered = [...entries].sort((left, right) => (left.type === 'symlink' ? 1 : 0) - (right.type === 'symlink' ? 1 : 0));
+  for (const entry of ordered) {
     const destination = path.resolve(into, ...entry.name.split('/'));
     const relative = path.relative(into, destination);
     if (relative === '' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) fail('archive_path_invalid', `archive entry escapes extraction folder: ${entry.name}`);
     mkdirSync(path.dirname(destination), { recursive: true });
-    writeFileSync(destination, entry.bytes, { flag: 'wx' });
-    if (entry.executable) chmodSync(destination, 0o755);
+    if (entry.type === 'symlink') {
+      safeSymlinkTarget(entry.linkTarget, `archive entry ${entry.name} symlink target`);
+      const targetPath = path.posix.normalize(path.posix.join(path.posix.dirname(entry.name), entry.linkTarget));
+      if (targetPath === '..' || targetPath.startsWith('../')) fail('archive_path_invalid', `archive symlink escapes extraction folder: ${entry.name}`);
+      const targetIsDirectory = isDirectory(targetPath);
+      try { symlinkSync(entry.linkTarget, destination, targetIsDirectory ? 'dir' : 'file'); } catch (error) { fail('archive_path_invalid', `archive symlink could not be created at ${entry.name}: ${error?.message ?? String(error)}`); }
+    } else {
+      writeFileSync(destination, entry.bytes, { flag: 'wx' });
+      if (entry.executable) chmodSync(destination, 0o755);
+    }
   }
 }
 
@@ -803,6 +881,9 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
   try {
     const sources = validateCompositionSources(sourcesValue);
     const { roots } = validateSourceRoots(request, sources);
+    if (request.output.includeEvidence === true || request.output.includeTestReports === true) {
+      fail('not-available-yet', 'evidence and test-report archive entries are not defined by the bundle manifest contract');
+    }
     if (request.output.mode === 'source' && (request.build?.installDependencies || request.build?.runTests)) fail('not-available-yet', 'source mode does not install dependencies or run tests');
     if (request.output.mode === 'source' && request.execution?.network && request.execution.network !== 'off') fail('not-available-yet', 'source mode requires network off');
     if (request.build?.cleanCheckout === false) fail('not-available-yet', 'compose requires cleanCheckout to remain enabled');
@@ -860,9 +941,9 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
     const platformName = `${rootDirectory}/runtime-platform.json`;
     const platformEntry = request.output.mode === 'source' ? undefined : { name: platformName, bytes: bytesOf(buildFacts), executable: false, kind: 'metadata' };
     const manifestFiles = [
-      { path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), kind: 'metadata' },
-      ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), kind: 'metadata' }] : []),
-      ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), component: file.component, kind: file.kind })),
+      { path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), kind: 'metadata', type: 'file' },
+      ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), kind: 'metadata', type: 'file' }] : []),
+      ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), component: file.component, kind: file.kind, type: file.type ?? 'file', ...(file.type === 'symlink' ? { target: file.linkTarget } : {}) })),
     ].sort((left, right) => compareUtf16(left.path, right.path));
     const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
     const runtimeLimitations = request.output.mode === 'source'

@@ -21,7 +21,7 @@ export interface BundleRequest { form: 'bitagent.composition.bundle-request/1'; 
 
 export interface BundleTool { repository: string; commit: Sha1; version: string }
 export interface BundledComponent { pickId: string; role: string; kind: string; repository?: string; commit?: Sha1; sourceDigest?: Sha256; artifactDigest?: Sha256; buildProfile?: string; outputRoots: readonly string[] }
-export interface BundledFile { path: string; size: number; sha256: Sha256; component?: string; kind: 'runtime' | 'source' | 'metadata' | 'evidence' | 'manifest' }
+export interface BundledFile { path: string; size: number; sha256: Sha256; component?: string; kind: 'runtime' | 'source' | 'metadata' | 'evidence' | 'manifest'; type?: 'file' | 'symlink'; target?: string }
 export interface BundleEntrypoint { name: string; path: string; component: string }
 export interface BundleManifest { form: 'bitagent.composition.bundle/1'; bundleId: string; compositionId: string; family: string; product: string; lockDigest: Sha256; tool: BundleTool; mode: BundleMode; components: readonly BundledComponent[]; files: readonly BundledFile[]; entrypoints: readonly BundleEntrypoint[]; reproducibility: { deterministicArchive: boolean; sourceDateEpoch: number; environmentPinned: boolean; limitations: readonly string[] } }
 export type BundleFact = readonly [name: string, value: BundleJsonValue]

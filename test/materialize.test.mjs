@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, cpSync, symlinkSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, cpSync, symlinkSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -68,7 +68,7 @@ function runtimeRequest(runtimeRepo, archivePath, mode = 'runtime') {
   const lock = createLock({ compositionId: 'fixture-runtime', family: 'fixture', product: 'fixture', picks: [
     { id: 'runtime', role: 'contract-one-implementation', kind: 'implementation', exclusive: true, source: { type: 'git', repository: 'fixture/runtime', url: 'https://example.invalid/runtime.git', commit: runtimeRepo.commit }, buildProfile: 'build', outputs: [{ name: 'package', path: '.', required: true, kind: 'runtime' }] },
   ], policy: { network: 'off' } });
-  return createBundleRequest({ lock, expectedLockDigest: digestLock(lock), output: { archivePath, format: 'zip', mode, includeEvidence: true, includeTestReports: true, rootDirectory: 'fixture-runtime' }, build: { installDependencies: true, runTests: true, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 }, verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true }, execution: { network: 'off' } });
+  return createBundleRequest({ lock, expectedLockDigest: digestLock(lock), output: { archivePath, format: 'zip', mode, includeEvidence: false, includeTestReports: false, rootDirectory: 'fixture-runtime' }, build: { installDependencies: true, runTests: true, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 }, verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true }, execution: { network: 'off' } });
 }
 
 test('compose creates and reopens a deterministic source archive', () => {
@@ -178,6 +178,73 @@ test('compose builds a self-contained offline runtime and preserves executable m
     assert.equal(sourceBundle.manifest.mode, 'runtime-and-source');
     assert.ok(sourceBundle.manifest.files.some((file) => file.path.endsWith('/components/runtime/runtime/package.json')));
     assert.ok(sourceBundle.manifest.files.some((file) => file.path.endsWith('/components/runtime/source/package.json')));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose refuses evidence and test-report flags without a manifest representation', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-report-flags-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    const request = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
+    request.output.includeEvidence = true;
+    request.expectedLockDigest = digestLock(request.lock);
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    assert.throws(() => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }), (error) => error.code === 'not-available-yet' && /evidence and test-report/.test(error.message));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose preserves safe runtime output symbolic links through archive extraction', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-runtime-symlink-'));
+  try {
+    const probeTarget = path.join(directory, 'symlink-target');
+    const probeLink = path.join(directory, 'symlink-link');
+    writeFileSync(probeTarget, 'probe');
+    try { symlinkSync('symlink-target', probeLink); } catch { return; }
+    const runtimeRepo = runtimeRepository(directory);
+    writeFileSync(path.join(runtimeRepo.root, 'build.mjs'), 'import { mkdirSync, symlinkSync, writeFileSync } from "node:fs"; mkdirSync("bin", { recursive: true }); mkdirSync(".bin", { recursive: true }); writeFileSync("bin/entry.mjs", "export const built = true;"); symlinkSync("../bin/entry.mjs", ".bin/link.mjs");');
+    execFileSync('git', ['-C', runtimeRepo.root, 'add', 'build.mjs']);
+    execFileSync('git', ['-C', runtimeRepo.root, '-c', 'user.name=composition-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'runtime symlink fixture']);
+    runtimeRepo.commit = git(runtimeRepo.root, 'rev-parse', 'HEAD');
+    const request = runtimeRequest(runtimeRepo, 'bundle.zip');
+    request.lock = createLock({ ...request.lock, picks: request.lock.picks.map((pick) => ({ ...pick, outputs: pick.outputs?.map((output) => ({ ...output, path: '.' })) })) });
+    request.expectedLockDigest = digestLock(request.lock);
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    const composed = composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const linkEntry = parseZip(readFileSync(composed.archivePath)).find((entry) => entry.name.endsWith('/components/runtime/.bin/link.mjs'));
+    assert.equal(linkEntry.type, 'symlink');
+    assert.equal(linkEntry.linkTarget, '../bin/entry.mjs');
+    const unpacked = path.join(directory, 'unpacked');
+    verifyArchiveFile({ archivePath: composed.archivePath, into: unpacked, expectedBundleDigest: composed.result.archive.sha256 });
+    const extractedLink = path.join(unpacked, 'fixture-runtime', 'components', 'runtime', '.bin', 'link.mjs');
+    assert.equal(lstatSync(extractedLink).isSymbolicLink(), true);
+    assert.equal(readFileSync(extractedLink, 'utf8'), 'export const built = true;');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose refuses a runtime symlink that escapes the selected output', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-runtime-symlink-escape-'));
+  try {
+    const probeTarget = path.join(directory, 'symlink-target');
+    const probeLink = path.join(directory, 'symlink-link');
+    writeFileSync(probeTarget, 'probe');
+    try { symlinkSync('symlink-target', probeLink); } catch { return; }
+    const runtimeRepo = runtimeRepository(directory);
+    writeFileSync(path.join(runtimeRepo.root, 'build.mjs'), 'import { symlinkSync, writeFileSync } from "node:fs"; writeFileSync("entry.mjs", "export const built = true;"); symlinkSync("..", "link");');
+    execFileSync('git', ['-C', runtimeRepo.root, 'add', 'build.mjs']);
+    execFileSync('git', ['-C', runtimeRepo.root, '-c', 'user.name=composition-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'runtime escaping symlink fixture']);
+    runtimeRepo.commit = git(runtimeRepo.root, 'rev-parse', 'HEAD');
+    const request = runtimeRequest(runtimeRepo, 'bundle.zip');
+    request.lock = createLock({ ...request.lock, picks: request.lock.picks.map((pick) => ({ ...pick, outputs: pick.outputs?.map((output) => ({ ...output, path: '.' })) })) });
+    request.expectedLockDigest = digestLock(request.lock);
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    assert.throws(() => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }), (error) => error.code === 'runtime_symlink');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

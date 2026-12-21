@@ -45,6 +45,11 @@ const safePath = (value, path) => {
   if (value.includes('\0') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/') || value.startsWith('\\') || value.split(/[\\/]+/).includes('..')) fail('unsafe_output_path', 'must be a relative path without traversal', path);
   return value;
 };
+const symlinkTarget = (value, path) => {
+  text(value, path);
+  if (value.length === 0 || value.includes('\0') || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/.test(value)) fail('unsafe_output_path', 'must be a non-empty relative POSIX path', path);
+  return value;
+};
 const dateTime = (value, path) => { text(value, path); if (Number.isNaN(Date.parse(value))) fail('schema_invalid', 'must be an ISO date-time', path); return value; };
 const uniqueStrings = (values, path) => {
   const seen = new Set();
@@ -510,9 +515,15 @@ export function validateBundleManifest(value) {
   });
   const files = array(manifest.files, 'manifest.files'); const paths = new Set();
   files.forEach((value, index) => {
-    const item = record(value, `manifest.files[${index}]`); unknown(item, new Set(['path', 'size', 'sha256', 'component', 'kind']), `manifest.files[${index}]`);
+    const item = record(value, `manifest.files[${index}]`); unknown(item, new Set(['path', 'size', 'sha256', 'component', 'kind', 'type', 'target']), `manifest.files[${index}]`);
     safePath(item.path, `manifest.files[${index}].path`); integer(item.size, `manifest.files[${index}].size`); digest(item.sha256, `manifest.files[${index}].sha256`);
     if (!(OUTPUT_KINDS.has(item.kind) || item.kind === 'manifest')) fail('schema_invalid', 'unknown file kind', `manifest.files[${index}].kind`);
+    if (hasOwn(item, 'type') && item.type !== 'file' && item.type !== 'symlink') fail('schema_invalid', 'unknown file type', `manifest.files[${index}].type`);
+    if ((item.type ?? 'file') === 'symlink') {
+      symlinkTarget(item.target, `manifest.files[${index}].target`);
+    } else if (hasOwn(item, 'target')) {
+      fail('schema_invalid', 'file targets are only valid for symlinks', `manifest.files[${index}].target`);
+    }
     if (paths.has(item.path)) fail('duplicate_entry', `duplicate file ${item.path}`, `manifest.files[${index}].path`); paths.add(item.path);
     if (hasOwn(item, 'component')) { text(item.component, `manifest.files[${index}].component`); if (!componentIds.has(item.component)) fail('manifest_invalid', 'file references unknown component', `manifest.files[${index}].component`); }
   });

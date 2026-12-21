@@ -110,10 +110,19 @@ Runtime output selections use paths relative to the isolated workspace. A
 selection with path `.` carries the complete workspace, including installed
 packages. Runtime-and-source mode stores runtime files below a `runtime` folder
 beside the selected source files. ZIP external attributes preserve executable
-bits, and the archive contains `runtime-platform.json` with the build machine
+bits, and safe symbolic links whose targets stay inside the selected output are
+preserved as symbolic links. Links with unresolved or outside targets are
+refused. The archive contains `runtime-platform.json` with the build machine
 facts. Consumers must execute the unpacked runtime with network disabled. The
 composition tool records that boundary and cannot enforce arbitrary operating
 system network controls for a later consumer process.
+
+`includeEvidence` and `includeTestReports` are currently refused because the
+bundle manifest has no defined archive placement or report representation for
+them. Directory outputs do not by themselves define a consumer command, so
+`manifest.entrypoints` remains empty for those outputs. External program needs
+declared by repository targets are checked while composing, but are not yet
+carried as consumer requirements in the runtime manifest.
 
 ## Recursive bundle declarations
 
