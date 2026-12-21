@@ -83,6 +83,7 @@ test('repository provider decompose requires one archive artifact', async () => 
 test('artifact references validate their transport identity', () => {
   assert.throws(() => artifactReference({ uri: '', digest: 'sha256:a', size: 1 }), /uri/);
   assert.throws(() => artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: -1 }), /size/);
+  assert.throws(() => artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: 1, extra: true }), /unknown field extra/);
   const ref = artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: 0 });
   assert.equal(ref.kind, repositoryArtifactKind);
   assert.deepEqual(ref.slots, {});

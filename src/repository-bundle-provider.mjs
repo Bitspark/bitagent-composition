@@ -36,7 +36,10 @@ const pack = (value, name) => {
 };
 
 /** Construct the serializable artifact reference returned by a provider. */
-export function artifactReference({ uri, digest, size, mediaType = 'application/zip', manifestDigest = undefined } = {}) {
+export function artifactReference(input = {}) {
+  if (!isRecord(input)) fail('artifact reference must be an object');
+  for (const key of Object.keys(input)) if (!['uri', 'digest', 'size', 'mediaType', 'manifestDigest'].includes(key)) fail(`artifact reference has unknown field ${key}`);
+  const { uri, digest, size, mediaType = 'application/zip', manifestDigest = undefined } = input;
   text(uri, 'artifact uri');
   text(digest, 'artifact digest');
   nonNegativeInteger(size, 'artifact size');
