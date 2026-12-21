@@ -34,14 +34,15 @@ export const repositoryComposer = Object.freeze({
     const repository = requiredText(facts, 'repository');
     const commit = requiredText(facts, 'commit');
     if (!/^[0-9a-f]{40}$/u.test(commit)) throw new Error('repository bundle commit must be a lower-case full Git SHA-1');
+    if (slots === null || typeof slots !== 'object' || Array.isArray(slots)) throw new Error('repository bundle slots must be an object');
     const slotNames = Object.keys(slots);
-    if (slotNames.length !== 1 || slotNames[0] !== 'tree' || slots.tree === undefined) {
+    if (slotNames.length !== 1 || slotNames[0] !== 'tree' || !Array.isArray(slots.tree) || slots.tree.length !== 1) {
       throw new Error('repository bundle requires exactly one materialized tree slot');
     }
     const output = typeof context?.context === 'function' ? context.context() : undefined;
     if (!output || typeof output.copy !== 'function') throw new Error('repository bundle requires a scoped output context');
-    await output.copy(slots.tree);
-    return { facts: [['commit', commit], ['repository', repository]] };
+    await output.copy(slots.tree[0]);
+    return { kind: pack.kind, facts: [['commit', commit], ['repository', repository]], slots };
   },
   async decompose(pack) {
     return { kind: pack.kind, facts: pack.facts, slots: pack.slots };

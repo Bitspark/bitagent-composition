@@ -166,6 +166,29 @@ test('v1 operation scopes own capability cleanup across nested composition', asy
   }
 });
 
+test('v1 operation scopes run failure cleanup and abort their signal', async () => {
+  const registry = new BundleRegistry();
+  const outcomes = [];
+  let signal;
+  registry.register('v1.failure/1', {
+    async compose(pack, context) {
+      signal = context.context().signal;
+      throw new Error('compose failed');
+    },
+  }, (scope) => {
+    signal = scope.signal;
+    scope.defer((outcome) => outcomes.push({ outcome, aborted: scope.signal.aborted }));
+    return scope.output;
+  });
+  try {
+    await assert.rejects(() => registry.compose(declaration('v1.failure/1')), /compose failed/);
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(outcomes, [{ outcome: 'failure', aborted: true }]);
+  } finally {
+    registry.close();
+  }
+});
+
 test('v1 recursive bundles survive archive round-trip with ordered child lists', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-v1-archive-'));
   const registry = new BundleRegistry();

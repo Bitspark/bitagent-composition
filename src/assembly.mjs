@@ -7,7 +7,7 @@ import { BundleInputError, createBundleInput } from './input.mjs';
  * It deliberately has no knowledge of Git, package managers, or a network.
  */
 export const bundleAssemblyKind = 'bitspark.bundle-assembly/1';
-export const bundleAssemblyManifestForm = 'bitspark.bundle-assembly-manifest/v1';
+export const bundleAssemblyManifestForm = 'bitspark.bundle-assembly-manifest/v2';
 
 function factValue(facts, name, fallback) {
   const fact = facts.find((item) => item[0] === name);
@@ -41,16 +41,21 @@ export const bundleAssemblyComposer = Object.freeze({
     const target = manifestPath(factValue(facts, 'manifestPath', 'bundle-manifest.json'));
     const includeFacts = factValue(facts, 'includeFacts', true);
     if (typeof includeFacts !== 'boolean') throw new TypeError('includeFacts must be boolean');
+    if (slots === null || typeof slots !== 'object' || Array.isArray(slots)) throw new TypeError('bundle slots must be an object');
     const manifestSlots = {};
-    for (const [name, bundle] of Object.entries(slots)) {
-      await output.copy(bundle, name);
-      const entry = { path: name };
-      if (includeFacts) entry.facts = bundle.facts;
-      manifestSlots[name] = entry;
+    for (const name of Object.keys(slots).sort()) {
+      const entries = [];
+      for (const bundle of slotChildren(slots, name)) {
+        await output.copy(bundle, name);
+        const entry = { path: name };
+        if (includeFacts) entry.facts = bundle.facts;
+        entries.push(entry);
+      }
+      manifestSlots[name] = entries;
     }
     const manifest = { form: bundleAssemblyManifestForm, slots: manifestSlots };
     await output.writeFile(target, Buffer.from(`${canonicalJson(manifest)}\n`, 'utf8'));
-    return { facts };
+    return { kind: pack.kind, facts, slots };
   },
   async decompose(pack, context) {
     const input = typeof context?.context === 'function' ? context.context() : undefined;
@@ -76,6 +81,14 @@ function manifestError(message, details = undefined) {
 
 function record(value, label) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) manifestError(`${label} must be an object`);
+  return value;
+}
+
+function slotChildren(slots, name) {
+  if (slots === null || typeof slots !== 'object' || Array.isArray(slots)) throw new TypeError('bundle slots must be an object');
+  const value = slots[name];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new TypeError(`bundle slot ${name} must be an array`);
   return value;
 }
 
@@ -105,17 +118,21 @@ export async function decomposeBundleAssembly(inputOrBundle) {
   const manifestSlots = record(manifest.slots, 'assembly manifest slots');
   const paths = [];
   const slots = {};
-  for (const [name, value] of Object.entries(manifestSlots)) {
+  for (const [name, values] of Object.entries(manifestSlots)) {
     if (name.length === 0) manifestError('assembly slot names must be non-empty');
-    const entry = record(value, `assembly manifest slot ${name}`);
-    const keys = Object.keys(entry);
-    if (!keys.every((key) => key === 'path' || key === 'facts')) manifestError(`assembly manifest slot ${name} contains an unknown field`);
-    if (typeof entry.path !== 'string' || entry.path.length === 0) manifestError(`assembly manifest slot ${name} must declare a path`);
-    if (entry.path === '.') manifestError(`assembly manifest slot ${name} may not point at the bundle root`);
-    const facts = entry.facts === undefined ? [] : entry.facts;
-    const child = input.child(entry.path, facts);
-    paths.push([name, entry.path]);
-    slots[name] = child;
+    if (!Array.isArray(values)) manifestError(`assembly manifest slot ${name} must be an array`);
+    const children = [];
+    for (const value of values) {
+      const entry = record(value, `assembly manifest slot ${name}`);
+      const keys = Object.keys(entry);
+      if (!keys.every((key) => key === 'path' || key === 'facts')) manifestError(`assembly manifest slot ${name} contains an unknown field`);
+      if (typeof entry.path !== 'string' || entry.path.length === 0) manifestError(`assembly manifest slot ${name} must declare a path`);
+      if (entry.path === '.') manifestError(`assembly manifest slot ${name} may not point at the bundle root`);
+      const facts = entry.facts === undefined ? [] : entry.facts;
+      children.push(input.child(entry.path, facts));
+      paths.push([name, entry.path]);
+    }
+    slots[name] = children;
   }
   for (const [, left] of paths) for (const [, right] of paths) {
     if (left !== right && (left.startsWith(`${right}/`) || right.startsWith(`${left}/`))) manifestError('assembly manifest slots overlap');

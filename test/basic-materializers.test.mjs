@@ -51,18 +51,34 @@ test('built-in directory composer composes child roots by slot scope', async () 
   const registry = registerBasicComposers(new BundleRegistry());
   try {
     const bundle = await registry.compose(declaration(DIRECTORY_BUNDLE_KIND, [], {
-      root: declaration(FILE_BUNDLE_KIND, [
+      root: [declaration(FILE_BUNDLE_KIND, [
         ['path', 'README.txt'],
         ['content', 'root'],
-      ]),
-      bin: declaration(FILE_BUNDLE_KIND, [
+      ])],
+      bin: [declaration(FILE_BUNDLE_KIND, [
         ['path', 'run'],
         ['content', 'script'],
-      ]),
+      ])],
     }));
     assert.equal(readFileSync(path.join(bundle.path, 'root', 'README.txt'), 'utf8'), 'root');
     assert.equal(readFileSync(path.join(bundle.path, 'bin', 'run'), 'utf8'), 'script');
     assert.deepEqual(bundle.facts, [['entries', ['bin', 'root']]]);
+  } finally {
+    registry.close();
+  }
+});
+
+test('built-in directory composer merges ordered children within one port', async () => {
+  const registry = registerBasicComposers(new BundleRegistry());
+  try {
+    const bundle = await registry.compose(declaration(DIRECTORY_BUNDLE_KIND, [], {
+      assets: [
+        declaration(FILE_BUNDLE_KIND, [['path', 'one.txt'], ['content', 'one']]),
+        declaration(FILE_BUNDLE_KIND, [['path', 'two.txt'], ['content', 'two']]),
+      ],
+    }));
+    assert.equal(readFileSync(path.join(bundle.path, 'assets', 'one.txt'), 'utf8'), 'one');
+    assert.equal(readFileSync(path.join(bundle.path, 'assets', 'two.txt'), 'utf8'), 'two');
   } finally {
     registry.close();
   }
@@ -81,12 +97,12 @@ test('built-in composers decompose recursively through file and directory slots'
   const registry = registerBasicComposers(new BundleRegistry());
   try {
     const bundle = await registry.compose(declaration(DIRECTORY_BUNDLE_KIND, [], {
-      root: declaration(FILE_BUNDLE_KIND, [['path', 'README.txt'], ['content', 'root']]),
+      root: [declaration(FILE_BUNDLE_KIND, [['path', 'README.txt'], ['content', 'root']])],
     }));
     const logical = await registry.decompose(bundle);
     assert.equal(logical.kind, DIRECTORY_BUNDLE_KIND);
-    assert.equal(logical.slots.root.kind, FILE_BUNDLE_KIND);
-    assert.deepEqual(logical.slots.root.facts, [
+    assert.equal(logical.slots.root[0].kind, FILE_BUNDLE_KIND);
+    assert.deepEqual(logical.slots.root[0].facts, [
       ['content', 'cm9vdA=='],
       ['encoding', 'base64'],
       ['path', 'README.txt'],

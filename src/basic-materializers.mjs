@@ -28,6 +28,19 @@ function outputContext(context) {
   return output;
 }
 
+function slotChildren(slots, name) {
+  if (slots === null || typeof slots !== 'object' || Array.isArray(slots)) throw new TypeError('bundle slots must be an object');
+  const value = slots[name];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new TypeError(`bundle slot ${name} must be an array`);
+  return value;
+}
+
+function assertNoSlots(slots) {
+  if (slots === null || typeof slots !== 'object' || Array.isArray(slots)) throw new TypeError('bundle slots must be an object');
+  if (Object.keys(slots).length !== 0) throw new TypeError('file bundles do not accept slots');
+}
+
 function base64Bytes(value) {
   if (typeof value !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
     throw new TypeError('base64 content must use canonical base64 text');
@@ -49,7 +62,7 @@ export const fileBundleComposer = Object.freeze({
   async compose(pack, context) {
     const facts = pack?.facts;
     const slots = pack?.slots;
-    if (Object.keys(slots).length !== 0) throw new TypeError('file bundles do not accept slots');
+    assertNoSlots(slots);
     const output = outputContext(context);
     const relativePath = requiredFact(facts, 'path');
     const content = requiredFact(facts, 'content');
@@ -63,18 +76,20 @@ export const fileBundleComposer = Object.freeze({
     await output.writeFile(relativePath, bytes);
     if (executable) await output.setExecutable(relativePath, true);
     return {
+      kind: pack.kind,
       facts: [
         ['path', relativePath],
         ['size', bytes.length],
         ['sha256', digest(bytes)],
         ['executable', executable],
       ],
+      slots: {},
     };
   },
   async decompose(pack, context) {
     const input = typeof context?.context === 'function' ? context.context() : undefined;
     if (!input || typeof input.readFile !== 'function') throw new TypeError('file bundle decompose requires a scoped input context');
-    if (Object.keys(pack?.slots ?? {}).length !== 0) throw new TypeError('file bundles do not accept slots');
+    assertNoSlots(pack?.slots ?? {});
     const relativePath = requiredFact(pack.facts, 'path');
     if (typeof relativePath !== 'string' || relativePath.length === 0) throw new TypeError('file path fact must be a non-empty string');
     const bytes = Buffer.from(await input.readFile(relativePath));
@@ -98,9 +113,13 @@ export const directoryBundleComposer = Object.freeze({
     const slots = pack?.slots;
     if (!Array.isArray(facts)) throw new TypeError('bundle facts must be an array');
     const output = outputContext(context);
+    if (slots === null || typeof slots !== 'object' || Array.isArray(slots)) throw new TypeError('bundle slots must be an object');
     const entries = Object.keys(slots).sort();
-    for (const entry of entries) await output.copy(slots[entry], entry);
-    return { facts: [['entries', entries]] };
+    for (const entry of entries) {
+      const children = slotChildren(slots, entry);
+      for (const child of children) await output.copy(child, entry);
+    }
+    return { kind: pack.kind, facts: [['entries', entries]], slots };
   },
   async decompose(pack) {
     return { kind: pack.kind, facts: pack.facts, slots: pack.slots };
