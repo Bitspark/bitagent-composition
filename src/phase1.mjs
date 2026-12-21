@@ -7,11 +7,12 @@ export const bundleResultForm = 'bitagent.composition.bundle-result/1';
 export const auditReportForm = 'bitagent.composition.audit-report/1';
 export const sourcesForm = 'bitagent.composition.sources/1';
 export const verifiedBundleForm = 'bitagent.composition.verified-bundle/1';
+export const bundleDeclarationForm = 'bitspark.bundle-declaration/v1';
 export const repositoryRoleForm = 'bitspark.repository-role/v1';
 export const repositoryTargetsForm = 'bitspark.repository-targets/v1';
 export const machineFactsForm = 'bitspark.machine-facts/v1';
 export const machineFactValuesForm = 'bitspark.machine-fact-values/v1';
-export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm, sourcesForm, verifiedBundleForm, repositoryRoleForm, repositoryTargetsForm, machineFactsForm, machineFactValuesForm });
+export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm, sourcesForm, verifiedBundleForm, bundleDeclarationForm, repositoryRoleForm, repositoryTargetsForm, machineFactsForm, machineFactValuesForm });
 
 const SHA1 = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -125,6 +126,71 @@ export function canonicalJson(value) {
     return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
   }
   fail('schema_invalid', `canonical values cannot contain ${typeof value}`);
+}
+
+function validateBundleFactValue(value, path, active = new Set()) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') { if (!Number.isFinite(value)) fail('schema_invalid', 'must be a finite number', path); return value; }
+  if (Array.isArray(value)) {
+    if (active.has(value)) fail('schema_invalid', 'must not contain a cycle', path);
+    active.add(value); const result = value.map((item, index) => validateBundleFactValue(item, `${path}[${index}]`, active)); active.delete(value); return result;
+  }
+  if (isRecord(value)) {
+    if (active.has(value)) fail('schema_invalid', 'must not contain a cycle', path);
+    active.add(value); const result = {};
+    for (const [key, item] of Object.entries(value)) { if (item === undefined) fail('schema_invalid', 'must not contain undefined', `${path}.${key}`); result[key] = validateBundleFactValue(item, `${path}.${key}`, active); }
+    active.delete(value); return result;
+  }
+  fail('schema_invalid', 'must contain JSON values', path);
+}
+
+function validateBundleDeclarationInternal(value, path, active) {
+  const declaration = record(value, path);
+  unknown(declaration, new Set(['form', 'kind', 'facts', 'slots']), path);
+  if (declaration.form !== bundleDeclarationForm) fail('schema_invalid', `must be ${bundleDeclarationForm}`, `${path}.form`);
+  text(declaration.kind, `${path}.kind`);
+  if (active.has(declaration)) fail('bundle_cycle', `bundle declaration cycle at ${path}`, path);
+  active.add(declaration);
+  const facts = array(declaration.facts, `${path}.facts`);
+  const factNames = new Set();
+  const normalizedFacts = facts.map((factValue, index) => {
+    const fact = record(factValue, `${path}.facts[${index}]`);
+    unknown(fact, new Set(['name', 'value']), `${path}.facts[${index}]`);
+    text(fact.name, `${path}.facts[${index}].name`);
+    if (!hasOwn(fact, 'value')) fail('schema_invalid', 'must declare value', `${path}.facts[${index}].value`);
+    if (factNames.has(fact.name)) fail('duplicate_entry', `duplicate fact ${fact.name}`, `${path}.facts[${index}].name`);
+    factNames.add(fact.name);
+    return { name: fact.name, value: validateBundleFactValue(fact.value, `${path}.facts[${index}].value`) };
+  }).sort((left, right) => compareCodeUnits(left.name, right.name));
+  const slots = record(declaration.slots, `${path}.slots`);
+  const normalizedSlots = {};
+  for (const [slot, child] of Object.entries(slots).sort(([left], [right]) => compareCodeUnits(left, right))) {
+    text(slot, `${path}.slots.${slot}`);
+    normalizedSlots[slot] = validateBundleDeclarationInternal(child, `${path}.slots.${slot}`, active);
+  }
+  active.delete(declaration);
+  return { form: declaration.form, kind: declaration.kind, facts: normalizedFacts, slots: normalizedSlots };
+}
+
+export function validateBundleDeclaration(value) {
+  return validateBundleDeclarationInternal(value, 'bundleDeclaration', new Set());
+}
+
+export function canonicalizeBundleDeclaration(value) {
+  return validateBundleDeclaration(value);
+}
+
+export function digestBundleDeclaration(declaration) {
+  const checked = validateBundleDeclaration(declaration);
+  const visit = (value) => {
+    const slots = Object.fromEntries(Object.entries(value.slots).map(([name, child]) => [name, visit(child)]));
+    return `sha256:${createHash('sha256').update(canonicalJson({ kind: value.kind, facts: value.facts, slots }), 'utf8').digest('hex')}`;
+  };
+  return visit(checked);
+}
+
+export function createBundleDeclaration(input = {}) {
+  return validateBundleDeclaration({ ...input, form: input.form ?? bundleDeclarationForm });
 }
 
 function validateSource(value, path) {

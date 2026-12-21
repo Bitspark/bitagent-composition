@@ -14,7 +14,10 @@ supplies the schemas and fixtures at one pinned commit.
 - `bitagent.composition.bundle-result/1`
 - `bitagent.composition.audit-report/1`
 
-Locks select immutable Git commits or artifact digests. Picks declare roles, kinds (including `runtime` for lifecycle providers), interface claims, dependencies, build profiles, and outputs. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
+Locks select immutable Git commits or artifact digests. Picks declare roles,
+kinds, interface claims, dependencies, build profiles, and outputs. The
+canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and
+unknown contract fields are rejected.
 
 The library validates every shared form, plans an acyclic dependency graph,
 checks selected interface claims, and constructs validated records. Its
@@ -112,6 +115,54 @@ facts. Consumers must execute the unpacked runtime with network disabled. The
 composition tool records that boundary and cannot enforce arbitrary operating
 system network controls for a later consumer process.
 
+## Recursive bundle declarations
+
+The generic bundle registry is the recursion boundary. The interface contract
+is `bitspark.bundle-declaration/v1`.
+
+```json
+{
+  "form": "bitspark.bundle-declaration/v1",
+  "kind": "bitspark.application/1",
+  "facts": [{ "name": "repository", "value": "Bitspark/example" }],
+  "slots": {
+    "runtime": {
+      "form": "bitspark.bundle-declaration/v1",
+      "kind": "bitspark.node-package/1",
+      "facts": [{ "name": "profile", "value": "production" }],
+      "slots": {}
+    }
+  }
+}
+```
+
+Each registered kind supplies the domain implementation. The registry validates
+and hashes the declaration, materializes child slots first, and then passes the
+kind's facts and resolved slot directories to its implementation.
+
+```ts
+export type BundleMaterializer = {
+  materialize(
+    facts: readonly BundleFact[],
+    slots: Readonly<Record<string, string>>,
+  ): string | Promise<string>;
+};
+
+const registry = new BundleRegistry();
+registry.register('bitspark.node-package/1', nodePackageMaterializer);
+const directory = await registry.bundle(declaration);
+```
+
+The registry owns recipe addresses, in-flight reuse, cycle rejection, and
+session-local output directories. A recipe address is derived from the kind,
+canonical facts, and slot names with their child recipe addresses. New bundle
+meanings such as repositories, single files, directories, npm packages, or pip
+packages are independent registered kinds. Their facts and materializers own
+the corresponding domain rules. Call `registry.close()` after consumers finish
+with the returned directory. The convenience `materializeBundleDeclaration`
+function also requires a caller-owned registry so its session lifetime remains
+explicit.
+
 ## Validation
 
 ```text
@@ -119,8 +170,9 @@ npm test
 npm run typecheck
 ```
 
-Tests cover duplicate-key rejection, canonical digesting, dependency order and
-cycles, interface claims, repository-target validation, runtime installation
-and test execution, executable ZIP entries, deterministic ZIP creation, archive
-reopening, and strict shared schemas. A runner remains responsible for handing
-compose the declared source folders and machine facts.
+Tests cover duplicate-key rejection, canonical digesting, recursive bundle
+materialization and reuse, dependency order and cycles, interface claims,
+repository-target validation, runtime installation and test execution,
+executable ZIP entries, deterministic ZIP creation, archive reopening, and
+strict shared schemas. A runner remains responsible for handing compose the
+declared source folders and machine facts.

@@ -37,11 +37,18 @@ import {
   targetRequirementsSatisfied,
   verifiedBundleForm,
 } from './phase1.mjs';
+import { BundleRegistry } from './registry.mjs';
 
 const ZIP_LOCAL = 0x04034b50;
 const ZIP_CENTRAL = 0x02014b50;
 const ZIP_END = 0x06054b50;
 const SHA1 = /^[0-9a-f]{40}$/;
+
+/** Materializes a recursive declaration through the generic bundle registry. */
+export async function materializeBundleDeclaration({ declaration, registry } = {}) {
+  if (!(registry instanceof BundleRegistry)) fail('registry_invalid', 'registry must be supplied by the caller');
+  return registry.bundle(declaration);
+}
 
 export class BundleOperationError extends Error {
   constructor(code, message, details = undefined) {
