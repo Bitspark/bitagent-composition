@@ -19,6 +19,22 @@ test('async command runner distinguishes nonzero exit', async () => {
   assert.equal(Buffer.from(result.stderr).toString(), 'bad');
 });
 
+test('async command runner returns spawn failures as evidence', async () => {
+  const result = await runCommand(['__bitspark_missing_command_for_test__']);
+  assert.equal(result.status, 'spawn_failed');
+  assert.equal(result.exitCode, null);
+  assert.equal(result.errorCode, 'ENOENT');
+});
+
+test('async command runner reports cancellation before spawning', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const result = await runCommand(node('process.exit(99)'), { signal: controller.signal });
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.exitCode, null);
+  assert.equal(result.errorCode, 'ABORT_ERR');
+});
+
 test('async command runner cancels a running child and cleans up', async () => {
   const controller = new AbortController();
   const pending = runCommand(node('setTimeout(() => {}, 10000)'), { signal: controller.signal, forceKillDelayMs: 25 });

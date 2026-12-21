@@ -134,7 +134,10 @@ export function runCommand(commandValue, options = {}) {
       resolve({
         command,
         status,
-        exitCode: typeof code === 'number' ? code : null,
+        // A platform may report a synthetic close code after a spawn error.
+        // It is not an exit status from a started command and must not be
+        // exposed as one.
+        exitCode: spawnError ? null : (typeof code === 'number' ? code : null),
         signal: childSignal ?? null,
         stdout: state.stdout,
         stderr: state.stderr,
