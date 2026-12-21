@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -26,6 +26,11 @@ function requestFor(interfaceRepo, implementationRepo, archivePath) {
     { id: 'implementation', role: 'contract-one-implementation', kind: 'implementation', exclusive: true, source: { type: 'git', repository: 'fixture/implementation', url: 'https://example.invalid/implementation.git', commit: implementationRepo.commit }, fulfils: [{ interface: 'interface', version: '1.0.0', contractCommit: interfaceRepo.commit }], dependsOn: ['interface'] },
   ], policy: { network: 'off' } });
   return createBundleRequest({ lock, expectedLockDigest: digestLock(lock), output: { archivePath, format: 'zip', mode: 'source', includeEvidence: false, includeTestReports: false, rootDirectory: 'fixture-compose' }, build: { installDependencies: false, runTests: false, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 }, verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true }, execution: { network: 'off', environment: { IGNORED: 'identity-only' }, workDirectory: 'C:/different' } });
+}
+
+function replacePickSource(request, pickId, source) {
+  const lock = createLock({ ...request.lock, picks: request.lock.picks.map((pick) => pick.id === pickId ? { ...pick, source: { ...pick.source, ...source } } : pick) });
+  return createBundleRequest({ ...request, lock, expectedLockDigest: digestLock(lock) });
 }
 
 test('compose creates and reopens a deterministic source archive', () => {
@@ -83,6 +88,90 @@ test('compose refuses a changed or untracked source folder', () => {
     const request = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
     const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
     assert.throws(() => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }), /dirty work tree/i);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose refuses a source at the wrong commit with the source error', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-commit-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    const request = replacePickSource(requestFor(interfaceRepo, implementationRepo, 'bundle.zip'), 'implementation', { commit: '0000000000000000000000000000000000000000' });
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    assert.throws(() => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }), (error) => error.code === 'source_commit_mismatch');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose requires each source declaration and refuses duplicate or missing picks', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-declarations-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    const request = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
+    const lockDigest = digestLock(request.lock);
+    const duplicate = { form: 'bitagent.composition.sources/1', lockDigest, sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    assert.throws(() => composeBundle({ request, sources: duplicate, outDirectory: path.join(directory, 'duplicate') }), (error) => error.code === 'duplicate_entry');
+    const missing = { form: 'bitagent.composition.sources/1', lockDigest, sources: [{ pickId: 'interface', root: interfaceRepo.root }] };
+    assert.throws(() => composeBundle({ request, sources: missing, outDirectory: path.join(directory, 'missing') }), (error) => error.code === 'source_invalid');
+    rmSync(path.join(implementationRepo.root, 'repository-role.json'));
+    const declarations = { form: 'bitagent.composition.sources/1', lockDigest, sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    const declarationRequest = { ...request, build: { ...request.build, cleanCheckout: false } };
+    assert.throws(() => composeBundle({ request: declarationRequest, sources: declarations, outDirectory: path.join(directory, 'declarations') }), (error) => error.code === 'declaration_invalid');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose rejects unavailable modes and writes a failed result without an archive', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-policy-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    const request = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
+    request.output.mode = 'runtime';
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    const archivePath = path.join(directory, 'out', 'bundle.zip');
+    request.output.archivePath = 'bundle.zip';
+    assert.throws(() => composeBundle({ request, sources, outDirectory: path.dirname(archivePath) }), (error) => error.code === 'not-available-yet');
+    assert.equal(existsSync(archivePath), false);
+    const resultPath = archivePath.replace(/\.zip$/i, '.result.json');
+    const result = JSON.parse(readFileSync(resultPath, 'utf8'));
+    assert.equal(result.form, 'bitagent.composition.bundle-result/1');
+    assert.equal(result.status, 'failed');
+    assert.equal(result.archive, undefined);
+    assert.equal(result.diagnostics[0].code, 'not-available-yet');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose excludes ignored files and verify rejects a tampered archive', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-archive-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    writeFileSync(path.join(implementationRepo.root, '.gitignore'), 'ignored.txt\n');
+    writeFileSync(path.join(implementationRepo.root, 'ignored.txt'), 'not archived');
+    execFileSync('git', ['-C', implementationRepo.root, 'add', '.gitignore']);
+    execFileSync('git', ['-C', implementationRepo.root, '-c', 'user.name=composition-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'ignore generated file']);
+    implementationRepo.commit = git(implementationRepo.root, 'rev-parse', 'HEAD');
+    const request = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    const composed = composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const unpacked = path.join(directory, 'unpacked');
+    verifyArchiveFile({ archivePath: composed.archivePath, into: unpacked, expectedBundleDigest: composed.result.archive.sha256 });
+    assert.equal(existsSync(path.join(unpacked, 'fixture-compose', 'components', 'implementation', 'ignored.txt')), false);
+    const tampered = path.join(directory, 'tampered.zip');
+    const bytes = Buffer.from(readFileSync(composed.archivePath));
+    const payload = bytes.lastIndexOf(Buffer.from('implementation'));
+    assert.ok(payload > 0);
+    bytes[payload] ^= 0xff;
+    writeFileSync(tampered, bytes);
+    assert.throws(() => verifyArchiveFile({ archivePath: tampered, into: path.join(directory, 'tampered-out') }), /archive|CRC|central/i);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
