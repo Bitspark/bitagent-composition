@@ -288,15 +288,19 @@ function trackedFiles(root, pickId) {
 }
 
 function hasDirtyWorktree(root) {
-  const diff = git(root, ['diff', '--raw', '-z', '--no-renames', 'HEAD', '--'], 'buffer').toString('utf8');
-  for (const record of diff.split('\0')) {
-    if (!record) continue;
-    const separator = record.indexOf('\t');
-    const header = separator < 0 ? record : record.slice(0, separator);
-    const fields = header.slice(1).trim().split(/\s+/u);
-    if (fields.length < 5) return true;
-    if (fields[2] !== fields[3]) return true;
+  // Runtime fixtures and source checkouts may carry an executable bit in the
+  // index while the checkout has a different local mode. Git's content diff
+  // can ignore that mode-only difference when core.fileMode is disabled. A
+  // content change still returns status 1, while command failures are handled
+  // as invalid source input.
+  const diff = spawnSync('git', ['-c', 'core.fileMode=false', '-C', root, 'diff', '--quiet', '--no-ext-diff', 'HEAD', '--'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  if (diff.error || (diff.status !== 0 && diff.status !== 1)) {
+    const message = diff.stderr?.toString?.().trim() || diff.error?.message || `git exited with status ${diff.status}`;
+    fail('source_invalid', message);
   }
+  if (diff.status === 1) return true;
   return git(root, ['ls-files', '--others', '--exclude-standard']).trim() !== '';
 }
 
@@ -522,23 +526,14 @@ function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId
   const files = [];
   const evidence = [];
   const entrypoints = [];
-  const workspaceReal = canonicalFolder(workspace);
-  const visit = (candidate, relativeToWorkspace, relativeToSelection, ancestors = new Set()) => {
+  const visit = (candidate, relativeToWorkspace, relativeToSelection) => {
     let stat;
     try { stat = lstatSync(candidate); } catch { fail('runtime_output_invalid', `output ${output.name} disappeared while composing`, { pickId, output: output.name }); }
     if (stat.isSymbolicLink()) {
-      let resolved;
-      try { resolved = canonicalFolder(realpathSync(candidate)); } catch { fail('runtime_symlink', `runtime output ${output.name} contains an unresolved symbolic link`, { pickId, output: output.name, path: relativeToWorkspace }); }
-      const resolvedRelative = path.relative(workspaceReal, resolved);
-      if (resolvedRelative === '' || resolvedRelative.startsWith(`..${path.sep}`) || path.isAbsolute(resolvedRelative)) fail('runtime_symlink', `runtime output ${output.name} links outside the build workspace`, { pickId, output: output.name, path: relativeToWorkspace });
-      if (ancestors.has(resolved)) fail('runtime_symlink', `runtime output ${output.name} contains a symbolic-link cycle`, { pickId, output: output.name, path: relativeToWorkspace });
-      visit(resolved, relativeToWorkspace, relativeToSelection, ancestors);
-      return;
+      fail('runtime_symlink', `runtime output ${output.name} contains a symbolic link that cannot be represented safely in the archive`, { pickId, output: output.name, path: relativeToWorkspace });
     }
     if (stat.isDirectory()) {
-      const real = canonicalFolder(candidate);
-      const nextAncestors = new Set([...ancestors, real]);
-      for (const child of readdirSync(candidate).sort(compareUtf16)) visit(path.join(candidate, child), `${relativeToWorkspace}/${child}`.replace(/^\//, ''), `${relativeToSelection}/${child}`.replace(/^\//, ''), nextAncestors);
+      for (const child of readdirSync(candidate).sort(compareUtf16)) visit(path.join(candidate, child), `${relativeToWorkspace}/${child}`.replace(/^\//, ''), `${relativeToSelection}/${child}`.replace(/^\//, ''));
       return;
     }
     if (!stat.isFile()) fail('runtime_output_invalid', `runtime output ${output.name} contains a non-regular file`, { pickId, output: output.name, path: relativeToWorkspace });
