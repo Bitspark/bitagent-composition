@@ -12,7 +12,7 @@ export interface BundleErrorDetails {
   readonly [key: string]: unknown;
 }
 export class BundleOperationError extends Error { code: string; details?: BundleErrorDetails }
-export function composeBundle(input: { request: import('./phase1.d.ts').BundleRequest; sources: import('./phase1.d.ts').CompositionSources; outDirectory: string }): { archivePath: string; resultPath: string; result: import('./phase1.d.ts').BundleResult; manifest: import('./phase1.d.ts').BundleManifest; lockDigest: import('./phase1.d.ts').Sha256; requestDigest: import('./phase1.d.ts').Sha256 };
+export function composeBundle(input: { request: import('./phase1.d.ts').BundleRequest; sources: import('./phase1.d.ts').CompositionSources; outDirectory: string; signal?: AbortSignal }): Promise<{ archivePath: string; resultPath: string; result: import('./phase1.d.ts').BundleResult; manifest: import('./phase1.d.ts').BundleManifest; lockDigest: import('./phase1.d.ts').Sha256; requestDigest: import('./phase1.d.ts').Sha256 }>;
 export function composeBundleDeclaration(input: { declaration: import('./phase1.d.ts').BundleDeclaration; registry: BundleRegistry; outDirectory?: string; archiveName?: string; sourceDateEpoch?: number }): Promise<{ archivePath: string; bundle: BundleHandle; recipeHash: import('./phase1.d.ts').Sha256; bundleDigest: import('./phase1.d.ts').Sha256; bytes: number }>;
 export function extractBundleArchive(input: { archivePath: string; into: string; expectedBundleDigest?: import('./phase1.d.ts').Sha256; expectedRecipeHash?: import('./phase1.d.ts').Sha256; maxArchiveBytes?: number }): { archivePath: string; into: string; declaration: import('./phase1.d.ts').BundleDeclaration; recipeHash: import('./phase1.d.ts').Sha256; bundleDigest: import('./phase1.d.ts').Sha256; bytes: number; files: readonly { name: string; bytes: Uint8Array; executable: boolean }[] };
 export function decomposeBundleArchive(input: { archivePath: string; into: string; registry?: BundleRegistry; expectedBundleDigest?: import('./phase1.d.ts').Sha256; expectedRecipeHash?: import('./phase1.d.ts').Sha256; maxArchiveBytes?: number }): Promise<{ archivePath: string; into: string; declaration: import('./phase1.d.ts').BundleDeclaration; recipeHash: import('./phase1.d.ts').Sha256; bundleDigest: import('./phase1.d.ts').Sha256; bytes: number; files: readonly { name: string; bytes: Uint8Array; executable: boolean }[]; bundle?: BundleHandle }>;
@@ -21,17 +21,17 @@ export function verifyArchiveFile(input: { archivePath: string; into: string; ex
 export const genericBundleArchiveForm: 'bitspark.bundle-archive/1';
 
 /** A registry-owned physical result. Its path is operational and never part of a logical declaration. */
-export interface BundleHandle { readonly kind: string; readonly path: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<BundleHandle> }
+export interface BundleHandle { readonly kind: string; readonly path: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<BundleHandle>; readonly materialized?: import('./phase1.d.ts').MaterializedPack }
 export interface BundleOperationScope {
   readonly signal: AbortSignal;
-  acquire<T>(capability: Capability<T> | ((scope: BundleOperationScope) => T) | { acquire(scope: BundleOperationScope): T }): T;
+  acquire<T>(capability: CapabilityToken<T>): T;
   defer(cleanup: (outcome: 'success' | 'failure', error?: unknown) => void | Promise<void>): void;
 
   close(outcome?: 'success' | 'failure', error?: unknown): Promise<void>;
   compose(declaration: import('./phase1.d.ts').BundleDeclaration): Promise<BundleHandle>;
   decompose(bundle: BundleHandle): Promise<import('./phase1.d.ts').LogicalPack>;
+  decomposePack(pack: import('./phase1.d.ts').MaterializedPack): Promise<import('./phase1.d.ts').LogicalPack>;
 }
-export interface BundleOperationOptions { readonly signal?: AbortSignal }
 export interface BundleOutput {
   mkdir(relativePath?: string): Promise<void>;
   writeFile(relativePath: string, bytes: Uint8Array): Promise<void>;
@@ -45,7 +45,7 @@ export interface BundleScope {
   readonly input?: BundleInput;
   readonly signal?: AbortSignal;
   readonly operation?: BundleOperationScope;
-  acquire?<T>(capability: Capability<T> | ((scope: BundleOperationScope) => T) | { acquire(scope: BundleOperationScope): T }): T;
+  acquire?<T>(capability: CapabilityToken<T>): T;
   defer?(cleanup: (outcome: 'success' | 'failure', error?: unknown) => void | Promise<void>): void;
   newContext(segment?: string): BundleScope;
 }
@@ -54,12 +54,20 @@ export interface BundleNodeMetadata {
   readonly path: readonly (string | number)[];
   readonly signal: AbortSignal;
 }
-export interface Capability<T> {
+export interface CapabilityToken<T> {
   readonly id: symbol;
   readonly name: string;
-  readonly create: (scope: BundleOperationScope) => T;
 }
-export interface DataPackContext<T> { context(): T; newContext(segment: string): DataPackContext<T> }
+export type CapabilityProvider<T> = (scope: BundleOperationScope) => T;
+export type CapabilityProviderMap = ReadonlyMap<CapabilityToken<unknown>, CapabilityProvider<unknown>>;
+export interface DataPackContext<T> {
+  context(): T;
+  newContext(segment: string): DataPackContext<T>;
+  /** Operation-scoped capability access. Implementations created by BundleRegistry always provide these. */
+  readonly signal?: AbortSignal;
+  acquire?<U>(capability: CapabilityToken<U>): U;
+  defer?(cleanup: (outcome: 'success' | 'failure', error?: unknown) => void | Promise<void>): void;
+}
 export type BundleContextFactory<T> = (scope: BundleScope, meta: BundleNodeMetadata) => T;
 export interface ComposeNode { readonly kind: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<import('./phase1.d.ts').MaterializedPack> }
 export interface DecomposeNode { readonly kind: string; readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<import('./phase1.d.ts').LogicalPack> }
@@ -69,8 +77,9 @@ export interface DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput>
 }
 export type BundleRegistrationContexts<TCompose, TDecompose> = { compose?: BundleContextFactory<TCompose>; decompose?: BundleContextFactory<TDecompose> };
 export class BundleRegistryError extends Error { code: string; details?: BundleErrorDetails }
-export interface BundleOperationScopeFactory { openOperation(options?: BundleOperationOptions): BundleOperationScope }
-export interface BundleRegistryOptions { sessionDirectory?: string; scopeFactory?: BundleOperationScopeFactory; operationScopeFactory?: BundleOperationScopeFactory }
+export interface BundleOperationScopeFactory { openOperation(options?: BundleOperationOptions & { readonly capabilityProviders?: CapabilityProviderMap }): BundleOperationScope }
+export interface BundleOperationOptions { readonly signal?: AbortSignal; readonly capabilityProviders?: CapabilityProviderMap }
+export interface BundleRegistryOptions { sessionDirectory?: string; scopeFactory?: BundleOperationScopeFactory; operationScopeFactory?: BundleOperationScopeFactory; capabilityProviders?: CapabilityProviderMap }
 export class BundleRegistry {
   constructor(options?: BundleRegistryOptions);
   readonly sessionDirectory: string;
@@ -79,12 +88,13 @@ export class BundleRegistry {
   canonicalize(declaration: import('./phase1.d.ts').BundleDeclaration): import('./phase1.d.ts').BundleDeclaration;
   compose(declaration: import('./phase1.d.ts').BundleDeclaration, options?: BundleOperationOptions): Promise<BundleHandle>;
   decompose(bundle: BundleHandle, options?: BundleOperationOptions): Promise<import('./phase1.d.ts').LogicalPack>;
+  decomposePack(pack: import('./phase1.d.ts').MaterializedPack, options?: BundleOperationOptions): Promise<import('./phase1.d.ts').LogicalPack>;
   withOperation<T>(callback: (operation: BundleOperationScope) => T | Promise<T>, options?: BundleOperationOptions): Promise<T>;
   close(): void;
   dispose(): void;
 }
 export function canonicalizeBundleDeclaration(declaration: import('./phase1.d.ts').BundleDeclaration, schema?: import('./phase1.d.ts').BundleSlotSchemaResolver): import('./phase1.d.ts').BundleDeclaration;
-export function capability<T>(name: string, create: (scope: BundleOperationScope) => T): Capability<T>;
+export function capability<T = unknown>(name: string): CapabilityToken<T>;
 export function createBundleRegistry(options?: BundleRegistryOptions): BundleRegistry;
 export const bundleAssemblyKind: 'bitspark.bundle-assembly/1';
 export const bundleAssemblyManifestForm: 'bitspark.bundle-assembly-manifest/v2';
@@ -107,6 +117,8 @@ export function registerBasicComposers(registry: BundleRegistry): BundleRegistry
 export * from './command-runner.d.ts';
 export {
   repositoryBundleKind as repositoryProviderBundleKind,
+  repositoryLockKind,
+  repositoryPickKind,
   repositoryArtifactKind,
   repositoryManifestKind,
   repositoryComponentKind,
