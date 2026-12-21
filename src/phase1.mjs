@@ -227,11 +227,14 @@ function validateBuild(value, path) { const build = record(value, path); unknown
 function validateVerification(value, path) { const verification = record(value, path); unknown(verification, new Set(['verifyGitCommit', 'verifyTreeDigest', 'verifyInterfaceClaims', 'reopenArchive', 'maxArchiveBytes']), path); for (const key of ['verifyGitCommit', 'verifyTreeDigest', 'verifyInterfaceClaims', 'reopenArchive']) if (typeof verification[key] !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.${key}`); if (hasOwn(verification, 'maxArchiveBytes')) integer(verification.maxArchiveBytes, `${path}.maxArchiveBytes`, 1); return verification; }
 function validateExecution(value, path) { const execution = record(value, path); unknown(execution, new Set(['workDirectory', 'network', 'allowedHosts', 'timeoutMs', 'environment']), path); if (hasOwn(execution, 'workDirectory')) text(execution.workDirectory, `${path}.workDirectory`); if (!['off', 'allowlist', 'required'].includes(execution.network)) fail('policy_invalid', 'invalid network policy', `${path}.network`); const result = { ...execution }; if (hasOwn(execution, 'allowedHosts')) { array(execution.allowedHosts, `${path}.allowedHosts`); uniqueStrings(execution.allowedHosts, `${path}.allowedHosts`); result.allowedHosts = sortSet(execution.allowedHosts); } if (hasOwn(execution, 'timeoutMs')) integer(execution.timeoutMs, `${path}.timeoutMs`, 1); if (hasOwn(execution, 'environment')) { const environment = record(execution.environment, `${path}.environment`); for (const [key, value] of Object.entries(environment)) if (typeof value !== 'string') fail('schema_invalid', 'environment values must be strings', `${path}.environment.${key}`); } if (execution.network === 'allowlist' && (!Array.isArray(execution.allowedHosts) || execution.allowedHosts.length === 0)) fail('policy_invalid', 'allowlist requires allowedHosts', `${path}.allowedHosts`); return result; }
 function validateNetworkCompatibility(policy, execution) {
-  if (!policy || !execution) return;
+  if (!execution) return;
+  // A missing lock policy has the same restrictive meaning as the planner's
+  // default. Requests must never gain network access merely by omitting it.
+  const effectivePolicy = policy ?? { network: 'off' };
   const rank = { off: 0, allowlist: 1, required: 2 };
-  if (rank[execution.network] > rank[policy.network]) fail('policy_invalid', 'execution network policy is broader than the lock policy', 'request.execution.network');
-  if (policy.network === 'allowlist' && execution.network === 'allowlist') {
-    const permitted = new Set(policy.allowedHosts ?? []);
+  if (rank[execution.network] > rank[effectivePolicy.network]) fail('policy_invalid', 'execution network policy is broader than the lock policy', 'request.execution.network');
+  if (effectivePolicy.network === 'allowlist' && execution.network === 'allowlist') {
+    const permitted = new Set(effectivePolicy.allowedHosts ?? []);
     for (const host of execution.allowedHosts ?? []) if (!permitted.has(host)) fail('policy_invalid', `execution host ${host} is outside the lock allowlist`, 'request.execution.allowedHosts');
   }
 }

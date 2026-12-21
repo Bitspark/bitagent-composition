@@ -133,6 +133,23 @@ test('request identity is canonical and lock policy is the network upper bound',
   assert.throws(() => validateBundleRequest(scoped), /outside|allowlist/i);
 });
 
+test('a lock without a policy defaults to network off', () => {
+  const request = readFixture('valid-request.json');
+  delete request.lock.policy;
+  request.execution.network = 'off';
+  delete request.execution.allowedHosts;
+  assert.doesNotThrow(() => validateBundleRequest(request));
+
+  const required = structuredClone(request);
+  required.execution.network = 'required';
+  assert.throws(() => validateBundleRequest(required), /broader|lock policy/i);
+
+  const allowlisted = structuredClone(request);
+  allowlisted.execution.network = 'allowlist';
+  allowlisted.execution.allowedHosts = ['registry.example'];
+  assert.throws(() => validateBundleRequest(allowlisted), /broader|lock policy/i);
+});
+
 test('strict validators reject unknown fields and malformed digests', () => {
   const lock = validLock();
   lock.unexpected = true;

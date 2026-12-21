@@ -12,11 +12,17 @@ role is exclusive. Interface picks declare a version, and every claim must
 match both that version and its contract commit when one is supplied.
 
 The request digest is `sha256:` over the validated request's canonical JSON,
-including its normalized lock and all requested policies. A lock network policy
-is the upper bound. Request execution may narrow it from `required` to an
-allowlist or `off`, but it may not broaden `off` or an allowlist. An execution
-allowlist must be a subset of the lock allowlist. This makes the lock the
-authority for what the selected composition permits.
+including its normalized lock and all requested policies. A missing lock network
+policy defaults to `off`, so it is still an explicit upper bound. Request
+execution may narrow a `required` policy to an allowlist or `off`, but it may not
+broaden `off` or an allowlist. An execution allowlist must be a subset of the
+lock allowlist. This makes the lock the authority for what the selected
+composition permits.
+
+When a request is supplied to `verify`, its lock digest and `compositionId` must
+match the manifest before a result can be accepted. The result's lock digest,
+composition identity, and request digest are then checked against the manifest
+and request as well.
 
 ```text
 node bin/bitagent-bundle.mjs lock verify --file lock.json

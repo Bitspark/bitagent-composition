@@ -21,6 +21,7 @@ import {
 const EXIT = Object.freeze({
   ok: 0,
   schema: 2,
+  identity_mismatch: 2,
   graph: 3,
   build: 4,
   output: 5,
@@ -71,7 +72,7 @@ function readJson(file) {
 function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
   if (code.includes('lock_digest')) return 'schema';
-  if (code.includes('identity')) return 'schema';
+  if (code.includes('identity')) return 'identity_mismatch';
   if (code.includes('dependency') || code.includes('cycle') || code.includes('interface') || code.includes('role') || code.includes('source') || code.includes('commit')) return 'graph';
   if (code.includes('archive')) return 'archive';
   if (code.includes('policy') || code.includes('execution')) return 'policy';
@@ -112,6 +113,10 @@ function runVerify(options) {
   const resultFile = options.result;
   const result = resultFile === undefined ? undefined : validateBundleResult(readJson(resultFile));
   const request = options.request === undefined ? undefined : validateBundleRequest(readJson(options.request));
+  if (request !== undefined) {
+    if (digestLock(request.lock) !== manifest.lockDigest) throw Object.assign(new Error('bundle request lockDigest does not match manifest lockDigest'), { code: 'identity_mismatch' });
+    if (request.lock.compositionId !== manifest.compositionId) throw Object.assign(new Error('bundle request compositionId does not match manifest compositionId'), { code: 'identity_mismatch' });
+  }
   const output = { ok: true, form: bundleManifestForm, bundleId: manifest.bundleId, lockDigest: manifest.lockDigest, files: manifest.files.length, components: manifest.components.length };
   if (result !== undefined) {
     if (result.lockDigest !== manifest.lockDigest) throw Object.assign(new Error('bundle result lockDigest does not match manifest lockDigest'), { code: 'identity_mismatch' });
