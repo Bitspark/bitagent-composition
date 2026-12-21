@@ -323,7 +323,7 @@ export class BundleRegistry {
       fork: (nextPath) => adapter(base, nextPath),
       close: (outcome) => base.close(outcome?.status ?? outcome, outcome?.error),
     });
-    this.#dataRegistry = new DataPackRegistry({ operationScopeFactory: { openOperation: ({ signal } = {}) => adapter(this.#scopeFactory.openOperation({ signal, capabilityProviders: this.#capabilityProviders })) } });
+    this.#dataRegistry = new DataPackRegistry({ operationScopeFactory: { openOperation: ({ signal, capabilityProviders } = {}) => adapter(this.#scopeFactory.openOperation({ signal, capabilityProviders: capabilityProviders ?? this.#capabilityProviders })) } });
   }
 
   register(kind, implementation, contexts = undefined, schema = undefined) {
@@ -503,13 +503,14 @@ export class BundleRegistry {
   async decompose(bundle, options = {}) {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
     if (!isRecord(bundle) || typeof bundle.kind !== 'string' || typeof bundle.path !== 'string') fail('bundle_invalid', 'decompose requires a materialized bundle with kind and path');
+    const root = absoluteDirectory(bundle.path);
+    if (!isWithin(this.#recipeDirectory, root)) fail('bundle_invalid', 'decompose input must be a completed recipe in this registry session', { path: root });
     const pack = bundle.materialized ?? this.#toMaterialized(bundle);
     this.#rememberHandleTree(bundle, pack);
     try { return await this.#dataRegistry.decompose(pack, options); }
     catch (error) {
       if (error instanceof BundleRegistryError) throw error;
-      const cause = error?.details?.cause;
-      fail(cause?.code ?? error?.code ?? 'decomposition_failed', cause?.message ?? error?.message ?? String(error), error?.details);
+      fail(error?.code ?? 'decomposition_failed', error?.message ?? String(error), error?.details);
     }
   }
 
@@ -546,176 +547,7 @@ export class BundleRegistry {
 
   async withOperation(callback, options = {}) {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
-    if (typeof callback !== 'function') fail('operation_invalid', 'withOperation requires a callback');
-    const operationScope = this.#scopeFactory.openOperation({ signal: options.signal, capabilityProviders: options.capabilityProviders ?? this.#capabilityProviders });
-    if (!isRecord(operationScope) || typeof operationScope.close !== 'function' || typeof operationScope.acquire !== 'function' || typeof operationScope.defer !== 'function' || !(operationScope.signal instanceof AbortSignal)) fail('operation_invalid', 'scopeFactory.openOperation must return an operation scope');
-    this.#operations.add(operationScope);
-    const operation = Object.freeze({
-      signal: operationScope.signal,
-      acquire: (...args) => operationScope.acquire(...args),
-      defer: (...args) => operationScope.defer(...args),
-      close: (...args) => operationScope.close(...args),
-      compose: (declaration) => this.#composeInOperation(declaration, operationScope),
-      decompose: (bundle) => this.#decomposeInOperation(bundle, operationScope),
-      decomposePack: (pack) => this.#decomposePackInOperation(pack, operationScope),
-    });
-    try {
-      const result = await callback(operation);
-      await operationScope.close('success');
-      return result;
-    } catch (error) {
-      let cleanupError;
-      try { await operationScope.close('failure', error); }
-      catch (failure) { cleanupError = failure; }
-      if (cleanupError !== undefined) {
-        if (error !== null && typeof error === 'object') {
-          error.cleanupError = cleanupError;
-          if (error instanceof BundleRegistryError) error.details = { ...(error.details ?? {}), cleanupError };
-        } else {
-          throw new AggregateError([error, cleanupError], 'bundle operation and cleanup failed');
-        }
-      }
-      throw error;
-    } finally {
-      this.#operations.delete(operationScope);
-    }
-  }
-
-  async #composeInOperation(declaration, operation) {
-    const canonical = this.canonicalize(declaration);
-    return this.#compose(this.#prepare(canonical), [], operation, []);
-  }
-
-  async #decomposeInOperation(bundle, operation) {
-    if (!isRecord(bundle) || typeof bundle.kind !== 'string' || typeof bundle.path !== 'string') fail('bundle_invalid', 'decompose requires a materialized bundle with kind and path');
-    const root = absoluteDirectory(bundle.path);
-    if (!isWithin(this.#recipeDirectory, root)) fail('bundle_invalid', 'decompose input must be a completed recipe in this registry session', { path: root });
-    const pack = bundle.materialized ?? this.#toMaterialized(bundle);
-    return this.#decomposePack(pack, [], operation, [], bundle);
-  }
-
-  async #decomposePackInOperation(pack, operation) {
-    return this.#decomposePack(pack, [], operation, [], undefined);
-  }
-
-  async #decomposePack(pack, ancestors, operation, nodePath, physicalBundle = undefined) {
-    throwIfAborted(operation);
-    if (ancestors.some((entry) => entry.pack === pack)) fail('bundle_cycle', 'materialized bundle slots contain a cycle', { operation: 'decompose', path: Object.freeze([...nodePath]) });
-    if (!isRecord(pack) || typeof pack.kind !== 'string' || !Array.isArray(pack.facts) || !isRecord(pack.slots)) fail('bundle_invalid', 'decompose requires a recursive materialized pack', { operation: 'decompose', path: Object.freeze([...nodePath]) });
-    const registration = this.#implementations.get(pack.kind);
-    if (registration === undefined) return pack;
-    if (typeof registration.implementation.decompose !== 'function') fail('implementation_invalid', `kind ${pack.kind} does not supply decompose(pack, context)`, { operation: 'decompose', path: Object.freeze([...nodePath]), kind: pack.kind });
-    let facts;
-    try { facts = canonicalizeBundleFacts(pack.facts); }
-    catch (error) { fail('bundle_invalid', `materialized bundle facts are invalid: ${error instanceof Error ? error.message : String(error)}`); }
-    const slots = {};
-    for (const [slot, children] of Object.entries(pack.slots)) {
-      if (!Array.isArray(children)) fail('bundle_invalid', `materialized bundle slot ${slot} must be an array`, { operation: 'decompose', path: Object.freeze([...nodePath, slot]) });
-      slots[slot] = [];
-      const physicalChildren = physicalBundle?.slots?.[slot];
-      for (const [index, child] of children.entries()) {
-        const physicalChild = Array.isArray(physicalChildren) ? physicalChildren[index] : undefined;
-        slots[slot].push(await this.#decomposePack(child, [...ancestors, { pack, slot, index }], operation, [...nodePath, slot, index], physicalChild));
-      }
-    }
-    const logicalPack = Object.freeze({ kind: pack.kind, facts: freezeTree(facts), slots: freezeTree(slots) });
-    const root = physicalBundle === undefined ? this.#stagingDirectory : absoluteDirectory(physicalBundle.path);
-    const inputBundle = physicalBundle === undefined ? undefined : { ...physicalBundle, path: root, facts };
-    try {
-      const meta = nodeMetadata('decompose', nodePath, operation.signal);
-      const output = await registration.implementation.decompose(
-        logicalPack,
-        createBundleContext(createBundleScope(root, this.sessionDirectory, inputBundle, false, operation, undefined, nodePath), registration.decomposeContext, meta),
-        meta,
-      );
-      throwIfAborted(operation);
-      return logicalBundle(output, pack.kind, (kind) => this.#implementations.get(kind)?.contract);
-    } catch (error) {
-      if (error instanceof BundleRegistryError) throw error;
-      fail('decomposition_failed', `bundle kind ${pack.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { operation: 'decompose', path: Object.freeze([...nodePath]), kind: pack.kind, cause: error });
-    }
-  }
-
-  #prepare(canonical) {
-    const registration = this.#implementations.get(canonical.kind);
-    if (registration === undefined) fail('kind_unknown', `no bundle implementation is registered for ${canonical.kind}`, { kind: canonical.kind });
-    const slots = {};
-    for (const [slot, children] of Object.entries(canonical.slots)) {
-      if (!Array.isArray(children)) fail('bundle_invalid', `bundle slot ${slot} must be an array`);
-      slots[slot] = children.map((child) => this.#prepare(child));
-    }
-    return { declaration: canonical, implementation: registration.implementation, composeContext: registration.composeContext, contract: registration.contract, slots, hash: digestBundleDeclaration(canonical, (kind) => this.#implementations.get(kind)?.contract) };
-  }
-
-  async #compose(prepared, ancestors, operation, nodePath) {
-    throwIfAborted(operation);
-    const cycleAt = ancestors.findIndex((entry) => entry.hash === prepared.hash);
-    if (cycleAt !== -1) fail('bundle_cycle', `bundle recipe cycle through ${prepared.hash}`, { path: ancestors.slice(cycleAt).map((entry) => entry.slot).filter(Boolean) });
-    const completed = this.#completed.get(prepared.hash);
-    if (completed !== undefined) return completed;
-    const inFlight = this.#inFlight.get(prepared.hash);
-    if (inFlight !== undefined) return inFlight;
-    const promise = this.#build(prepared, ancestors, operation, nodePath);
-    this.#inFlight.set(prepared.hash, promise);
-    try { return await promise; }
-    finally { if (this.#inFlight.get(prepared.hash) === promise) this.#inFlight.delete(prepared.hash); }
-  }
-
-  async #build(prepared, ancestors, operation, nodePath) {
-    throwIfAborted(operation);
-    // Traverse child slots in canonical slot and array order. A shared operation
-    // scope may expose stateful capabilities, so sibling codecs are serialized
-    // unless a domain provider deliberately manages its own parallelism.
-    const resolved = [];
-    for (const [slot, children] of Object.entries(prepared.slots)) {
-      const resolvedChildren = [];
-      for (const [index, child] of children.entries()) {
-        resolvedChildren.push(await this.#compose(child, [...ancestors, { hash: prepared.hash, slot, index }], operation, [...nodePath, slot, index]));
-      }
-      resolved.push([slot, resolvedChildren]);
-    }
-    const resolvedSlots = Object.freeze(Object.fromEntries(resolved));
-    const slots = Object.freeze(Object.fromEntries(resolved.map(([slot, children]) => [slot, Object.freeze(children.map((child) => this.#toMaterialized(child)))])));
-    const outputDirectory = mkdtempSync(path.join(this.#stagingDirectory, `${prepared.hash.slice(7, 19)}-output-`));
-    try {
-      let output;
-      try {
-        const meta = nodeMetadata('compose', nodePath, operation.signal);
-        output = await prepared.implementation.compose(
-          { kind: prepared.declaration.kind, facts: prepared.declaration.facts, slots },
-          createBundleContext(createBundleScope(outputDirectory, this.sessionDirectory, undefined, true, operation, (bundle) => this.#resolveHandle(bundle), nodePath), prepared.composeContext, meta),
-          meta,
-        );
-        throwIfAborted(operation);
-      } catch (error) {
-        if (error instanceof BundleRegistryError) throw error;
-        fail('materialization_failed', `bundle kind ${prepared.declaration.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { operation: 'compose', path: Object.freeze([...nodePath]), kind: prepared.declaration.kind, recipeHash: prepared.hash, cause: error });
-      }
-      const materialized = freezeTree(materializedBundle(output, prepared.declaration.kind, (kind) => this.#implementations.get(kind)?.contract));
-      if (prepared.contract?.slotMode !== 'replace' && canonicalJson(materialized.slots) !== canonicalJson(slots)) fail('materialization_invalid', 'implementation must preserve the recursively materialized child slots', { operation: 'compose', path: Object.freeze([...nodePath]) });
-      const facts = materialized.facts;
-      ensureSafeTree(outputDirectory);
-      const destination = path.join(this.#recipeDirectory, prepared.hash.slice('sha256:'.length));
-      if (isWithin(outputDirectory, destination) || isWithin(destination, outputDirectory)) fail('materialization_invalid', 'implementation output overlaps the registry destination', { source: outputDirectory, destination });
-      const staging = mkdtempSync(path.join(this.#stagingDirectory, `${prepared.hash.slice(7, 19)}-`));
-      try {
-        copyTree(outputDirectory, staging);
-        if (existsSync(destination)) rmSync(destination, { recursive: true, force: true });
-        renameSync(staging, destination);
-      } catch (error) {
-        rmSync(staging, { recursive: true, force: true });
-        throw error;
-      }
-      ensureSafeTree(destination);
-      const finalPath = realpathSync(destination);
-      const result = Object.freeze({ kind: prepared.declaration.kind, path: finalPath, facts: freezeTree(facts), slots: resolvedSlots, materialized });
-      this.#materializedForHandle.set(result, materialized);
-      this.#handleForMaterialized.set(materialized, result);
-      this.#completed.set(prepared.hash, result);
-      return result;
-    } finally {
-      rmSync(outputDirectory, { recursive: true, force: true });
-    }
+    return this.#dataRegistry.withOperation(callback, options);
   }
 
   #toMaterialized(bundle) {

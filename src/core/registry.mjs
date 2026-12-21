@@ -169,7 +169,7 @@ export class DataPackRegistry {
   async withOperation(callback, options = {}) {
     if (this.#closed) fail('registry_closed', 'registry is closed');
     if (typeof callback !== 'function') fail('operation_invalid', 'withOperation requires a callback');
-    const scope = this.#scopeFactory.openOperation({ signal: options.signal ?? this.#defaultSignal });
+    const scope = this.#scopeFactory.openOperation({ signal: options.signal ?? this.#defaultSignal, capabilityProviders: options.capabilityProviders });
     if (!isRecord(scope) || !(scope.signal instanceof AbortSignal) || !Array.isArray(scope.path) || typeof scope.acquire !== 'function' || typeof scope.fork !== 'function' || typeof scope.defer !== 'function' || typeof scope.close !== 'function') fail('operation_invalid', 'scopeFactory.openOperation must return a managed operation scope');
     const completed = new Map();
     const inFlight = new Map();
