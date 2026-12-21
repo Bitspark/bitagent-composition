@@ -74,6 +74,9 @@ function readJson(file) {
 function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
   if (code === 'not-available-yet') return 'not-available-yet';
+  if (code === 'source_selection_invalid') return 'schema';
+  if (code === 'source_symlink') return 'output';
+  if (code === 'bundle_digest_mismatch') return 'archive';
   if (code.includes('lock_digest')) return 'schema';
   if (code.includes('identity')) return 'identity_mismatch';
   if (code.includes('dependency') || code.includes('cycle') || code.includes('interface') || code.includes('role') || code.includes('source') || code.includes('commit') || code.includes('declaration')) return 'graph';
@@ -105,8 +108,15 @@ function runPlan(options) {
 function runCompose(options) {
   const request = validateBundleRequest(readJson(requireOption(options, 'options')));
   const sources = readJson(requireOption(options, 'sources'));
-  const composed = composeBundle({ request, sources, outDirectory: requireOption(options, 'out') });
-  process.stdout.write(`${JSON.stringify({ ok: true, form: bundleManifestForm, archivePath: composed.archivePath, resultPath: composed.resultPath, bundleId: composed.manifest.bundleId, lockDigest: composed.lockDigest, requestDigest: composed.requestDigest })}\n`);
+  try {
+    const composed = composeBundle({ request, sources, outDirectory: requireOption(options, 'out') });
+    process.stdout.write(`${JSON.stringify(composed.result)}\n`);
+  } catch (error) {
+    if (!error?.bundleResult) throw error;
+    process.stdout.write(`${JSON.stringify(error.bundleResult)}\n`);
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = EXIT[errorCode(error)] ?? EXIT.policy;
+  }
 }
 
 function runVerify(options) {
@@ -126,7 +136,7 @@ function runVerify(options) {
       if (result.lockDigest !== verified.proof.lockDigest) throw Object.assign(new Error('bundle result lockDigest does not match archive lockDigest'), { code: 'identity_mismatch' });
       if (result.archive?.sha256 !== verified.proof.bundleDigest) throw Object.assign(new Error('bundle result archive digest does not match archive'), { code: 'identity_mismatch' });
     }
-    process.stdout.write(`${JSON.stringify({ ok: true, ...verified.proof, into: verified.into, bytes: verified.bytes })}\n`);
+    process.stdout.write(`${JSON.stringify(verified.proof)}\n`);
     return;
   }
   const manifest = validateBundleManifest(readJson(requireOption(options, 'manifest')));

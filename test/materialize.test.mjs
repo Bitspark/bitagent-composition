@@ -116,11 +116,10 @@ test('compose requires each source declaration and refuses duplicate or missing 
     const duplicate = { form: 'bitagent.composition.sources/1', lockDigest, sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
     assert.throws(() => composeBundle({ request, sources: duplicate, outDirectory: path.join(directory, 'duplicate') }), (error) => error.code === 'duplicate_entry');
     const missing = { form: 'bitagent.composition.sources/1', lockDigest, sources: [{ pickId: 'interface', root: interfaceRepo.root }] };
-    assert.throws(() => composeBundle({ request, sources: missing, outDirectory: path.join(directory, 'missing') }), (error) => error.code === 'source_invalid');
+    assert.throws(() => composeBundle({ request, sources: missing, outDirectory: path.join(directory, 'missing') }), (error) => error.code === 'source_selection_invalid');
     rmSync(path.join(implementationRepo.root, 'repository-role.json'));
     const declarations = { form: 'bitagent.composition.sources/1', lockDigest, sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
-    const declarationRequest = { ...request, build: { ...request.build, cleanCheckout: false } };
-    assert.throws(() => composeBundle({ request: declarationRequest, sources: declarations, outDirectory: path.join(directory, 'declarations') }), (error) => error.code === 'declaration_invalid');
+    assert.throws(() => composeBundle({ request, sources: declarations, outDirectory: path.join(directory, 'declarations') }), (error) => error.code === 'declaration_invalid');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

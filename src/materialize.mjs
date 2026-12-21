@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -70,7 +71,20 @@ function git(root, args, encoding = 'utf8') {
   }
 }
 
+function canonicalFolder(root) {
+  try { return realpathSync.native(path.resolve(root)); }
+  catch { return path.resolve(root); }
+}
+
+function gitWorktreeRoot(root) {
+  const supplied = canonicalFolder(root);
+  const top = canonicalFolder(git(root, ['rev-parse', '--show-toplevel']).trim());
+  if (top !== supplied) fail('source_invalid', `source root is not its own Git worktree root: ${root}`);
+  return top;
+}
+
 function gitHead(root) {
+  gitWorktreeRoot(root);
   const head = git(root, ['rev-parse', 'HEAD']).trim();
   if (!SHA1.test(head)) fail('source_invalid', `source at ${root} has no full commit`);
   return head;
@@ -96,12 +110,12 @@ function validateSourceRoots(request, sources) {
   const byId = new Map(request.lock.picks.map((pick) => [pick.id, pick]));
   const roots = new Map();
   for (const source of sources.sources) {
-    if (!byId.has(source.pickId)) fail('source_invalid', `sources names unknown pick ${source.pickId}`);
-    if (roots.has(source.pickId)) fail('source_invalid', `sources names pick ${source.pickId} twice`);
+    if (!byId.has(source.pickId)) fail('source_selection_invalid', `sources names unknown pick ${source.pickId}`);
+    if (roots.has(source.pickId)) fail('source_selection_invalid', `sources names pick ${source.pickId} twice`);
     if (!existsSync(source.root) || !statSync(source.root).isDirectory()) fail('source_invalid', `source root is not a directory: ${source.root}`);
     roots.set(source.pickId, source.root);
   }
-  for (const pick of request.lock.picks) if (!roots.has(pick.id)) fail('source_invalid', `sources omit pick ${pick.id}`);
+  for (const pick of request.lock.picks) if (!roots.has(pick.id)) fail('source_selection_invalid', `sources omit pick ${pick.id}`);
   return { byId, roots };
 }
 
@@ -234,7 +248,18 @@ function parseZip(bytes) {
     safeArchivePath(name);
     if (flags & 1 || method !== 0 || compressedSize !== size) fail('archive_invalid', `archive entry ${name} is compressed or encrypted`);
     if (bytes.readUInt32LE(localOffset) !== ZIP_LOCAL) fail('archive_invalid', `archive entry ${name} has no local header`);
-    const localNameLength = bytes.readUInt16LE(localOffset + 26); const localExtraLength = bytes.readUInt16LE(localOffset + 28); const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
+    const localFlags = bytes.readUInt16LE(localOffset + 6);
+    const localMethod = bytes.readUInt16LE(localOffset + 8);
+    const localTime = bytes.readUInt16LE(localOffset + 10);
+    const localDate = bytes.readUInt16LE(localOffset + 12);
+    const localCrc = bytes.readUInt32LE(localOffset + 14);
+    const localCompressedSize = bytes.readUInt32LE(localOffset + 18);
+    const localSize = bytes.readUInt32LE(localOffset + 22);
+    const localNameLength = bytes.readUInt16LE(localOffset + 26);
+    const localExtraLength = bytes.readUInt16LE(localOffset + 28);
+    const localName = bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength).toString('utf8');
+    if (localFlags !== flags || localMethod !== method || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name) fail('archive_invalid', `archive entry ${name} local header differs from its central header`);
+    const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
     const data = bytes.subarray(dataOffset, dataOffset + size);
     if (data.length !== size || crc32(data) !== crc) fail('archive_invalid', `archive entry ${name} failed its CRC`);
     entries.push({ name, bytes: Buffer.from(data), executable: ((externalAttributes >>> 16) & 0o111) !== 0 });
@@ -246,8 +271,13 @@ function parseZip(bytes) {
 
 function verifyArchiveEntries(entries, expected = {}) {
   const manifestEntries = entries.filter((entry) => entry.name.endsWith('/manifest.json') || entry.name === 'manifest.json');
-  if (manifestEntries.length !== 1) fail('archive_invalid', 'archive must contain one manifest.json');
-  const manifestEntry = manifestEntries[0];
+  const rootManifests = manifestEntries.filter((entry) => {
+    const rootDirectory = entry.name === 'manifest.json' ? '' : entry.name.slice(0, -'/manifest.json'.length);
+    const lockName = rootDirectory ? `${rootDirectory}/lock.json` : 'lock.json';
+    return entries.some((candidate) => candidate.name === lockName);
+  });
+  if (rootManifests.length !== 1) fail('archive_invalid', 'archive must contain one root manifest.json beside lock.json');
+  const manifestEntry = rootManifests[0];
   const rootDirectory = manifestEntry.name === 'manifest.json' ? '' : manifestEntry.name.slice(0, -'/manifest.json'.length);
   const manifest = validateBundleManifest(parseJson(manifestEntry.bytes.toString('utf8'), 'archive manifest'));
   const manifestDigest = digestBytes(bytesOf(manifest));
@@ -289,7 +319,7 @@ export function verifyArchiveFile({ archivePath, into, expectedBundleDigest, exp
   const archive = path.resolve(archivePath);
   const bytes = readFileSync(archive);
   if (maxArchiveBytes !== undefined && bytes.length > maxArchiveBytes) fail('archive_invalid', `archive exceeds ${maxArchiveBytes} bytes`);
-  if (expectedBundleDigest && digestBytes(bytes) !== expectedBundleDigest) fail('identity_mismatch', 'archive digest differs from expected bundle digest');
+  if (expectedBundleDigest && digestBytes(bytes) !== expectedBundleDigest) fail('bundle_digest_mismatch', 'archive digest differs from expected bundle digest');
   const entries = parseZip(bytes);
   const checked = verifyArchiveEntries(entries, { lockDigest: expectedLockDigest, manifestDigest: expectedManifestDigest });
   const destination = path.resolve(into);
@@ -354,6 +384,8 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
     const sources = validateCompositionSources(sourcesValue);
     if (request.output.mode !== 'source') fail('not-available-yet', 'only source mode is available');
     if (request.build?.installDependencies || request.build?.runTests) fail('not-available-yet', 'compose does not install dependencies or run tests');
+    if (request.build?.cleanCheckout === false) fail('not-available-yet', 'compose requires cleanCheckout to remain enabled');
+    if (request.verification?.verifyGitCommit === false) fail('not-available-yet', 'compose requires verifyGitCommit to remain enabled');
     if (request.execution?.network && request.execution.network !== 'off') fail('not-available-yet', 'compose requires network off');
     planComposition(request.lock);
     const { roots } = validateSourceRoots(request, sources);
@@ -363,8 +395,8 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
       if (pick.source.type !== 'git') fail('source_invalid', `compose does not materialize artifact pick ${pick.id}`);
       const actualCommit = gitHead(root);
       if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
-      if (request.build?.cleanCheckout !== false && git(root, ['status', '--porcelain', '--untracked-files=all']).trim() !== '') fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
       validateDeclarations(root, pick);
+      if (request.build?.cleanCheckout !== false && git(root, ['status', '--porcelain', '--untracked-files=all']).trim() !== '') fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
       const files = collectTrackedFiles(root, pick.id, request.output.rootDirectory);
       if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(files) !== pick.source.treeDigest) fail('source_tree_mismatch', `pick ${pick.id} tree digest differs from the lock`);
       pickedFiles.set(pick.id, files);
@@ -404,6 +436,10 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
       const result = failedBundleResult(request, requestDigest, lockDigest, startedAt, error);
       mkdirSync(path.dirname(resultPath), { recursive: true });
       writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+      if (error && typeof error === 'object') {
+        error.bundleResult = result;
+        error.bundleResultPath = resultPath;
+      }
     } catch { /* preserve the original refusal if diagnostics cannot be written */ }
     throw error;
   }

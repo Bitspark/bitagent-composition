@@ -30,6 +30,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#c7991a4cf94f365b7b67acbc33e858afb3088cc8"
+    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#bbca188c20713b495e8be9a503ca02f5d6fdae6f"
   }
 }

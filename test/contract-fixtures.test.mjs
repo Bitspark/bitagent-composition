@@ -69,3 +69,14 @@ test('runner target requirements compare declared machine facts', () => {
   assert.equal(targetRequirementsSatisfied(target, { node: '23.9.0' }), false);
   assert.equal(targetRequirementsSatisfied({ purpose: 'test', commands: { any: ['node'] }, requires: { facts: [{ name: 'executor', equals: 'local' }] } }, { executor: 'remote' }), false);
 });
+
+test('runner target requirement extensions match the shared form', () => {
+  const targets = JSON.parse(read('valid/valid-repository-target-requirements.json'));
+  const target = targets.targets.build;
+  assert.equal(target.args, true);
+  assert.equal(target.argsRequired, true);
+  assert.deepEqual(target.requires.secrets[0], { use: 'packages', command: 0, tool: 'npm', reach: 'npm.pkg.github.com:443' });
+  assert.deepEqual(target.requires.needs[0], { program: 'node' });
+  assert.doesNotThrow(() => validateRepositoryTargets(targets));
+  assert.throws(() => validateRepositoryTargets({ ...targets, targets: { build: { ...target, argsRequired: true, args: false } } }), (error) => error?.code === 'schema_invalid');
+});

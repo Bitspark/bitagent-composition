@@ -25,6 +25,10 @@
     "contract-fixtures": {
       "purpose": "test",
       "description": "Validate every shared contract fixture through the generic contract readers.",
+      "children": ["install", "contract-fixtures-only"]
+    },
+    "contract-fixtures-only": {
+      "purpose": "test",
       "commands": { "any": ["node", "--test", "test/contract-fixtures.test.mjs"] }
     }
   }

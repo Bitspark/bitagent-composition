@@ -389,9 +389,12 @@ function compareNumericVersion(actual, required) {
 
 function validateTarget(value, path) {
   const target = record(value, path);
-  unknown(target, new Set(['purpose', 'description', 'children', 'commands', 'requires']), path);
+  unknown(target, new Set(['purpose', 'description', 'args', 'argsRequired', 'children', 'commands', 'requires']), path);
   text(target.purpose, `${path}.purpose`);
   if (hasOwn(target, 'description')) text(target.description, `${path}.description`);
+  if (hasOwn(target, 'args') && typeof target.args !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.args`);
+  if (hasOwn(target, 'argsRequired') && typeof target.argsRequired !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.argsRequired`);
+  if (target.argsRequired === true && target.args !== true) fail('schema_invalid', 'argsRequired requires args to be true', path);
   const hasChildren = hasOwn(target, 'children');
   const hasCommands = hasOwn(target, 'commands');
   if (!hasChildren && !hasCommands) fail('schema_invalid', 'must declare commands or children', path);
@@ -402,8 +405,35 @@ function validateTarget(value, path) {
     for (const [name, command] of Object.entries(commands)) { array(command, `${path}.commands.${name}`); if (command.length === 0) fail('schema_invalid', 'command must not be empty', `${path}.commands.${name}`); command.forEach((arg, index) => text(arg, `${path}.commands.${name}[${index}]`)); }
   }
   if (hasOwn(target, 'requires')) {
-    const requires = record(target.requires, `${path}.requires`); unknown(requires, new Set(['facts']), `${path}.requires`);
+    const requires = record(target.requires, `${path}.requires`); unknown(requires, new Set(['facts', 'secrets', 'needs']), `${path}.requires`);
     if (hasOwn(requires, 'facts')) { array(requires.facts, `${path}.requires.facts`); const seen = new Set(); requires.facts.forEach((item, index) => { const requirement = validateFactRequirement(item, `${path}.requires.facts[${index}]`); if (seen.has(requirement.name)) fail('duplicate_entry', `duplicate fact ${requirement.name}`, `${path}.requires.facts[${index}]`); seen.add(requirement.name); }); }
+    if (hasOwn(requires, 'secrets')) {
+      array(requires.secrets, `${path}.requires.secrets`);
+      const seen = new Set();
+      requires.secrets.forEach((item, index) => {
+        const secret = record(item, `${path}.requires.secrets[${index}]`);
+        unknown(secret, new Set(['use', 'command', 'tool', 'reach']), `${path}.requires.secrets[${index}]`);
+        text(secret.use, `${path}.requires.secrets[${index}].use`); integer(secret.command, `${path}.requires.secrets[${index}].command`); text(secret.tool, `${path}.requires.secrets[${index}].tool`); text(secret.reach, `${path}.requires.secrets[${index}].reach`);
+        if (seen.has(secret.use)) fail('duplicate_entry', `duplicate secret use ${secret.use}`, `${path}.requires.secrets[${index}]`);
+        seen.add(secret.use);
+      });
+    }
+    if (hasOwn(requires, 'needs')) {
+      array(requires.needs, `${path}.requires.needs`);
+      const seen = new Set();
+      requires.needs.forEach((item, index) => {
+        const need = record(item, `${path}.requires.needs[${index}]`);
+        const keys = Object.keys(need);
+        if (hasOwn(need, 'program')) { if (keys.length !== 1) fail('schema_invalid', 'program need cannot have extra fields', `${path}.requires.needs[${index}]`); unknown(need, new Set(['program']), `${path}.requires.needs[${index}]`); text(need.program, `${path}.requires.needs[${index}].program`); }
+        else if (hasOwn(need, 'repository')) { if (keys.length !== 2 || !hasOwn(need, 'commit')) fail('schema_invalid', 'repository need requires repository and commit', `${path}.requires.needs[${index}]`); unknown(need, new Set(['repository', 'commit']), `${path}.requires.needs[${index}]`); text(need.repository, `${path}.requires.needs[${index}].repository`); sha1(need.commit, `${path}.requires.needs[${index}].commit`); }
+        else if (hasOwn(need, 'address')) { if (keys.length !== 1) fail('schema_invalid', 'address need cannot have extra fields', `${path}.requires.needs[${index}]`); unknown(need, new Set(['address']), `${path}.requires.needs[${index}]`); text(need.address, `${path}.requires.needs[${index}].address`); }
+        else if (hasOwn(need, 'secret')) { if (keys.length !== 1) fail('schema_invalid', 'secret need cannot have extra fields', `${path}.requires.needs[${index}]`); unknown(need, new Set(['secret']), `${path}.requires.needs[${index}]`); text(need.secret, `${path}.requires.needs[${index}].secret`); }
+        else fail('schema_invalid', 'need must be a program, repository, address, or secret', `${path}.requires.needs[${index}]`);
+        const identity = canonicalJson(need);
+        if (seen.has(identity)) fail('duplicate_entry', 'duplicate need', `${path}.requires.needs[${index}]`);
+        seen.add(identity);
+      });
+    }
   }
   return target;
 }
