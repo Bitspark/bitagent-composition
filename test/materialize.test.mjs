@@ -97,15 +97,15 @@ test('declaration compose materializes through a registry and writes a determini
   const registry = new BundleRegistry();
   try {
     registry.register('fixture.archive/1', {
-      async materialize(facts, slots, context) {
-        await context.output.writeFile('root.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
-        await context.output.copy(slots.child, 'child');
+      async compose({ facts, slots }, context) {
+        await context.context().writeFile('root.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
+        await context.context().copy(slots.child, 'child');
         return { facts: [['produced', true]] };
       },
     });
     registry.register('fixture.archive-leaf/1', {
-      async materialize(facts, slots, context) {
-        await context.output.writeFile('leaf.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
+      async compose({ facts, slots }, context) {
+        await context.context().writeFile('leaf.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
         return { facts };
       },
     });

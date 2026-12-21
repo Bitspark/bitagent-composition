@@ -6,15 +6,15 @@ import {
   BundleRegistry,
   DIRECTORY_BUNDLE_KIND,
   FILE_BUNDLE_KIND,
-  registerBasicBundleKinds,
+  registerBasicComposers,
 } from '../src/index.mjs';
 
 const declaration = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
 
-test('built-in file materializer writes UTF-8 content and reports its digest', async () => {
-  const registry = registerBasicBundleKinds(new BundleRegistry());
+test('built-in file composer writes UTF-8 content and reports its digest', async () => {
+  const registry = registerBasicComposers(new BundleRegistry());
   try {
-    const bundle = await registry.bundle(declaration(FILE_BUNDLE_KIND, [
+    const bundle = await registry.compose(declaration(FILE_BUNDLE_KIND, [
       ['path', 'nested/hello.txt'],
       ['content', 'hello'],
     ]));
@@ -30,10 +30,10 @@ test('built-in file materializer writes UTF-8 content and reports its digest', a
   }
 });
 
-test('built-in file materializer supports base64 and executable mode', async () => {
-  const registry = registerBasicBundleKinds(new BundleRegistry());
+test('built-in file composer supports base64 and executable mode', async () => {
+  const registry = registerBasicComposers(new BundleRegistry());
   try {
-    const bundle = await registry.bundle(declaration(FILE_BUNDLE_KIND, [
+    const bundle = await registry.compose(declaration(FILE_BUNDLE_KIND, [
       ['path', 'bin/run'],
       ['content', 'aGVsbG8='],
       ['encoding', 'base64'],
@@ -47,10 +47,10 @@ test('built-in file materializer supports base64 and executable mode', async () 
   }
 });
 
-test('built-in directory materializer composes child roots by slot scope', async () => {
-  const registry = registerBasicBundleKinds(new BundleRegistry());
+test('built-in directory composer composes child roots by slot scope', async () => {
+  const registry = registerBasicComposers(new BundleRegistry());
   try {
-    const bundle = await registry.bundle(declaration(DIRECTORY_BUNDLE_KIND, [], {
+    const bundle = await registry.compose(declaration(DIRECTORY_BUNDLE_KIND, [], {
       root: declaration(FILE_BUNDLE_KIND, [
         ['path', 'README.txt'],
         ['content', 'root'],
@@ -68,10 +68,29 @@ test('built-in directory materializer composes child roots by slot scope', async
   }
 });
 
-test('built-in materializer registration rejects a duplicate kind', () => {
-  const registry = registerBasicBundleKinds(new BundleRegistry());
+test('built-in composer registration rejects a duplicate kind', () => {
+  const registry = registerBasicComposers(new BundleRegistry());
   try {
-    assert.throws(() => registerBasicBundleKinds(registry), /already registered/i);
+    assert.throws(() => registerBasicComposers(registry), /already registered/i);
+  } finally {
+    registry.close();
+  }
+});
+
+test('built-in composers decompose recursively through file and directory slots', async () => {
+  const registry = registerBasicComposers(new BundleRegistry());
+  try {
+    const bundle = await registry.compose(declaration(DIRECTORY_BUNDLE_KIND, [], {
+      root: declaration(FILE_BUNDLE_KIND, [['path', 'README.txt'], ['content', 'root']]),
+    }));
+    const logical = await registry.decompose(bundle);
+    assert.equal(logical.kind, DIRECTORY_BUNDLE_KIND);
+    assert.equal(logical.slots.root.kind, FILE_BUNDLE_KIND);
+    assert.deepEqual(logical.slots.root.facts, [
+      ['content', 'cm9vdA=='],
+      ['encoding', 'base64'],
+      ['path', 'README.txt'],
+    ]);
   } finally {
     registry.close();
   }

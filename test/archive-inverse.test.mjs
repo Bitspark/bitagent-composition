@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  BundleRegistry,
+  FILE_BUNDLE_KIND,
+  canonicalJson,
+  canonicalizeBundleDeclaration,
+  composeBundleDeclaration,
+  decomposeBundleArchive,
+  extractBundleArchive,
+  parseZip,
+  registerBasicComposers,
+  writeZip,
+} from '../src/index.mjs';
+
+const declaration = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
+
+function makeRegistry() {
+  return registerBasicComposers(new BundleRegistry());
+}
+
+function fileDeclaration(content = 'round trip\n') {
+  return declaration(FILE_BUNDLE_KIND, [['path', 'payload.txt'], ['content', content], ['executable', true]]);
+}
+
+test('generic archive extraction preserves declaration, recipe identity, bytes, and executable metadata', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-archive-inverse-'));
+  const registry = makeRegistry();
+  try {
+    const declarationValue = fileDeclaration();
+    const composed = await composeBundleDeclaration({ declaration: declarationValue, registry, outDirectory: directory });
+    const extracted = extractBundleArchive({
+      archivePath: composed.archivePath,
+      into: path.join(directory, 'extracted'),
+      expectedBundleDigest: composed.bundleDigest,
+      expectedRecipeHash: composed.recipeHash,
+    });
+    assert.deepEqual(extracted.declaration, canonicalizeBundleDeclaration(declarationValue));
+    assert.equal(extracted.recipeHash, composed.recipeHash);
+    assert.equal(extracted.bundleDigest, composed.bundleDigest);
+    assert.equal(readFileSync(path.join(extracted.into, 'payload.txt'), 'utf8'), 'round trip\n');
+    assert.deepEqual(extracted.files.map((entry) => entry.name), ['payload.txt']);
+    if (process.platform !== 'win32') assert.notEqual(extracted.files[0].executable, false);
+  } finally {
+    registry.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('decompose optionally rematerializes and proves the archive tree before extraction', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-archive-decompose-'));
+  const registry = makeRegistry();
+  try {
+    const composed = await composeBundleDeclaration({ declaration: fileDeclaration(), registry, outDirectory: directory });
+    const decomposed = await decomposeBundleArchive({
+      archivePath: composed.archivePath,
+      into: path.join(directory, 'decomposed'),
+      registry,
+      expectedBundleDigest: composed.bundleDigest,
+      expectedRecipeHash: composed.recipeHash,
+    });
+    assert.equal(decomposed.bundle, composed.bundle);
+    assert.equal(readFileSync(path.join(decomposed.into, 'payload.txt'), 'utf8'), 'round trip\n');
+  } finally {
+    registry.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('decompose rejects a tampered file when a registry is supplied', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-archive-tamper-'));
+  const registry = makeRegistry();
+  try {
+    const composed = await composeBundleDeclaration({ declaration: fileDeclaration(), registry, outDirectory: directory });
+    const tampered = path.join(directory, 'tampered.zip');
+    const entries = parseZip(readFileSync(composed.archivePath)).map((entry) => entry.name === 'bundle/payload.txt'
+      ? { ...entry, bytes: Buffer.from('tampered\n') }
+      : entry);
+    writeFileSync(tampered, writeZip(entries));
+    await assert.rejects(
+      () => decomposeBundleArchive({ archivePath: tampered, into: path.join(directory, 'out'), registry }),
+      (error) => error?.code === 'bundle_mismatch',
+    );
+  } finally {
+    registry.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('generic extraction rejects entries outside the bundle root and missing destinations', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-archive-invalid-'));
+  try {
+    const declarationBytes = Buffer.from(canonicalJson(canonicalizeBundleDeclaration(fileDeclaration())), 'utf8');
+    const archive = path.join(directory, 'invalid.zip');
+    writeFileSync(archive, writeZip([
+      { name: 'bundle-declaration.json', bytes: declarationBytes },
+      { name: 'extra.txt', bytes: Buffer.from('bad') },
+    ]));
+    assert.throws(() => extractBundleArchive({ archivePath: archive, into: path.join(directory, 'out') }), /outside bundle/);
+    const validArchive = path.join(directory, 'valid.zip');
+    writeFileSync(validArchive, writeZip([
+      { name: 'bundle-declaration.json', bytes: declarationBytes },
+      { name: 'bundle/payload.txt', bytes: Buffer.from('round trip\n') },
+    ]));
+    assert.throws(() => extractBundleArchive({ archivePath: validArchive }), /into must be/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

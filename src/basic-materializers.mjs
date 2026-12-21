@@ -20,10 +20,12 @@ function optionalFact(facts, name, fallback) {
 }
 
 function outputContext(context) {
-  if (context === null || typeof context !== 'object' || context.output === null || typeof context.output !== 'object') {
+  if (context === null || typeof context !== 'object' || typeof context.context !== 'function') {
     throw new TypeError('bundle materializer requires a scoped output context');
   }
-  return context.output;
+  const output = context.context();
+  if (output === null || typeof output !== 'object') throw new TypeError('bundle materializer requires a scoped output context');
+  return output;
 }
 
 function base64Bytes(value) {
@@ -38,13 +40,15 @@ function digest(bytes) {
 }
 
 /**
- * Materializes one file from declarative facts.
+ * Composes one file from declarative facts.
  *
  * Required facts are `path` and `content`. `encoding` may be `utf8` or
  * `base64`, and `executable` may request executable output bits.
  */
-export const fileBundleMaterializer = Object.freeze({
-  async materialize(facts, slots, context) {
+export const fileBundleComposer = Object.freeze({
+  async compose(pack, context) {
+    const facts = pack?.facts;
+    const slots = pack?.slots;
     if (Object.keys(slots).length !== 0) throw new TypeError('file bundles do not accept slots');
     const output = outputContext(context);
     const relativePath = requiredFact(facts, 'path');
@@ -67,28 +71,46 @@ export const fileBundleMaterializer = Object.freeze({
       ],
     };
   },
+  async decompose(pack, context) {
+    const input = typeof context?.context === 'function' ? context.context() : undefined;
+    if (!input || typeof input.readFile !== 'function') throw new TypeError('file bundle decompose requires a scoped input context');
+    if (Object.keys(pack?.slots ?? {}).length !== 0) throw new TypeError('file bundles do not accept slots');
+    const relativePath = requiredFact(pack.facts, 'path');
+    if (typeof relativePath !== 'string' || relativePath.length === 0) throw new TypeError('file path fact must be a non-empty string');
+    const bytes = Buffer.from(await input.readFile(relativePath));
+    return {
+      kind: pack.kind,
+      facts: [['path', relativePath], ['content', bytes.toString('base64')], ['encoding', 'base64']],
+      slots: {},
+    };
+  },
 });
 
 /**
- * Materializes a directory by composing child bundle roots.
+ * Composes a directory by composing child bundle roots.
  *
  * Each slot name is a relative destination directory. The special slot name
  * `.` merges a child bundle into the directory root.
  */
-export const directoryBundleMaterializer = Object.freeze({
-  async materialize(facts, slots, context) {
+export const directoryBundleComposer = Object.freeze({
+  async compose(pack, context) {
+    const facts = pack?.facts;
+    const slots = pack?.slots;
     if (!Array.isArray(facts)) throw new TypeError('bundle facts must be an array');
     const output = outputContext(context);
     const entries = Object.keys(slots).sort();
     for (const entry of entries) await output.copy(slots[entry], entry);
     return { facts: [['entries', entries]] };
   },
+  async decompose(pack) {
+    return { kind: pack.kind, facts: pack.facts, slots: pack.slots };
+  },
 });
 
 /** Registers the built-in declarative file and directory kinds. */
-export function registerBasicBundleKinds(registry) {
+export function registerBasicComposers(registry) {
   if (registry === null || typeof registry !== 'object' || typeof registry.register !== 'function') throw new TypeError('registry must provide register(kind, implementation)');
-  registry.register(FILE_BUNDLE_KIND, fileBundleMaterializer);
-  registry.register(DIRECTORY_BUNDLE_KIND, directoryBundleMaterializer);
+  registry.register(FILE_BUNDLE_KIND, fileBundleComposer);
+  registry.register(DIRECTORY_BUNDLE_KIND, directoryBundleComposer);
   return registry;
 }

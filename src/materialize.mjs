@@ -52,12 +52,6 @@ const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 // regular Git metadata commands retain a bounded buffer below.
 const GIT_BLOB_MAX_BUFFER = Number.POSITIVE_INFINITY;
 
-/** Materializes a recursive declaration through the generic bundle registry. */
-export async function materializeBundleDeclaration({ declaration, registry } = {}) {
-  if (!(registry instanceof BundleRegistry)) fail('registry_invalid', 'registry must be supplied by the caller');
-  return registry.bundle(declaration);
-}
-
 function collectBundleArchiveEntries(root, prefix = 'bundle') {
   const entries = [];
   const walk = (directory, relative) => {
@@ -82,11 +76,11 @@ function collectBundleArchiveEntries(root, prefix = 'bundle') {
 export async function composeBundleDeclaration({ declaration: declarationValue, registry, outDirectory, archiveName = 'bundle.zip', sourceDateEpoch = 0 } = {}) {
   if (!(registry instanceof BundleRegistry)) fail('registry_invalid', 'registry must be supplied by the caller');
   const declaration = validateBundleDeclaration(declarationValue);
-  const bundle = await registry.bundle(declaration);
-  const recipeHash = digestBundleDeclaration(declaration);
   if (typeof archiveName !== 'string' || archiveName.length === 0 || archiveName.includes('\0') || archiveName.includes('/') || archiveName.includes('\\') || archiveName === '.' || archiveName === '..') fail('archive_path_invalid', 'archiveName must be a plain file name');
   const destinationDirectory = path.resolve(outDirectory ?? process.cwd());
   const archivePath = path.join(destinationDirectory, archiveName);
+  const bundle = await registry.compose(declaration);
+  const recipeHash = digestBundleDeclaration(declaration);
   const declarationEntry = { name: 'bundle-declaration.json', bytes: bytesOf(declaration), executable: false };
   const zipBytes = writeZip([declarationEntry, ...collectBundleArchiveEntries(bundle.path)], sourceDateEpoch);
   mkdirSync(path.dirname(archivePath), { recursive: true });
@@ -100,6 +94,67 @@ export async function composeBundleDeclaration({ declaration: declarationValue, 
     throw error;
   }
   return { archivePath, bundle, recipeHash, bundleDigest: digestBytes(zipBytes), bytes: zipBytes.length };
+}
+
+function readGenericBundleArchive({ archivePath, expectedBundleDigest, expectedRecipeHash, maxArchiveBytes } = {}) {
+  const archive = path.resolve(archivePath);
+  const bytes = readFileSync(archive);
+  if (maxArchiveBytes !== undefined && bytes.length > maxArchiveBytes) fail('archive_invalid', `archive exceeds ${maxArchiveBytes} bytes`);
+  const bundleDigest = digestBytes(bytes);
+  if (expectedBundleDigest !== undefined && bundleDigest !== expectedBundleDigest) fail('bundle_digest_mismatch', 'archive digest differs from expected bundle digest');
+  const entries = parseZip(bytes);
+  const declarationEntry = entries.find((entry) => entry.name === 'bundle-declaration.json');
+  if (declarationEntry === undefined) fail('archive_invalid', 'generic bundle archive has no bundle-declaration.json');
+  const bundleEntries = entries.filter((entry) => entry !== declarationEntry);
+  for (const entry of bundleEntries) if (!entry.name.startsWith('bundle/') || entry.name.length === 'bundle/'.length) fail('archive_invalid', `generic bundle archive has an entry outside bundle/: ${entry.name}`);
+  let declaration;
+  try {
+    declaration = validateBundleDeclaration(parseJson(declarationEntry.bytes.toString('utf8'), 'bundle-declaration.json'));
+  } catch (error) {
+    fail('archive_invalid', `bundle-declaration.json is invalid: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!Buffer.from(bytesOf(declaration)).equals(declarationEntry.bytes)) fail('archive_invalid', 'bundle-declaration.json is not canonical JSON');
+  const recipeHash = digestBundleDeclaration(declaration);
+  if (expectedRecipeHash !== undefined && recipeHash !== expectedRecipeHash) fail('recipe_hash_mismatch', 'archive declaration recipe hash differs from expected recipe hash');
+  const files = bundleEntries.map((entry) => ({ ...entry, name: entry.name.slice('bundle/'.length) }));
+  return { archivePath: archive, declaration, recipeHash, bundleDigest, bytes: bytes.length, files };
+}
+
+/** Extracts a generic declaration archive without invoking a registry. */
+export function extractBundleArchive({ archivePath, into, expectedBundleDigest, expectedRecipeHash, maxArchiveBytes } = {}) {
+  const result = readGenericBundleArchive({ archivePath, expectedBundleDigest, expectedRecipeHash, maxArchiveBytes });
+  if (typeof into !== 'string' || into.length === 0) fail('archive_path_invalid', 'into must be a non-empty extraction directory');
+  const destination = path.resolve(into);
+  extractEntries(result.files, destination);
+  return { ...result, into: destination };
+}
+
+function sameBundleFiles(left, right) {
+  if (left.length !== right.length) return false;
+  const orderedLeft = [...left].sort((a, b) => compareUtf16(a.name, b.name));
+  const orderedRight = [...right].sort((a, b) => compareUtf16(a.name, b.name));
+  return orderedLeft.every((entry, index) => entry.name === orderedRight[index].name
+    && entry.executable === orderedRight[index].executable
+    && Buffer.from(entry.bytes).equals(Buffer.from(orderedRight[index].bytes)));
+}
+
+/**
+ * Decomposes a generic declaration archive and optionally checks it against a
+ * caller-owned registry materialization before extracting its files.
+ */
+export async function decomposeBundleArchive({ archivePath, into, registry, expectedBundleDigest, expectedRecipeHash, maxArchiveBytes } = {}) {
+  const result = readGenericBundleArchive({ archivePath, expectedBundleDigest, expectedRecipeHash, maxArchiveBytes });
+  let bundle;
+  if (registry !== undefined) {
+    if (!(registry instanceof BundleRegistry)) fail('registry_invalid', 'registry must be a BundleRegistry when supplied');
+    bundle = await registry.compose(result.declaration);
+    const materialized = collectBundleArchiveEntries(bundle.path).map((entry) => ({ ...entry, name: entry.name.slice('bundle/'.length) }));
+    if (!sameBundleFiles(result.files, materialized)) fail('bundle_mismatch', 'archive files do not match the registry materialization');
+  }
+  if (typeof into !== 'string' || into.length === 0) fail('archive_path_invalid', 'into must be a non-empty extraction directory');
+  const destination = path.resolve(into);
+  extractEntries(result.files, destination);
+  return { ...result, into: destination, bundle };
 }
 
 export class BundleOperationError extends Error {
@@ -673,7 +728,10 @@ function verifyArchiveEntries(entries, expected = {}) {
 }
 
 function extractEntries(entries, into) {
-  mkdirSync(into, { recursive: true });
+  if (existsSync(into)) {
+    const rootEntry = lstatSync(into);
+    if (rootEntry.isSymbolicLink() || !rootEntry.isDirectory()) fail('archive_path_invalid', `extraction folder is not a regular directory: ${into}`);
+  } else mkdirSync(into, { recursive: true });
   if (readdirSync(into).length !== 0) fail('archive_invalid', `extraction folder is not empty: ${into}`);
   for (const entry of entries) {
     const destination = path.resolve(into, ...entry.name.split('/'));

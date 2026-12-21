@@ -1,4 +1,4 @@
-# Bundle assembly materializer
+# Bundle assembly composer
 
 `bitspark.bundle-assembly/1` is a generic registered kind for assembling
 already-materialized child bundles. It copies each named slot into a directory
@@ -11,7 +11,7 @@ import { BundleRegistry, registerBundleAssembly } from '@bitspark/bitagent-compo
 
 const registry = new BundleRegistry();
 registerBundleAssembly(registry);
-const bundle = await registry.bundle({
+const bundle = await registry.compose({
   kind: 'bitspark.bundle-assembly/1',
   facts: [],
   slots: {
@@ -24,7 +24,7 @@ const bundle = await registry.bundle({
 });
 ```
 
-The implementation receives resolved `Bundle` slots and writes through the
-scoped `BundleContext.output` capability. It does not read the host filesystem,
+The implementation receives resolved `BundleHandle` slots and writes through the
+kind's `DataPackContext<BundleOutput>` capability. It does not read the host filesystem,
 invoke processes, or access a network. Repository and package behavior belongs
 in independently owned kinds with their own input and authority contracts.

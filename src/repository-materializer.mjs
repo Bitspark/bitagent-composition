@@ -21,14 +21,16 @@ function requiredText(facts, name) {
 }
 
 /**
- * Materializes a repository identity around an offline tree slot.
+ * Composes a repository identity around an offline tree slot.
  *
  * Required facts are `repository` and a lower-case 40-character `commit`.
  * The declaration must contain exactly one slot named `tree`, which is copied
  * into the result root.  The returned facts preserve the declaration facts.
  */
-export const repositoryMaterializer = Object.freeze({
-  async materialize(facts, slots, context) {
+export const repositoryComposer = Object.freeze({
+  async compose(pack, context) {
+    const facts = pack?.facts;
+    const slots = pack?.slots;
     const repository = requiredText(facts, 'repository');
     const commit = requiredText(facts, 'commit');
     if (!/^[0-9a-f]{40}$/u.test(commit)) throw new Error('repository bundle commit must be a lower-case full Git SHA-1');
@@ -36,15 +38,19 @@ export const repositoryMaterializer = Object.freeze({
     if (slotNames.length !== 1 || slotNames[0] !== 'tree' || slots.tree === undefined) {
       throw new Error('repository bundle requires exactly one materialized tree slot');
     }
-    if (!context?.output || typeof context.output.copy !== 'function') throw new Error('repository bundle requires a scoped output context');
-    await context.output.copy(slots.tree);
+    const output = typeof context?.context === 'function' ? context.context() : undefined;
+    if (!output || typeof output.copy !== 'function') throw new Error('repository bundle requires a scoped output context');
+    await output.copy(slots.tree);
     return { facts: [['commit', commit], ['repository', repository]] };
+  },
+  async decompose(pack) {
+    return { kind: pack.kind, facts: pack.facts, slots: pack.slots };
   },
 });
 
 /** Register the offline repository kind on a caller-owned registry. */
-export function registerRepositoryMaterializer(registry) {
-  registry.register(repositoryBundleKind, repositoryMaterializer);
+export function registerRepositoryComposer(registry) {
+  registry.register(repositoryBundleKind, repositoryComposer);
   return registry;
 }
 

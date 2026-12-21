@@ -10,13 +10,13 @@ test('assembly materializer copies named child slots and writes a deterministic 
   const registry = new BundleRegistry();
   try {
     registry.register('fixture.file/1', {
-      async materialize(facts, slots, context) {
-        await context.output.writeFile('value.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
+      async compose({ facts, slots }, context) {
+        await context.context().writeFile('value.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
         return { facts };
       },
     });
     registerBundleAssembly(registry);
-    const result = await registry.bundle(declaration(bundleAssemblyKind, [['includeFacts', true]], {
+    const result = await registry.compose(declaration(bundleAssemblyKind, [['includeFacts', true]], {
       first: declaration('fixture.file/1', [['value', 'one']]),
       second: declaration('fixture.file/1', [['value', 'two']]),
     }));
@@ -38,9 +38,9 @@ test('assembly materializer copies named child slots and writes a deterministic 
 test('assembly materializer supports a custom manifest path and omits child facts', async () => {
   const registry = new BundleRegistry();
   try {
-    registry.register('fixture.empty/1', { async materialize(facts) { return { facts }; } });
+    registry.register('fixture.empty/1', { async compose({ facts }) { return { facts }; } });
     registerBundleAssembly(registry);
-    const result = await registry.bundle(declaration(bundleAssemblyKind, [
+    const result = await registry.compose(declaration(bundleAssemblyKind, [
       ['manifestPath', 'meta/manifest.json'],
       ['includeFacts', false],
     ], { child: declaration('fixture.empty/1', [['answer', 42]]) }));
@@ -61,7 +61,7 @@ test('assembly materializer rejects unsafe manifest paths through the scoped con
   const registry = new BundleRegistry();
   try {
     registerBundleAssembly(registry);
-    await assert.rejects(() => registry.bundle(declaration(bundleAssemblyKind, [['manifestPath', '../manifest.json']])), /manifestPath must not contain/);
+    await assert.rejects(() => registry.compose(declaration(bundleAssemblyKind, [['manifestPath', '../manifest.json']])), /manifestPath must not contain/);
   } finally {
     registry.close();
   }
@@ -71,7 +71,7 @@ test('assembly materializer rejects malformed option facts instead of defaulting
   const registry = new BundleRegistry();
   try {
     registerBundleAssembly(registry);
-    await assert.rejects(() => registry.bundle(declaration(bundleAssemblyKind, [['includeFacts', null]])), /includeFacts must be boolean/);
+    await assert.rejects(() => registry.compose(declaration(bundleAssemblyKind, [['includeFacts', null]])), /includeFacts must be boolean/);
   } finally {
     registry.close();
   }

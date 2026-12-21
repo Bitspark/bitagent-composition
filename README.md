@@ -135,46 +135,79 @@ kind, tuple facts, and named recursive slots.
 ```
 
 Each registered kind supplies the domain implementation. The registry validates
-and hashes the declaration, materializes child slots first, and then passes the
-kind's facts, resolved slot bundles, and scoped output context to its
-implementation.
+and hashes the declaration, materializes child slots first, and then passes a
+resolved data pack and a per-kind scoped context to its implementation. The
+context is the only side-effect surface. A kind can receive a different
+capability type from every other kind.
 
 ```ts
-export type Bundle = {
-  path: string;
-  facts: readonly BundleFact[];
+export type BundleHandle = {
+  readonly kind: string;
+  readonly path: string;
+  readonly facts: readonly BundleFact[];
+  readonly slots: Readonly<Record<string, BundleHandle>>;
 };
 
 export type BundleMaterialization = {
-  path?: string;
   facts: readonly BundleFact[];
 };
 
-export type BundleContext = {
-  output: {
-    mkdir(relativePath?: string): Promise<void>;
-    writeFile(relativePath: string, bytes: Uint8Array): Promise<void>;
-    readFile(relativePath: string): Promise<Uint8Array>;
-    setExecutable(relativePath: string, executable: boolean): Promise<void>;
-    copy(bundle: Bundle, relativePath?: string): Promise<void>;
-    newContext(relativePath?: string): BundleContext['output'];
-  };
+export type BundleOutput = {
+  mkdir(relativePath?: string): Promise<void>;
+  writeFile(relativePath: string, bytes: Uint8Array): Promise<void>;
+  readFile(relativePath: string): Promise<Uint8Array>;
+  setExecutable(relativePath: string, executable: boolean): Promise<void>;
+  copy(bundle: BundleHandle, relativePath?: string): Promise<void>;
+  newContext(relativePath?: string): BundleOutput;
 };
 
-export type BundleMaterializer = {
-  materialize(
-    facts: readonly BundleFact[],
-    slots: Readonly<Record<string, Bundle>>,
-    context: BundleContext,
+export type BundleInput = {
+  readonly bundle: Pick<BundleHandle, 'path' | 'facts'>;
+  readFile(relativePath: string): Promise<Uint8Array>;
+  list(relativePath?: string): Promise<readonly { path: string; type: 'file' | 'directory'; executable: boolean }[]>;
+  child(relativePath: string, facts?: readonly BundleFact[]): BundleInput;
+};
+
+export type BundleScope = {
+  output?: BundleOutput;
+  input?: BundleInput;
+  newContext(segment?: string): BundleScope;
+};
+
+export type DataPack = {
+  readonly kind: string;
+  readonly facts: readonly BundleFact[];
+  readonly slots: Readonly<Record<string, DataPack>>;
+};
+
+export type DataPackContext<T> = {
+  context(): T;
+  newContext(segment: string): DataPackContext<T>;
+};
+
+export type DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput> = {
+  compose(
+    pack: { kind: string; facts: readonly BundleFact[]; slots: Readonly<Record<string, BundleHandle>> },
+    context: DataPackContext<TCompose>,
   ): BundleMaterialization | Promise<BundleMaterialization>;
+  decompose?(
+    pack: { kind: string; facts: readonly BundleFact[]; slots: Readonly<Record<string, DataPack>> },
+    context: DataPackContext<TDecompose>,
+  ): DataPack | Promise<DataPack>;
 };
 
 const registry = new BundleRegistry();
-registerBasicBundleKinds(registry);
+registerBasicComposers(registry);
 registerBundleAssembly(registry);
-registerRepositoryMaterializer(registry);
-const result = await registry.bundle(declaration);
+registerRepositoryComposer(registry);
+const result = await registry.compose(declaration);
 ```
+
+The declaration passed to `compose` remains the path-free `{ kind, facts,
+slots }` contract. `Bundle` is the registry-owned runtime handle for an already
+composed child. Its path is session-local and is not included in recipe hashes.
+Providers should treat that path as opaque and use the scoped capability
+returned by `context()` for child operations.
 
 The shipped context-only kinds are `bitspark.bundle.file/1` for declarative
 text or base64 files, `bitspark.bundle.directory/1` for composing child slots,
@@ -198,20 +231,21 @@ const archive = await composeBundleDeclaration({
 
 The archive contains `bundle-declaration.json` and the materialized files below
 `bundle/`. The bridge does not add kinds or package-manager behavior. Those
-remain independently registered materializers.
+remain independently registered composers.
 
-The registry owns recipe addresses, in-flight reuse, cycle rejection, and
-session-local output directories. A recipe address is derived from the kind,
-canonical facts, and slot names with their child recipe addresses. New bundle
-meanings such as repositories, single files, directories, npm packages, or pip
-packages are independent registered kinds. Their facts and materializers own
-the corresponding domain rules. The registry fills `result.path` with the
-session-local directory, while `result.facts` describes the materialized
-output. Neither the path nor the returned facts participate in the recipe
-address. Call `registry.close()` after
-consumers finish with the returned handle. The convenience
-`materializeBundleDeclaration` function also requires a caller-owned registry
-so its session lifetime remains explicit.
+Inverse operations use the read-only `BundleInput` capability. `createBundleInput`
+validates paths and rejects symbolic links. `decomposeBundleAssembly` reads the
+assembly manifest and returns its materialized child inputs. It does not infer
+child declaration kinds because the assembly manifest does not record them.
+
+Generic declaration archives can be extracted with `extractBundleArchive`. The
+function validates the canonical declaration and keeps every entry below the
+`bundle/` root. `decomposeBundleArchive` can also receive a caller-owned
+registry. It rematerializes the declaration and compares file bytes and
+executable bits before extracting, which gives end-to-end archive verification
+without coupling the generic archive to lock-specific manifests.
+
+The registry owns recipe addresses, in-flight reuse, cycle rejection, symmetric compose/decompose traversal, and session-local output directories. Decomposition recursively transforms materialized child handles into logical child packs before invoking the parent decomposer. A recipe address is derived from the kind, canonical facts, and slot names with their child recipe addresses. New bundle meanings such as repositories, single files, directories, npm packages, or pip packages are independent registered kinds. Their facts and composers own the corresponding domain rules. The registry fills `result.path` with the session-local directory, while `result.facts` describes the materialized output. Neither the path nor the returned facts participate in the recipe address. Call `registry.close()` after consumers finish with returned handles.
 
 ## Validation
 

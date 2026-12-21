@@ -2,6 +2,7 @@ import { cpSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readd
 import os from 'node:os';
 import path from 'node:path';
 import { canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration } from './phase1.mjs';
+import { createBundleInput } from './input.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -126,13 +127,44 @@ function createBundleOutput(root, registryRoot) {
   return Object.freeze({ mkdir, writeFile, readFile, setExecutable, copy, newContext });
 }
 
-function createBundleContext(root, registryRoot) {
-  return Object.freeze({ output: createBundleOutput(root, registryRoot) });
+function createBundleScope(root, registryRoot, inputBundle = undefined, writable = true) {
+  const scope = {
+    output: writable ? createBundleOutput(root, registryRoot) : undefined,
+    input: inputBundle === undefined ? undefined : createBundleInput(inputBundle),
+    newContext: undefined,
+  };
+  scope.newContext = (segment = '.') => {
+    const directory = safeRelativePath(root, segment, true);
+    if (writable) ensureDirectoryChain(root, directory);
+    else {
+      let entry;
+      try { entry = lstatSync(directory); } catch (error) { fail('context_path_invalid', `context directory does not exist: ${segment}`, { path: segment, cause: error }); }
+      if (entry.isSymbolicLink() || !entry.isDirectory()) fail('context_path_invalid', `context directory is not a directory: ${segment}`, { path: segment });
+    }
+    const childBundle = inputBundle === undefined ? undefined : { ...inputBundle, path: directory };
+    return createBundleScope(directory, registryRoot, childBundle, writable);
+  };
+  return Object.freeze(scope);
 }
 
-function materializedBundle(value, expectedPath) {
+function createBundleContext(scope, contextFactory) {
+  let value;
+  let initialized = false;
+  return Object.freeze({
+    context: () => {
+      if (!initialized) {
+        value = contextFactory(scope);
+        initialized = true;
+      }
+      return value;
+    },
+    newContext: (segment = '.') => createBundleContext(scope.newContext(segment), contextFactory),
+  });
+}
+
+function materializedBundle(value, expectedKind) {
   if (!isRecord(value) || !Object.prototype.hasOwnProperty.call(value, 'facts')) fail('materialization_invalid', 'implementation must return { facts }');
-  if (Object.prototype.hasOwnProperty.call(value, 'path') && (typeof value.path !== 'string' || path.resolve(value.path) !== path.resolve(expectedPath))) fail('materialization_invalid', 'implementation result path must be its context output directory');
+  if (Object.prototype.hasOwnProperty.call(value, 'kind') && value.kind !== expectedKind) fail('materialization_invalid', `implementation result kind must be ${expectedKind}`);
   let facts;
   try {
     facts = canonicalizeBundleFacts(value.facts);
@@ -140,6 +172,15 @@ function materializedBundle(value, expectedPath) {
     fail('materialization_invalid', `implementation returned invalid materialized facts: ${error instanceof Error ? error.message : String(error)}`);
   }
   return facts;
+}
+
+function logicalBundle(value, expectedKind) {
+  if (!isRecord(value) || value.kind !== expectedKind) fail('decomposition_invalid', `decomposer must return kind ${expectedKind}`);
+  try {
+    return freezeTree(validateBundleDeclaration(value));
+  } catch (error) {
+    fail('decomposition_invalid', `decomposer returned an invalid logical pack: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 export class BundleRegistry {
@@ -167,11 +208,16 @@ export class BundleRegistry {
     mkdirSync(this.#stagingDirectory, { recursive: true });
   }
 
-  register(kind, implementation) {
+  register(kind, implementation, contexts = undefined) {
     if (typeof kind !== 'string' || kind.trim() === '') fail('kind_invalid', 'bundle kind must be a non-empty string');
-    if (!isRecord(implementation) || typeof implementation.materialize !== 'function') fail('implementation_invalid', `kind ${kind} must supply materialize(facts, slots)`);
+    if (!isRecord(implementation) || typeof implementation.compose !== 'function') fail('implementation_invalid', `kind ${kind} must supply compose(pack, context)`);
+    const composeContext = typeof contexts === 'function'
+      ? contexts
+      : (isRecord(contexts) && typeof contexts.compose === 'function' ? contexts.compose : (scope) => scope.output);
+    const decomposeContext = isRecord(contexts) && typeof contexts.decompose === 'function' ? contexts.decompose : (scope) => scope.input;
+    if (typeof composeContext !== 'function' || typeof decomposeContext !== 'function') fail('context_factory_invalid', `kind ${kind} must supply context factories`);
     if (this.#implementations.has(kind)) fail('kind_duplicate', `bundle kind is already registered: ${kind}`);
-    this.#implementations.set(kind, implementation);
+    this.#implementations.set(kind, { implementation, composeContext, decomposeContext });
     return this;
   }
 
@@ -179,25 +225,54 @@ export class BundleRegistry {
     return digestBundleDeclaration(declaration);
   }
 
-  async bundle(declaration) {
+  async compose(declaration) {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
     const canonical = freezeTree(validateBundleDeclaration(declaration));
-    return this.#materialize(this.#prepare(canonical), []);
+    return this.#compose(this.#prepare(canonical), []);
   }
 
-  async materialize(declaration) {
-    return this.bundle(declaration);
+  async decompose(bundle) {
+    if (this.#closed) fail('registry_closed', 'bundle registry is closed');
+    return this.#decompose(bundle, []);
+  }
+
+  async #decompose(bundle, ancestors) {
+    if (ancestors.some((entry) => entry.bundle === bundle)) fail('bundle_cycle', 'materialized bundle slots contain a cycle', { path: ancestors.map((entry) => entry.slot).filter(Boolean) });
+    if (!isRecord(bundle) || typeof bundle.kind !== 'string' || typeof bundle.path !== 'string') fail('bundle_invalid', 'decompose requires a materialized bundle with kind and path');
+    const root = absoluteDirectory(bundle.path);
+    if (!isWithin(this.#recipeDirectory, root)) fail('bundle_invalid', 'decompose input must be a completed recipe in this registry session', { path: root });
+    const registration = this.#implementations.get(bundle.kind);
+    if (registration === undefined) fail('kind_unknown', `no bundle implementation is registered for ${bundle.kind}`, { kind: bundle.kind });
+    if (typeof registration.implementation.decompose !== 'function') fail('implementation_invalid', `kind ${bundle.kind} does not supply decompose(pack, context)`);
+    let facts;
+    try { facts = canonicalizeBundleFacts(bundle.facts); }
+    catch (error) { fail('bundle_invalid', `materialized bundle facts are invalid: ${error instanceof Error ? error.message : String(error)}`); }
+    const materializedSlots = bundle.slots === undefined ? {} : bundle.slots;
+    if (!isRecord(materializedSlots)) fail('bundle_invalid', 'materialized bundle slots must be an object');
+    const slots = {};
+    for (const [slot, child] of Object.entries(materializedSlots)) slots[slot] = await this.#decompose(child, [...ancestors, { bundle, slot }]);
+    const pack = Object.freeze({ kind: bundle.kind, facts: freezeTree(facts), slots: freezeTree(slots) });
+    try {
+      const output = await registration.implementation.decompose(
+        pack,
+        createBundleContext(createBundleScope(root, this.sessionDirectory, { ...bundle, path: root, facts }, false), registration.decomposeContext),
+      );
+      return logicalBundle(output, bundle.kind);
+    } catch (error) {
+      if (error instanceof BundleRegistryError) throw error;
+      fail('decomposition_failed', `bundle kind ${bundle.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { kind: bundle.kind, cause: error });
+    }
   }
 
   #prepare(canonical) {
-    const implementation = this.#implementations.get(canonical.kind);
-    if (implementation === undefined) fail('kind_unknown', `no bundle implementation is registered for ${canonical.kind}`, { kind: canonical.kind });
+    const registration = this.#implementations.get(canonical.kind);
+    if (registration === undefined) fail('kind_unknown', `no bundle implementation is registered for ${canonical.kind}`, { kind: canonical.kind });
     const slots = {};
     for (const [slot, child] of Object.entries(canonical.slots)) slots[slot] = this.#prepare(child);
-    return { declaration: canonical, implementation, slots, hash: digestBundleDeclaration(canonical) };
+    return { declaration: canonical, implementation: registration.implementation, composeContext: registration.composeContext, slots, hash: digestBundleDeclaration(canonical) };
   }
 
-  async #materialize(prepared, ancestors) {
+  async #compose(prepared, ancestors) {
     const cycleAt = ancestors.findIndex((entry) => entry.hash === prepared.hash);
     if (cycleAt !== -1) fail('bundle_cycle', `bundle recipe cycle through ${prepared.hash}`, { path: ancestors.slice(cycleAt).map((entry) => entry.slot).filter(Boolean) });
     const completed = this.#completed.get(prepared.hash);
@@ -211,18 +286,21 @@ export class BundleRegistry {
   }
 
   async #build(prepared, ancestors) {
-    const resolved = await Promise.all(Object.entries(prepared.slots).map(async ([slot, child]) => [slot, await this.#materialize(child, [...ancestors, { hash: prepared.hash, slot }])]));
+    const resolved = await Promise.all(Object.entries(prepared.slots).map(async ([slot, child]) => [slot, await this.#compose(child, [...ancestors, { hash: prepared.hash, slot }])]));
     const slots = Object.freeze(Object.fromEntries(resolved));
     const outputDirectory = mkdtempSync(path.join(this.#stagingDirectory, `${prepared.hash.slice(7, 19)}-output-`));
     try {
       let output;
       try {
-        output = await prepared.implementation.materialize(prepared.declaration.facts, slots, createBundleContext(outputDirectory, this.sessionDirectory));
+        output = await prepared.implementation.compose(
+          { kind: prepared.declaration.kind, facts: prepared.declaration.facts, slots },
+          createBundleContext(createBundleScope(outputDirectory, this.sessionDirectory), prepared.composeContext),
+        );
       } catch (error) {
         if (error instanceof BundleRegistryError) throw error;
         fail('materialization_failed', `bundle kind ${prepared.declaration.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { kind: prepared.declaration.kind, recipeHash: prepared.hash, cause: error });
       }
-      const facts = materializedBundle(output, outputDirectory);
+      const facts = materializedBundle(output, prepared.declaration.kind);
       ensureSafeTree(outputDirectory);
       const destination = path.join(this.#recipeDirectory, prepared.hash.slice('sha256:'.length));
       if (isWithin(outputDirectory, destination) || isWithin(destination, outputDirectory)) fail('materialization_invalid', 'implementation output overlaps the registry destination', { source: outputDirectory, destination });
@@ -237,7 +315,7 @@ export class BundleRegistry {
       }
       ensureSafeTree(destination);
       const finalPath = realpathSync(destination);
-      const result = Object.freeze({ path: finalPath, facts: freezeTree(facts) });
+      const result = Object.freeze({ kind: prepared.declaration.kind, path: finalPath, facts: freezeTree(facts), slots });
       this.#completed.set(prepared.hash, result);
       return result;
     } finally {
