@@ -25,6 +25,7 @@ const fixtureRoot = path.dirname(path.dirname(fileURLToPath(import.meta.resolve(
 const read = (file) => readFileSync(path.join(fixtureRoot, file), 'utf8');
 
 function validateByForm(value) {
+  if (value.form === undefined && value.schema === undefined && value.kind !== undefined && value.facts !== undefined && value.slots !== undefined) return validateBundleDeclaration(value);
   switch (value.form ?? value.schema) {
     case 'bitagent.composition.lock/1': return validateLock(value);
     case 'bitagent.composition.bundle-request/1': return validateBundleRequest(value);
@@ -37,7 +38,6 @@ function validateByForm(value) {
     case 'bitspark.repository-targets/v1': return validateRepositoryTargets(value);
     case 'bitspark.machine-facts/v1': return validateMachineFacts(value);
     case 'bitspark.machine-fact-values/v1': return validateMachineFactValues(value);
-    case 'bitspark.bundle-declaration/v1': return validateBundleDeclaration(value);
     default: throw new Error(`no reader for ${value.form ?? value.schema}`);
   }
 }

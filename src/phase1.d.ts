@@ -24,8 +24,8 @@ export interface BundledComponent { pickId: string; role: string; kind: string; 
 export interface BundledFile { path: string; size: number; sha256: Sha256; component?: string; kind: 'runtime' | 'source' | 'metadata' | 'evidence' | 'manifest' }
 export interface BundleEntrypoint { name: string; path: string; component: string }
 export interface BundleManifest { form: 'bitagent.composition.bundle/1'; bundleId: string; compositionId: string; family: string; product: string; lockDigest: Sha256; tool: BundleTool; mode: BundleMode; components: readonly BundledComponent[]; files: readonly BundledFile[]; entrypoints: readonly BundleEntrypoint[]; reproducibility: { deterministicArchive: boolean; sourceDateEpoch: number; environmentPinned: boolean; limitations: readonly string[] } }
-export interface BundleFact { name: string; value: BundleJsonValue }
-export interface BundleDeclaration { form: 'bitspark.bundle-declaration/v1'; kind: string; facts: readonly BundleFact[]; slots: Readonly<Record<string, BundleDeclaration>> }
+export type BundleFact = readonly [name: string, value: BundleJsonValue]
+export interface BundleDeclaration { kind: string; facts: readonly BundleFact[]; slots: Readonly<Record<string, BundleDeclaration>> }
 
 export interface StepEvidence { status: 'passed' | 'failed' | 'skipped'; operation: string; exitCode?: number; stdoutDigest?: Sha256; stderrDigest?: Sha256; durationMs?: number }
 export interface OutputEvidence { name: string; path: string; sha256?: Sha256; bytes?: number; present: boolean }
@@ -47,7 +47,6 @@ export const bundleResultForm: 'bitagent.composition.bundle-result/1';
 export const auditReportForm: 'bitagent.composition.audit-report/1';
 export const sourcesForm: 'bitagent.composition.sources/1';
 export const verifiedBundleForm: 'bitagent.composition.verified-bundle/1';
-export const bundleDeclarationForm: 'bitspark.bundle-declaration/v1';
 export const repositoryRoleForm: 'bitspark.repository-role/v1';
 export const repositoryTargetsForm: 'bitspark.repository-targets/v1';
 export const machineFactsForm: 'bitspark.machine-facts/v1';
@@ -86,5 +85,5 @@ export function validateBundleDeclaration(value: unknown): BundleDeclaration;
 export function canonicalizeBundleDeclaration(value: unknown): BundleDeclaration;
 export function canonicalizeBundleFacts(value: unknown): readonly BundleFact[];
 export function digestBundleDeclaration(declaration: BundleDeclaration): Sha256;
-export function createBundleDeclaration(input: Omit<BundleDeclaration, 'form'> & Partial<Pick<BundleDeclaration, 'form'>>): BundleDeclaration;
+export function createBundleDeclaration(input: BundleDeclaration): BundleDeclaration;
 export function planComposition(lock: CompositionLock): { order: string[]; layers: string[][]; picks: CompositionPick[]; profile?: string; policy: LockPolicy };

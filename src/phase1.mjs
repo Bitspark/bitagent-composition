@@ -7,12 +7,11 @@ export const bundleResultForm = 'bitagent.composition.bundle-result/1';
 export const auditReportForm = 'bitagent.composition.audit-report/1';
 export const sourcesForm = 'bitagent.composition.sources/1';
 export const verifiedBundleForm = 'bitagent.composition.verified-bundle/1';
-export const bundleDeclarationForm = 'bitspark.bundle-declaration/v1';
 export const repositoryRoleForm = 'bitspark.repository-role/v1';
 export const repositoryTargetsForm = 'bitspark.repository-targets/v1';
 export const machineFactsForm = 'bitspark.machine-facts/v1';
 export const machineFactValuesForm = 'bitspark.machine-fact-values/v1';
-export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm, sourcesForm, verifiedBundleForm, bundleDeclarationForm, repositoryRoleForm, repositoryTargetsForm, machineFactsForm, machineFactValuesForm });
+export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm, sourcesForm, verifiedBundleForm, repositoryRoleForm, repositoryTargetsForm, machineFactsForm, machineFactValuesForm });
 
 const SHA1 = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -148,14 +147,14 @@ function canonicalizeBundleFactsInternal(value, path) {
   const facts = array(value, path);
   const factNames = new Set();
   return facts.map((factValue, index) => {
-    const fact = record(factValue, `${path}[${index}]`);
-    unknown(fact, new Set(['name', 'value']), `${path}[${index}]`);
-    text(fact.name, `${path}[${index}].name`);
-    if (!hasOwn(fact, 'value')) fail('schema_invalid', 'must declare value', `${path}[${index}].value`);
-    if (factNames.has(fact.name)) fail('duplicate_entry', `duplicate fact ${fact.name}`, `${path}[${index}].name`);
-    factNames.add(fact.name);
-    return { name: fact.name, value: validateBundleFactValue(fact.value, `${path}[${index}].value`) };
-  }).sort((left, right) => compareCodeUnits(left.name, right.name));
+    const fact = array(factValue, `${path}[${index}]`);
+    if (fact.length !== 2) fail('schema_invalid', 'fact must be a [name, value] tuple', `${path}[${index}]`);
+    const name = text(fact[0], `${path}[${index}][0]`);
+    if (factNames.has(name)) fail('duplicate_entry', `duplicate fact ${name}`, `${path}[${index}][0]`);
+    factNames.add(name);
+    const item = validateBundleFactValue(fact[1], `${path}[${index}][1]`);
+    return Object.freeze([name, item]);
+  }).sort((left, right) => compareCodeUnits(left[0], right[0]));
 }
 
 export function canonicalizeBundleFacts(value) {
@@ -164,8 +163,7 @@ export function canonicalizeBundleFacts(value) {
 
 function validateBundleDeclarationInternal(value, path, active) {
   const declaration = record(value, path);
-  unknown(declaration, new Set(['form', 'kind', 'facts', 'slots']), path);
-  if (declaration.form !== bundleDeclarationForm) fail('schema_invalid', `must be ${bundleDeclarationForm}`, `${path}.form`);
+  unknown(declaration, new Set(['kind', 'facts', 'slots']), path);
   text(declaration.kind, `${path}.kind`);
   if (active.has(declaration)) fail('bundle_cycle', `bundle declaration cycle at ${path}`, path);
   active.add(declaration);
@@ -177,7 +175,7 @@ function validateBundleDeclarationInternal(value, path, active) {
     normalizedSlots[slot] = validateBundleDeclarationInternal(child, `${path}.slots.${slot}`, active);
   }
   active.delete(declaration);
-  return { form: declaration.form, kind: declaration.kind, facts: normalizedFacts, slots: normalizedSlots };
+  return { kind: declaration.kind, facts: normalizedFacts, slots: normalizedSlots };
 }
 
 export function validateBundleDeclaration(value) {
@@ -198,7 +196,7 @@ export function digestBundleDeclaration(declaration) {
 }
 
 export function createBundleDeclaration(input = {}) {
-  return validateBundleDeclaration({ ...input, form: input.form ?? bundleDeclarationForm });
+  return validateBundleDeclaration(input);
 }
 
 function validateSource(value, path) {

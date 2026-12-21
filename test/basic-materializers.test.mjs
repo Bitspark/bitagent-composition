@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  BundleRegistry,
+  DIRECTORY_BUNDLE_KIND,
+  FILE_BUNDLE_KIND,
+  registerBasicBundleKinds,
+} from '../src/index.mjs';
+
+const declaration = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
+
+test('built-in file materializer writes UTF-8 content and reports its digest', async () => {
+  const registry = registerBasicBundleKinds(new BundleRegistry());
+  try {
+    const bundle = await registry.bundle(declaration(FILE_BUNDLE_KIND, [
+      ['path', 'nested/hello.txt'],
+      ['content', 'hello'],
+    ]));
+    assert.equal(readFileSync(path.join(bundle.path, 'nested', 'hello.txt'), 'utf8'), 'hello');
+    assert.deepEqual(bundle.facts, [
+      ['executable', false],
+      ['path', 'nested/hello.txt'],
+      ['sha256', 'sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'],
+      ['size', 5],
+    ]);
+  } finally {
+    registry.close();
+  }
+});
+
+test('built-in file materializer supports base64 and executable mode', async () => {
+  const registry = registerBasicBundleKinds(new BundleRegistry());
+  try {
+    const bundle = await registry.bundle(declaration(FILE_BUNDLE_KIND, [
+      ['path', 'bin/run'],
+      ['content', 'aGVsbG8='],
+      ['encoding', 'base64'],
+      ['executable', true],
+    ]));
+    const file = path.join(bundle.path, 'bin', 'run');
+    assert.equal(readFileSync(file, 'utf8'), 'hello');
+    if (process.platform !== 'win32') assert.notEqual(statSync(file).mode & 0o111, 0);
+  } finally {
+    registry.close();
+  }
+});
+
+test('built-in directory materializer composes child roots by slot scope', async () => {
+  const registry = registerBasicBundleKinds(new BundleRegistry());
+  try {
+    const bundle = await registry.bundle(declaration(DIRECTORY_BUNDLE_KIND, [], {
+      root: declaration(FILE_BUNDLE_KIND, [
+        ['path', 'README.txt'],
+        ['content', 'root'],
+      ]),
+      bin: declaration(FILE_BUNDLE_KIND, [
+        ['path', 'run'],
+        ['content', 'script'],
+      ]),
+    }));
+    assert.equal(readFileSync(path.join(bundle.path, 'root', 'README.txt'), 'utf8'), 'root');
+    assert.equal(readFileSync(path.join(bundle.path, 'bin', 'run'), 'utf8'), 'script');
+    assert.deepEqual(bundle.facts, [['entries', ['bin', 'root']]]);
+  } finally {
+    registry.close();
+  }
+});
+
+test('built-in materializer registration rejects a duplicate kind', () => {
+  const registry = registerBasicBundleKinds(new BundleRegistry());
+  try {
+    assert.throws(() => registerBasicBundleKinds(registry), /already registered/i);
+  } finally {
+    registry.close();
+  }
+});

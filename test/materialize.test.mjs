@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { composeBundle, verifyArchiveFile, parseZip, writeZip } from '../src/materialize.mjs';
+import { composeBundle, composeBundleDeclaration, verifyArchiveFile, parseZip, writeZip } from '../src/materialize.mjs';
+import { BundleRegistry } from '../src/registry.mjs';
 import { createBundleRequest, createLock, digestLock, validateBundleResult } from '../src/phase1.mjs';
 
 function git(root, ...args) { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
@@ -86,6 +87,60 @@ test('compose creates and reopens a deterministic source archive', () => {
     const verified = verifyArchiveFile({ archivePath: first.archivePath, into: unpacked, expectedBundleDigest: first.result.archive.sha256, expectedLockDigest: lockDigest });
     assert.equal(verified.proof.bundleId, first.manifest.bundleId);
     assert.equal(readFileSync(path.join(unpacked, 'fixture-compose', 'components', 'implementation', 'src.txt'), 'utf8'), 'implementation');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('declaration compose materializes through a registry and writes a deterministic generic archive', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-declaration-'));
+  const registry = new BundleRegistry();
+  try {
+    registry.register('fixture.archive/1', {
+      async materialize(facts, slots, context) {
+        await context.output.writeFile('root.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
+        await context.output.copy(slots.child, 'child');
+        return { facts: [['produced', true]] };
+      },
+    });
+    registry.register('fixture.archive-leaf/1', {
+      async materialize(facts, slots, context) {
+        await context.output.writeFile('leaf.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
+        return { facts };
+      },
+    });
+    const declaration = {
+      kind: 'fixture.archive/1',
+      facts: [['value', 'root']],
+      slots: { child: { kind: 'fixture.archive-leaf/1', facts: [['value', 'leaf']], slots: {} } },
+    };
+    const first = await composeBundleDeclaration({ declaration, registry, outDirectory: path.join(directory, 'first') });
+    const second = await composeBundleDeclaration({ declaration: structuredClone(declaration), registry, outDirectory: path.join(directory, 'second') });
+    assert.deepEqual(readFileSync(first.archivePath), readFileSync(second.archivePath));
+    assert.equal(first.bundle.facts[0][0], 'produced');
+    assert.equal(first.recipeHash, second.recipeHash);
+    const entries = parseZip(readFileSync(first.archivePath));
+    assert.deepEqual(entries.map((entry) => entry.name), ['bundle-declaration.json', 'bundle/child/leaf.txt', 'bundle/root.txt']);
+    assert.equal(entries.find((entry) => entry.name === 'bundle/root.txt').bytes.toString(), 'root');
+    assert.equal(entries.find((entry) => entry.name === 'bundle/child/leaf.txt').bytes.toString(), 'leaf');
+  } finally {
+    registry.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose reads a tracked blob larger than one MiB', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-large-blob-'));
+  try {
+    const large = Buffer.alloc(2 * 1024 * 1024, 0x61);
+    const interfaceRepo = repository(directory, 'interface', 'interface', large);
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    const request = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    const composed = composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const unpacked = path.join(directory, 'unpacked');
+    verifyArchiveFile({ archivePath: composed.archivePath, into: unpacked, expectedBundleDigest: composed.result.archive.sha256 });
+    assert.deepEqual(readFileSync(path.join(unpacked, 'fixture-compose', 'components', 'interface', 'src.txt')), large);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

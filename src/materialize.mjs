@@ -22,12 +22,14 @@ import {
   bundleManifestForm,
   CompositionValidationError,
   digestBundleRequest,
+  digestBundleDeclaration,
   digestLock,
   lockForm,
   machineFactValuesForm,
   parseJson,
   planComposition,
   validateBundleManifest,
+  validateBundleDeclaration,
   validateBundleRequest,
   validateBundleResult,
   validateCompositionSources,
@@ -45,11 +47,59 @@ const ZIP_CENTRAL = 0x02014b50;
 const ZIP_END = 0x06054b50;
 const SHA1 = /^[0-9a-f]{40}$/;
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+// A committed blob is already bounded by the repository and must be copied into
+// the archive. Do not impose a second fixed child-process ceiling here. The
+// regular Git metadata commands retain a bounded buffer below.
+const GIT_BLOB_MAX_BUFFER = Number.POSITIVE_INFINITY;
 
 /** Materializes a recursive declaration through the generic bundle registry. */
 export async function materializeBundleDeclaration({ declaration, registry } = {}) {
   if (!(registry instanceof BundleRegistry)) fail('registry_invalid', 'registry must be supplied by the caller');
   return registry.bundle(declaration);
+}
+
+function collectBundleArchiveEntries(root, prefix = 'bundle') {
+  const entries = [];
+  const walk = (directory, relative) => {
+    const names = readdirSync(directory).sort(compareUtf16);
+    for (const name of names) {
+      const local = path.join(directory, name);
+      const nested = relative === '' ? name : `${relative}/${name}`;
+      const entry = lstatSync(local);
+      if (entry.isSymbolicLink()) fail('materialization_invalid', `bundle output contains a symbolic link at ${nested}`);
+      if (entry.isDirectory()) walk(local, nested);
+      else if (entry.isFile()) entries.push({ name: `${prefix}/${nested}`, bytes: readFileSync(local), executable: (entry.mode & 0o111) !== 0 });
+      else fail('materialization_invalid', `bundle output contains a non-file entry at ${nested}`);
+    }
+  };
+  const rootEntry = lstatSync(root);
+  if (rootEntry.isSymbolicLink() || !rootEntry.isDirectory()) fail('materialization_invalid', 'bundle path must be a regular directory');
+  walk(root, '');
+  return entries;
+}
+
+/** Materializes a declaration and writes its directory as a deterministic generic ZIP. */
+export async function composeBundleDeclaration({ declaration: declarationValue, registry, outDirectory, archiveName = 'bundle.zip', sourceDateEpoch = 0 } = {}) {
+  if (!(registry instanceof BundleRegistry)) fail('registry_invalid', 'registry must be supplied by the caller');
+  const declaration = validateBundleDeclaration(declarationValue);
+  const bundle = await registry.bundle(declaration);
+  const recipeHash = digestBundleDeclaration(declaration);
+  if (typeof archiveName !== 'string' || archiveName.length === 0 || archiveName.includes('\0') || archiveName.includes('/') || archiveName.includes('\\') || archiveName === '.' || archiveName === '..') fail('archive_path_invalid', 'archiveName must be a plain file name');
+  const destinationDirectory = path.resolve(outDirectory ?? process.cwd());
+  const archivePath = path.join(destinationDirectory, archiveName);
+  const declarationEntry = { name: 'bundle-declaration.json', bytes: bytesOf(declaration), executable: false };
+  const zipBytes = writeZip([declarationEntry, ...collectBundleArchiveEntries(bundle.path)], sourceDateEpoch);
+  mkdirSync(path.dirname(archivePath), { recursive: true });
+  const temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(temporary, zipBytes, { flag: 'wx' });
+    if (existsSync(archivePath)) rmSync(archivePath, { force: true });
+    renameSync(temporary, archivePath);
+  } catch (error) {
+    try { rmSync(temporary, { force: true }); } catch { /* preserve original failure */ }
+    throw error;
+  }
+  return { archivePath, bundle, recipeHash, bundleDigest: digestBytes(zipBytes), bytes: zipBytes.length };
 }
 
 export class BundleOperationError extends Error {
@@ -104,7 +154,13 @@ function gitHead(root) {
 
 function gitBlob(root, relative) {
   try {
-    return execFileSync('git', ['-C', root, 'cat-file', 'blob', `HEAD:${relative}`], { encoding: 'buffer', maxBuffer: GIT_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = spawnSync('git', ['-C', root, 'cat-file', 'blob', `HEAD:${relative}`], {
+      encoding: 'buffer',
+      maxBuffer: GIT_BLOB_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (result.error || result.status !== 0) throw result.error ?? new Error(result.stderr?.toString?.().trim() || `git exited with status ${result.status}`);
+    return result.stdout;
   } catch (error) {
     const message = error?.stderr?.toString?.().trim() || error?.message || String(error);
     fail('source_invalid', `cannot read tracked file ${relative}: ${message}`);

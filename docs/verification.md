@@ -76,10 +76,10 @@ materializer cannot impose an operating-system firewall on a later consumer, so
 the consumer remains responsible for enforcing that boundary. The runtime
 archive and result record this platform binding and the selected output roots.
 
-Recursive bundle declarations use the generic registry contract described by
-`bitspark.bundle-declaration/v1`. The registry resolves every named slot before
-calling its registered kind implementation. It passes the implementation the
-validated fact statements and a map of session-local child handles. Each handle
+Recursive bundle declarations use the generic registry contract. The registry
+resolves every named slot before calling its registered kind
+implementation. It passes the implementation the validated `[name, value]` fact
+tuples and a map of session-local child handles. Each handle
 contains a `path` and materialization `facts`. Recipe addresses include the
 kind, canonical declaration facts, and child recipe addresses, so the same
 implementation handles a leaf or an arbitrarily deep parent. A returned path or

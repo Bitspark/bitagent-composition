@@ -117,19 +117,17 @@ system network controls for a later consumer process.
 
 ## Recursive bundle declarations
 
-The generic bundle registry is the recursion boundary. The interface contract
-is `bitspark.bundle-declaration/v1`.
+The generic bundle registry is the recursion boundary. A declaration has a
+kind, tuple facts, and named recursive slots.
 
 ```json
 {
-  "form": "bitspark.bundle-declaration/v1",
   "kind": "bitspark.application/1",
-  "facts": [{ "name": "repository", "value": "Bitspark/example" }],
+  "facts": [["repository", "Bitspark/example"]],
   "slots": {
     "runtime": {
-      "form": "bitspark.bundle-declaration/v1",
       "kind": "bitspark.node-package/1",
-      "facts": [{ "name": "profile", "value": "production" }],
+      "facts": [["profile", "production"]],
       "slots": {}
     }
   }
@@ -172,9 +170,35 @@ export type BundleMaterializer = {
 };
 
 const registry = new BundleRegistry();
-registry.register('bitspark.node-package/1', nodePackageMaterializer);
+registerBasicBundleKinds(registry);
+registerBundleAssembly(registry);
+registerRepositoryMaterializer(registry);
 const result = await registry.bundle(declaration);
 ```
+
+The shipped context-only kinds are `bitspark.bundle.file/1` for declarative
+text or base64 files, `bitspark.bundle.directory/1` for composing child slots,
+`bitspark.bundle-assembly/1` for a deterministic child manifest, and
+`bitspark.repository/1` for an offline repository identity around a prebuilt
+`tree` slot. The repository kind does not clone, fetch, install packages, or
+verify a Git commit. The caller that supplies the tree owns that authority.
+Package-manager kinds remain independently registered implementations because
+they need explicit input and process capabilities.
+
+Callers that need a generic deterministic archive can use the declaration bridge
+with their caller-owned registry.
+
+```ts
+const archive = await composeBundleDeclaration({
+  declaration,
+  registry,
+  outDirectory: './out',
+});
+```
+
+The archive contains `bundle-declaration.json` and the materialized files below
+`bundle/`. The bridge does not add kinds or package-manager behavior. Those
+remain independently registered materializers.
 
 The registry owns recipe addresses, in-flight reuse, cycle rejection, and
 session-local output directories. A recipe address is derived from the kind,
