@@ -707,7 +707,11 @@ async function runTarget({ pickId, targets, targetName, workspace, request, fact
     steps.push(step);
     if (step.status === 'failed' && (target.purpose !== 'test' || !allowTestFailure)) {
       const detail = step.error?.message ?? `exit code ${step.exitCode}`;
-      const code = step.commandStatus === 'cancelled' || step.commandStatus === 'timed_out' ? 'execution_cancelled' : (target.purpose === 'test' ? 'build_test_failed' : 'build_command_failed');
+      const code = step.commandStatus === 'cancelled'
+        ? 'execution_cancelled'
+        : (step.commandStatus === 'timed_out'
+          ? 'execution_timeout'
+          : (target.purpose === 'test' ? 'build_test_failed' : 'build_command_failed'));
       fail(code, `target ${targetName} for pick ${pickId} failed: ${detail}`, { pickId, target: targetName, exitCode: step.exitCode, commandStatus: step.commandStatus });
     }
   }
