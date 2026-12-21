@@ -80,6 +80,17 @@ test('repository provider decompose requires one archive artifact', async () => 
   await assert.rejects(() => codec.decompose(pack(repositoryBundleKind), { context: () => ({}) }), /archive slot must contain exactly one artifact/);
 });
 
+test('repository provider requires explicit result facts and slots', async () => {
+  const provider = createRepositoryBundleProvider(services(), {
+    compose: async () => ({ manifest: pack(repositoryManifestKind), archive: artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 }) }),
+    decompose: async () => ({ facts: [] }),
+  });
+  const codec = createRepositoryBundleCodec(provider);
+  await assert.rejects(() => codec.compose(pack(repositoryBundleKind), { context: () => ({}) }), /result requires facts/);
+  const valid = pack(repositoryBundleKind, [], { archive: [artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 })] });
+  await assert.rejects(() => codec.decompose(valid, { context: () => ({}) }), /result requires slots/);
+});
+
 test('artifact references validate their transport identity', () => {
   assert.throws(() => artifactReference({ uri: '', digest: 'sha256:a', size: 1 }), /uri/);
   assert.throws(() => artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: -1 }), /size/);

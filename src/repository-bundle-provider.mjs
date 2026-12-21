@@ -60,7 +60,8 @@ function artifactFromSlots(slots) {
 function resultPack(node, result) {
   if (!isRecord(result)) fail('repository provider compose result must be an object');
   if (result.manifest === undefined || result.archive === undefined) fail('repository provider compose result requires manifest and archive');
-  const outputFacts = facts(result.facts ?? [], 'repository provider result.facts');
+  if (!Object.hasOwn(result, 'facts')) fail('repository provider compose result requires facts');
+  const outputFacts = facts(result.facts, 'repository provider result.facts');
   const slots = {};
   const manifest = pack(result.manifest, 'repository provider manifest');
   if (manifest.kind !== repositoryManifestKind) fail(`repository provider manifest must have kind ${repositoryManifestKind}`);
@@ -97,9 +98,11 @@ export function createRepositoryBundleCodec(provider) {
       if (archive === undefined) fail('repository bundle archive slot must contain exactly one artifact reference');
       const result = await provider.decompose({ node, archive, input: contextValue(context), context, meta });
       if (!isRecord(result)) fail('repository provider decompose result must be an object');
-      const outputSlots = result.slots ?? {};
+      if (!Object.hasOwn(result, 'facts')) fail('repository provider decompose result requires facts');
+      if (!Object.hasOwn(result, 'slots')) fail('repository provider decompose result requires slots');
+      const outputSlots = result.slots;
       if (!isRecord(outputSlots)) fail('repository provider decompose result.slots must be an object');
-      return Object.freeze({ kind: node.kind, facts: Object.freeze(facts(result.facts ?? [], 'repository provider decompose facts')), slots: Object.freeze(outputSlots) });
+      return Object.freeze({ kind: node.kind, facts: Object.freeze(facts(result.facts, 'repository provider decompose facts')), slots: Object.freeze(outputSlots) });
     },
   });
 }
