@@ -74,7 +74,7 @@ test('compose and verify commands print their versioned result forms', () => {
     assert.equal(proof.form, 'bitagent.composition.verified-bundle/1');
     assert.deepEqual(Object.keys(proof).sort(), ['bundleDigest', 'bundleId', 'entrypoints', 'form', 'lockDigest', 'manifestDigest'].sort());
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -98,7 +98,7 @@ test('compose refusal prints its failed bundle result', () => {
     assert.equal(result.status, 'failed');
     assert.equal(result.diagnostics[0].code, 'runtime_output_missing');
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -154,7 +154,7 @@ test('verify binds a result requestDigest when a request is supplied', () => {
     const verified = run('verify', '--manifest', fixture('valid-manifest.json'), '--result', resultFile, '--request', requestFile);
     assert.equal(verified.status, 0, verified.stderr);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -183,7 +183,7 @@ test('verify rejects a request whose lock identity differs from the manifest', (
     assert.equal(JSON.parse(compositionRejected.stdout).code, 'identity_mismatch');
     assert.match(compositionRejected.stderr, /compositionId/i);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -202,6 +202,6 @@ test('verify rejects a result requestDigest mismatch', () => {
     assert.equal(JSON.parse(rejected.stdout).code, 'identity_mismatch');
     assert.match(rejected.stderr, /requestDigest/i);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
