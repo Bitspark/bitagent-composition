@@ -70,13 +70,17 @@ components after composition.
 const provider = createRepositoryBundleProvider(services, implementation)
 const codec = createRepositoryBundleCodec(provider)
 
-registry.register(repositoryBundleKind, codec, repositoryBundleContract)
+registry.register(repositoryProviderBundleKind, codec, repositoryBundleContract)
 ```
 
 The exact registration call depends on the registry version in use. The
 important boundary is that the registry invokes the codec and supplies the
 operation context. The codec does not access a global filesystem or process
 environment.
+
+When importing from the package root, the provider kind is named
+`repositoryProviderBundleKind`. The existing `repositoryBundleKind` export is
+reserved for the offline repository tree materializer.
 
 ## Artifact identity
 
