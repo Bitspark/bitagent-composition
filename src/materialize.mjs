@@ -133,7 +133,7 @@ function validateDeclarations(root, pick) {
 
 function collectTrackedFiles(root, pickId, rootDirectory) {
   const staged = git(root, ['ls-files', '--stage', '-z'], 'buffer').toString('utf8');
-  const files = [];
+    const files = [];
   for (const record of staged.split('\0')) {
     if (!record) continue;
     const separator = record.indexOf('\t');
@@ -206,7 +206,7 @@ function crc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function writeZip(entries, sourceDateEpoch = 0) {
+export function writeZip(entries, sourceDateEpoch = 0) {
   const ordered = [...entries].sort((left, right) => compareUtf16(left.name, right.name));
   const date = dosDateTime(sourceDateEpoch);
   const local = [];
@@ -231,7 +231,7 @@ function writeZip(entries, sourceDateEpoch = 0) {
   return Buffer.concat([...local, centralBytes, end]);
 }
 
-function parseZip(bytes) {
+export function parseZip(bytes) {
   let endOffset = -1;
   for (let index = bytes.length - 22; index >= 0; index -= 1) if (bytes.readUInt32LE(index) === ZIP_END) { endOffset = index; break; }
   if (endOffset < 0) fail('archive_invalid', 'archive has no end record');
@@ -248,6 +248,7 @@ function parseZip(bytes) {
     safeArchivePath(name);
     if (flags & 1 || method !== 0 || compressedSize !== size) fail('archive_invalid', `archive entry ${name} is compressed or encrypted`);
     if (bytes.readUInt32LE(localOffset) !== ZIP_LOCAL) fail('archive_invalid', `archive entry ${name} has no local header`);
+    const localVersion = bytes.readUInt16LE(localOffset + 4);
     const localFlags = bytes.readUInt16LE(localOffset + 6);
     const localMethod = bytes.readUInt16LE(localOffset + 8);
     const localTime = bytes.readUInt16LE(localOffset + 10);
@@ -258,19 +259,22 @@ function parseZip(bytes) {
     const localNameLength = bytes.readUInt16LE(localOffset + 26);
     const localExtraLength = bytes.readUInt16LE(localOffset + 28);
     const localName = bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength).toString('utf8');
-    if (localFlags !== flags || localMethod !== method || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name) fail('archive_invalid', `archive entry ${name} local header differs from its central header`);
+    const centralVersionMade = bytes.readUInt16LE(cursor + 4);
+    const centralVersionNeeded = bytes.readUInt16LE(cursor + 6);
+    if (localVersion !== 20 || centralVersionMade !== 20 || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || method !== 0 || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
     const data = bytes.subarray(dataOffset, dataOffset + size);
     if (data.length !== size || crc32(data) !== crc) fail('archive_invalid', `archive entry ${name} failed its CRC`);
     entries.push({ name, bytes: Buffer.from(data), executable: ((externalAttributes >>> 16) & 0o111) !== 0 });
     cursor += 46 + nameLength + extraLength + commentLength;
   }
+  if (centralOffset + centralSize !== endOffset || endOffset + 22 !== bytes.length || bytes.readUInt16LE(endOffset + 4) !== 0 || bytes.readUInt16LE(endOffset + 6) !== 0 || bytes.readUInt16LE(endOffset + 8) !== count) fail('archive_invalid', 'archive has non-canonical trailing or end-record bytes');
   if (new Set(entries.map((entry) => entry.name)).size !== entries.length) fail('archive_invalid', 'archive contains duplicate entries');
   return entries;
 }
 
 function verifyArchiveEntries(entries, expected = {}) {
-  const manifestEntries = entries.filter((entry) => entry.name.endsWith('/manifest.json') || entry.name === 'manifest.json');
+  const manifestEntries = entries.filter((entry) => entry.name === 'manifest.json' || (entry.name.endsWith('/manifest.json') && entry.name.indexOf('/') === entry.name.lastIndexOf('/')));
   const rootManifests = manifestEntries.filter((entry) => {
     const rootDirectory = entry.name === 'manifest.json' ? '' : entry.name.slice(0, -'/manifest.json'.length);
     const lockName = rootDirectory ? `${rootDirectory}/lock.json` : 'lock.json';
@@ -287,8 +291,8 @@ function verifyArchiveEntries(entries, expected = {}) {
   const lock = validateLock(parseJson(lockEntry.bytes.toString('utf8'), 'archive lock'));
   const lockDigest = digestLock(lock);
   if (manifest.lockDigest !== lockDigest) fail('identity_mismatch', 'manifest lockDigest does not match lock.json');
-  if (expected.lockDigest && expected.lockDigest !== lockDigest) fail('identity_mismatch', 'archive lock digest differs from expectedLockDigest');
-  if (expected.manifestDigest && expected.manifestDigest !== manifestDigest) fail('identity_mismatch', 'archive manifest digest differs from expected digest');
+  if (expected.lockDigest && expected.lockDigest !== lockDigest) fail('archive_digest_mismatch', 'archive lock digest differs from expectedLockDigest');
+  if (expected.manifestDigest && expected.manifestDigest !== manifestDigest) fail('archive_digest_mismatch', 'archive manifest digest differs from expected digest');
   const declared = new Map(manifest.files.map((file) => [file.path, file]));
   if (!declared.has(lockName)) fail('archive_invalid', 'manifest does not name lock.json');
   for (const entry of entries) {
@@ -395,8 +399,8 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
       if (pick.source.type !== 'git') fail('source_invalid', `compose does not materialize artifact pick ${pick.id}`);
       const actualCommit = gitHead(root);
       if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
-      validateDeclarations(root, pick);
       if (request.build?.cleanCheckout !== false && git(root, ['status', '--porcelain', '--untracked-files=all']).trim() !== '') fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
+      validateDeclarations(root, pick);
       const files = collectTrackedFiles(root, pick.id, request.output.rootDirectory);
       if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(files) !== pick.source.treeDigest) fail('source_tree_mismatch', `pick ${pick.id} tree digest differs from the lock`);
       pickedFiles.set(pick.id, files);

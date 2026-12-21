@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { contractFixturePath } from './contract-fixtures.mjs';
@@ -97,6 +97,45 @@ test('compose refusal prints its failed bundle result', () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('verify maps expected lock and manifest mismatches to archive refusal exit 7', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-verify-digest-'));
+  try {
+    const source = fixtureRepository(directory);
+    const request = cliRequest(source, 'bundle.zip');
+    const requestFile = path.join(directory, 'request.json');
+    const sourcesFile = path.join(directory, 'sources.json');
+    const output = path.join(directory, 'out');
+    writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(sourcesFile, JSON.stringify({ form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: source.repository }] }));
+    assert.equal(run('compose', '--options', requestFile, '--sources', sourcesFile, '--out', output).status, 0);
+    const rejectedLock = run('verify', '--archive', path.join(output, 'bundle.zip'), '--into', path.join(directory, 'lock-out'), '--expect-lock-digest', `sha256:${'0'.repeat(64)}`);
+    assert.equal(rejectedLock.status, 7, rejectedLock.stderr);
+    assert.equal(JSON.parse(rejectedLock.stdout).code, 'archive');
+    const rejectedManifest = run('verify', '--archive', path.join(output, 'bundle.zip'), '--into', path.join(directory, 'manifest-out'), '--expect-manifest-digest', `sha256:${'0'.repeat(64)}`);
+    assert.equal(rejectedManifest.status, 7, rejectedManifest.stderr);
+    assert.equal(JSON.parse(rejectedManifest.stdout).code, 'archive');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('compose maps a committed symbolic link to output refusal exit 5', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-symlink-'));
+  try {
+    const source = fixtureRepository(directory);
+    try { symlinkSync('source.txt', path.join(source.repository, 'link.txt')); } catch { return; }
+    execFileSync('git', ['-C', source.repository, 'add', '-A']);
+    execFileSync('git', ['-C', source.repository, '-c', 'user.name=composition-cli-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'symlink']);
+    source.commit = execFileSync('git', ['-C', source.repository, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const request = cliRequest(source, 'bundle.zip');
+    const requestFile = path.join(directory, 'request.json');
+    const sourcesFile = path.join(directory, 'sources.json');
+    writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(sourcesFile, JSON.stringify({ form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: source.repository }] }));
+    const result = run('compose', '--options', requestFile, '--sources', sourcesFile, '--out', path.join(directory, 'out'));
+    assert.equal(result.status, 5, result.stderr);
+    assert.equal(JSON.parse(result.stdout).diagnostics[0].code, 'source_symlink');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('verify binds a result requestDigest when a request is supplied', () => {

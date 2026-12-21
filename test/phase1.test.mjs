@@ -21,6 +21,7 @@ import {
   createBundleResult,
   createAuditReport,
   validateRepositoryRole,
+  validateRepositoryTargets,
 } from '../src/phase1.mjs';
 
 const readFixture = (name) => parseJson(readFileSync(contractFixturePath(name), 'utf8'), name);
@@ -165,6 +166,20 @@ test('strict validators reject unknown fields and malformed digests', () => {
   const result = readFixture('valid-result.json');
   result.lockDigest = 'not-a-digest';
   assert.throws(() => validateBundleResult(result), /digest/i);
+});
+
+test('repository target secrets use exact-record uniqueness', () => {
+  const targets = readFixture('valid-repository-targets.json');
+  const target = targets.targets.test;
+  target.requires = {
+    secrets: [
+      { use: 'packages', command: 0, tool: 'npm', reach: 'registry.example:443' },
+      { use: 'packages', command: 1, tool: 'npm', reach: 'registry.example:443' },
+    ],
+  };
+  assert.doesNotThrow(() => validateRepositoryTargets(targets));
+  target.requires.secrets.push({ ...target.requires.secrets[0] });
+  assert.throws(() => validateRepositoryTargets(targets), /duplicate secret/i);
 });
 
 test('bundle requests reject a lock with a stale embedded digest', () => {
