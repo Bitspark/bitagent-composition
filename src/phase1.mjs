@@ -161,35 +161,147 @@ export function canonicalizeBundleFacts(value) {
   return canonicalizeBundleFactsInternal(value, 'bundleFacts');
 }
 
-function validateBundleDeclarationInternal(value, path, active) {
+const SLOT_ORDERS = new Set(['ordered', 'set', 'multiset']);
+const IDENTITY_KINDS = new Set(['fact', 'digest']);
+const IDENTITY_NORMALIZERS = new Set(['path', 'string', 'package', 'numeric']);
+
+function validateSlotRule(value, path) {
+  const rule = record(value, path);
+  unknown(rule, new Set(['min', 'max', 'order', 'identity']), path);
+  integer(rule.min, `${path}.min`);
+  if (rule.max !== 'many') integer(rule.max, `${path}.max`);
+  if (rule.max !== 'many' && rule.max < rule.min) fail('schema_invalid', 'max must be at least min', path);
+  if (!SLOT_ORDERS.has(rule.order)) fail('schema_invalid', 'order must be ordered, set, or multiset', `${path}.order`);
+  if (hasOwn(rule, 'identity')) {
+    const identity = record(rule.identity, `${path}.identity`);
+    unknown(identity, new Set(['kind', 'name', 'normalize']), `${path}.identity`);
+    if (!IDENTITY_KINDS.has(identity.kind)) fail('schema_invalid', 'identity kind must be fact or digest', `${path}.identity.kind`);
+    if (identity.kind === 'fact') {
+      text(identity.name, `${path}.identity.name`);
+      if (hasOwn(identity, 'normalize') && !IDENTITY_NORMALIZERS.has(identity.normalize)) fail('schema_invalid', 'unknown identity normalizer', `${path}.identity.normalize`);
+    } else if (hasOwn(identity, 'name') || hasOwn(identity, 'normalize')) {
+      fail('schema_invalid', 'digest identity cannot declare name or normalize', `${path}.identity`);
+    }
+  }
+  if (rule.order !== 'ordered' && !hasOwn(rule, 'identity')) fail('schema_invalid', 'set and multiset ports require an identity rule', path);
+  return {
+    min: rule.min,
+    max: rule.max,
+    order: rule.order,
+    ...(hasOwn(rule, 'identity') ? { identity: { ...rule.identity } } : {}),
+  };
+}
+
+export function validateKindSlotSchema(value) {
+  const schema = record(value, 'kindSlotSchema');
+  unknown(schema, new Set(['ports', 'unknownPorts']), 'kindSlotSchema');
+  const ports = record(schema.ports, 'kindSlotSchema.ports');
+  if (schema.unknownPorts !== 'reject' && schema.unknownPorts !== 'allow') fail('schema_invalid', 'unknownPorts must be reject or allow', 'kindSlotSchema.unknownPorts');
+  const normalizedPorts = {};
+  for (const [name, rule] of Object.entries(ports).sort(([left], [right]) => compareCodeUnits(left, right))) {
+    text(name, `kindSlotSchema.ports.${name}`);
+    normalizedPorts[name] = validateSlotRule(rule, `kindSlotSchema.ports.${name}`);
+  }
+  return { ports: normalizedPorts, unknownPorts: schema.unknownPorts };
+}
+
+function resolveSlotSchema(schema, kind) {
+  if (!schema) return undefined;
+  if (typeof schema === 'function') return schema(kind);
+  if (isRecord(schema) && hasOwn(schema, 'ports') && hasOwn(schema, 'unknownPorts')) return schema;
+  if (isRecord(schema)) return schema[kind];
+  return undefined;
+}
+
+function normalizeIdentityValue(value, normalizer, path) {
+  if (typeof value !== 'string' && typeof value !== 'number') fail('schema_invalid', 'identity fact must be a string or number', path);
+  if (normalizer === 'numeric') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) fail('schema_invalid', 'numeric identity must be finite', path);
+    return String(value);
+  }
+  let result = String(value);
+  if (normalizer === 'path') {
+    result = result.replaceAll('\\', '/');
+    while (result.startsWith('./')) result = result.slice(2);
+    if (!result || result.startsWith('/') || /^[A-Za-z]:\//.test(result) || result.split('/').includes('..')) fail('schema_invalid', 'path identity must be relative and normalized', path);
+  }
+  if (normalizer === 'package') result = result.trim().toLowerCase();
+  return result;
+}
+
+function declarationIdentity(declaration, rule, path, schema) {
+  if (!rule?.identity) return canonicalJson(declaration);
+  if (rule.identity.kind === 'digest') return digestBundleDeclaration(declaration, schema);
+  const fact = declaration.facts.find(([name]) => name === rule.identity.name);
+  if (!fact) fail('schema_invalid', `missing identity fact ${rule.identity.name}`, path);
+  return normalizeIdentityValue(fact[1], rule.identity.normalize, `${path}.${rule.identity.name}`);
+}
+
+function normalizeSlotChildren(value, slot, path, active, schema, schemaResolver) {
+  const children = array(value, path);
+  const rule = schema?.ports?.[slot];
+  if (rule) {
+    if (children.length < rule.min) fail('schema_invalid', `requires at least ${rule.min} children`, path);
+    if (rule.max !== 'many' && children.length > rule.max) fail('schema_invalid', `allows at most ${rule.max} children`, path);
+  }
+  const normalized = children.map((child, index) => validateBundleDeclarationInternal(child, `${path}[${index}]`, active, schemaResolver));
+  if (!rule || rule.order === 'ordered') return normalized;
+  const keyed = normalized.map((child, index) => ({ child, index, key: declarationIdentity(child, rule, `${path}[${index}]`, schemaResolver) }));
+  keyed.sort((left, right) => {
+    const keyOrder = compareCodeUnits(left.key, right.key);
+    return keyOrder || compareCodeUnits(canonicalJson(left.child), canonicalJson(right.child));
+  });
+  if (rule.order === 'set') {
+    for (let index = 1; index < keyed.length; index += 1) if (keyed[index - 1].key === keyed[index].key) fail('duplicate_entry', `duplicate child identity ${keyed[index].key}`, `${path}[${keyed[index].index}]`);
+  }
+  return keyed.map(({ child }) => child);
+}
+
+function validateBundleDeclarationInternal(value, path, active, schemaResolver) {
   const declaration = record(value, path);
   unknown(declaration, new Set(['kind', 'facts', 'slots']), path);
   text(declaration.kind, `${path}.kind`);
   if (active.has(declaration)) fail('bundle_cycle', `bundle declaration cycle at ${path}`, path);
   active.add(declaration);
   const normalizedFacts = canonicalizeBundleFactsInternal(declaration.facts, `${path}.facts`);
+  const schemaValue = resolveSlotSchema(schemaResolver, declaration.kind);
+  const schema = schemaValue ? validateKindSlotSchema(schemaValue) : undefined;
   const slots = record(declaration.slots, `${path}.slots`);
   const normalizedSlots = {};
-  for (const [slot, child] of Object.entries(slots).sort(([left], [right]) => compareCodeUnits(left, right))) {
+  for (const [slot, children] of Object.entries(slots).sort(([left], [right]) => compareCodeUnits(left, right))) {
     text(slot, `${path}.slots.${slot}`);
-    normalizedSlots[slot] = validateBundleDeclarationInternal(child, `${path}.slots.${slot}`, active);
+    if (schema && !hasOwn(schema.ports, slot) && schema.unknownPorts === 'reject') fail('unknown_field', `unknown slot ${slot}`, `${path}.slots.${slot}`);
+    normalizedSlots[slot] = normalizeSlotChildren(children, slot, `${path}.slots.${slot}`, active, schema, schemaResolver);
+  }
+  if (schema) {
+    for (const [slot, rule] of Object.entries(schema.ports)) {
+      if (!hasOwn(normalizedSlots, slot)) {
+        if (rule.min > 0) fail('schema_invalid', `missing required slot ${slot}`, `${path}.slots.${slot}`);
+        normalizedSlots[slot] = [];
+      }
+    }
   }
   active.delete(declaration);
   return { kind: declaration.kind, facts: normalizedFacts, slots: normalizedSlots };
 }
 
-export function validateBundleDeclaration(value) {
-  return validateBundleDeclarationInternal(value, 'bundleDeclaration', new Set());
+export function validateBundleDeclaration(value, schema) {
+  return validateBundleDeclarationInternal(value, 'bundleDeclaration', new Set(), schema);
 }
 
-export function canonicalizeBundleDeclaration(value) {
-  return validateBundleDeclaration(value);
+export function canonicalizeBundleDeclaration(value, schema) {
+  return validateBundleDeclaration(value, schema);
 }
 
-export function digestBundleDeclaration(declaration) {
-  const checked = validateBundleDeclaration(declaration);
+export function canonicalizeBundleSlots(value, kind, schema) {
+  const checked = validateBundleDeclaration({ kind, facts: [], slots: value }, schema);
+  return checked.slots;
+}
+
+export function digestBundleDeclaration(declaration, schema) {
+  const checked = validateBundleDeclaration(declaration, schema);
   const visit = (value) => {
-    const slots = Object.fromEntries(Object.entries(value.slots).map(([name, child]) => [name, visit(child)]));
+    const slots = Object.fromEntries(Object.entries(value.slots).map(([name, children]) => [name, children.map(visit)]));
     return `sha256:${createHash('sha256').update(canonicalJson({ kind: value.kind, facts: value.facts, slots }), 'utf8').digest('hex')}`;
   };
   return visit(checked);
