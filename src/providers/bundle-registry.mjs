@@ -417,6 +417,14 @@ export class BundleRegistry {
     return handle;
   }
 
+  #rememberHandleTree(handle, pack = handle.materialized ?? this.#toMaterialized(handle)) {
+    if (!isRecord(handle) || typeof handle.path !== 'string') return;
+    this.#physicalByMaterializedHash.set(this.#dataRegistry.hash(pack, 'materialized'), path.resolve(handle.path));
+    for (const [slot, children] of Object.entries(handle.slots ?? {})) {
+      children.forEach((child, index) => this.#rememberHandleTree(child, pack.slots?.[slot]?.[index]));
+    }
+  }
+
   #ensureMaterializedKinds(pack) {
     for (const children of Object.values(pack?.slots ?? {})) {
       for (const child of children ?? []) {
@@ -494,7 +502,15 @@ export class BundleRegistry {
 
   async decompose(bundle, options = {}) {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
-    return this.withOperation((operation) => this.#decomposeInOperation(bundle, operation), options);
+    if (!isRecord(bundle) || typeof bundle.kind !== 'string' || typeof bundle.path !== 'string') fail('bundle_invalid', 'decompose requires a materialized bundle with kind and path');
+    const pack = bundle.materialized ?? this.#toMaterialized(bundle);
+    this.#rememberHandleTree(bundle, pack);
+    try { return await this.#dataRegistry.decompose(pack, options); }
+    catch (error) {
+      if (error instanceof BundleRegistryError) throw error;
+      const cause = error?.details?.cause;
+      fail(cause?.code ?? error?.code ?? 'decomposition_failed', cause?.message ?? error?.message ?? String(error), error?.details);
+    }
   }
 
   async decomposePack(pack, options = {}) {
