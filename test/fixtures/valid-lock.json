@@ -1,0 +1,79 @@
+{
+  "form": "bitagent.composition.lock/1",
+  "compositionId": "fixture-composition",
+  "family": "fixture",
+  "product": "fixture-product",
+  "profile": "default",
+  "picks": [
+    {
+      "id": "fixture-interface",
+      "role": "fixture-interface",
+      "kind": "interface",
+      "version": "1.0.0",
+      "exclusive": true,
+      "source": {
+        "type": "git",
+        "repository": "Bitspark/fixture-interface",
+        "url": "https://github.com/Bitspark/fixture-interface.git",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "id": "fixture-implementation",
+      "role": "fixture-implementation",
+      "kind": "implementation",
+      "exclusive": true,
+      "source": {
+        "type": "git",
+        "repository": "Bitspark/fixture-implementation",
+        "url": "https://github.com/Bitspark/fixture-implementation.git",
+        "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "fulfils": [
+        {
+          "interface": "fixture-interface",
+          "version": "1.0.0",
+          "contractCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "dependsOn": ["fixture-interface"],
+      "buildProfile": "default",
+      "outputs": [
+        {
+          "name": "runtime",
+          "path": "dist",
+          "required": true,
+          "kind": "runtime"
+        }
+      ]
+    },
+    {
+      "id": "fixture-harness",
+      "role": "fixture-harness",
+      "kind": "harness",
+      "exclusive": true,
+      "source": {
+        "type": "git",
+        "repository": "Bitspark/fixture-harness",
+        "url": "https://github.com/Bitspark/fixture-harness.git",
+        "commit": "cccccccccccccccccccccccccccccccccccccccc"
+      },
+      "dependsOn": ["fixture-interface", "fixture-implementation"],
+      "buildProfile": "default"
+    }
+  ],
+  "inputs": [
+    {
+      "name": "fixture-data",
+      "digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "mediaType": "application/json"
+    }
+  ],
+  "policy": {
+    "network": "off",
+    "limits": {
+      "timeoutMs": 1000,
+      "maxArchiveBytes": 1048576
+    }
+  }
+}

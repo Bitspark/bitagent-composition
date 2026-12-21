@@ -1,0 +1,38 @@
+{
+  "name": "@bitspark/bitagent-composition",
+  "version": "0.1.0",
+  "description": "A generic lock-driven composition seam for Bitagent products.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    },
+    "./schema/lock": "./schema/composition-lock.schema.json",
+    "./schema/bundle-request": "./schema/bundle-request.schema.json",
+    "./schema/bundle-manifest": "./schema/bundle-manifest.schema.json",
+    "./schema/bundle-result": "./schema/bundle-result.schema.json",
+    "./schema/audit-report": "./schema/audit-report.schema.json"
+  },
+  "bin": {
+    "bitagent-bundle": "./bin/bitagent-bundle.mjs"
+  },
+  "files": [
+    "src",
+    "bin",
+    "schema",
+    "README.md",
+    "docs"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/phase1.mjs && node --check bin/bitagent-bundle.mjs"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Bitspark/bitagent-composition/blob/main/schema/bundle-result.schema.json",
+  "title": "Bitagent composition bundle result v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["form", "resultId", "status", "startedAt", "finishedAt", "compositionId", "lockDigest", "requestDigest", "tool", "components", "diagnostics", "environment", "limitations"],
+  "properties": {
+    "form": { "const": "bitagent.composition.bundle-result/1" }, "resultId": { "type": "string", "minLength": 1 }, "status": { "enum": ["succeeded", "failed"] },
+    "startedAt": { "type": "string", "format": "date-time" }, "finishedAt": { "type": "string", "format": "date-time" }, "compositionId": { "type": "string", "minLength": 1 },
+    "lockDigest": { "$ref": "#/$defs/digest" }, "requestDigest": { "$ref": "#/$defs/digest" }, "tool": { "$ref": "#/$defs/tool" }, "archive": { "$ref": "#/$defs/archive" },
+    "components": { "type": "array", "items": { "$ref": "#/$defs/component" } }, "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } },
+    "environment": { "$ref": "#/$defs/environment" }, "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "sha1": { "type": "string", "pattern": "^[0-9a-f]{40}$" }, "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "tool": { "type": "object", "additionalProperties": false, "required": ["repository", "commit", "version"], "properties": { "repository": { "type": "string", "minLength": 1 }, "commit": { "$ref": "#/$defs/sha1" }, "version": { "type": "string", "minLength": 1 } } },
+    "archive": { "type": "object", "additionalProperties": false, "required": ["path", "sha256", "bytes", "manifestDigest"], "properties": { "path": { "type": "string", "minLength": 1 }, "sha256": { "$ref": "#/$defs/digest" }, "bytes": { "type": "integer", "minimum": 0 }, "manifestDigest": { "$ref": "#/$defs/digest" } } },
+    "step": { "type": "object", "additionalProperties": false, "required": ["status", "operation"], "properties": { "status": { "enum": ["passed", "failed", "skipped"] }, "operation": { "type": "string", "minLength": 1 }, "exitCode": { "type": "integer" }, "stdoutDigest": { "$ref": "#/$defs/digest" }, "stderrDigest": { "$ref": "#/$defs/digest" }, "durationMs": { "type": "integer", "minimum": 0 } } },
+    "output": { "type": "object", "additionalProperties": false, "required": ["name", "path", "present"], "properties": { "name": { "type": "string", "minLength": 1 }, "path": { "type": "string", "minLength": 1 }, "sha256": { "$ref": "#/$defs/digest" }, "bytes": { "type": "integer", "minimum": 0 }, "present": { "type": "boolean" } } },
+    "component": { "type": "object", "additionalProperties": false, "required": ["pickId", "role", "source", "status", "outputs"], "properties": { "pickId": { "type": "string", "minLength": 1 }, "role": { "type": "string", "minLength": 1 }, "source": { "type": "object", "additionalProperties": false, "properties": { "repository": { "type": "string", "minLength": 1 }, "commit": { "$ref": "#/$defs/sha1" }, "treeDigest": { "$ref": "#/$defs/digest" }, "artifactDigest": { "$ref": "#/$defs/digest" } } }, "status": { "enum": ["succeeded", "failed", "skipped"] }, "build": { "$ref": "#/$defs/step" }, "tests": { "$ref": "#/$defs/step" }, "outputs": { "type": "array", "items": { "$ref": "#/$defs/output" } } } },
+    "diagnostic": { "type": "object", "additionalProperties": false, "required": ["code", "message"], "properties": { "code": { "type": "string", "minLength": 1 }, "message": { "type": "string", "minLength": 1 }, "pickId": { "type": "string", "minLength": 1 }, "path": { "type": "string", "minLength": 1 }, "details": { "type": "object" } } },
+    "environment": { "type": "object", "additionalProperties": false, "required": ["os", "architecture", "packageManagers"], "properties": { "os": { "type": "string", "minLength": 1 }, "architecture": { "type": "string", "minLength": 1 }, "nodeVersion": { "type": "string", "minLength": 1 }, "packageManagers": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } }, "containerImageDigest": { "$ref": "#/$defs/digest" }, "runnerKind": { "type": "string", "minLength": 1 }, "machineId": { "type": "string", "minLength": 1 } } }
+  }
+}

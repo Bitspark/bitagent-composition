@@ -1,0 +1,23 @@
+{
+  "form": "bitagent.composition.bundle-result/1",
+  "resultId": "fixture-result",
+  "status": "succeeded",
+  "startedAt": "2026-01-01T00:00:00.000Z",
+  "finishedAt": "2026-01-01T00:00:01.000Z",
+  "compositionId": "fixture-composition",
+  "lockDigest": "sha256:17991575ac93eafb9431b321e9e0ceed6a949e57316decf5ad0908f586d35fe3",
+  "requestDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "tool": {
+    "repository": "Bitspark/bitagent-composition",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "version": "0.2.0"
+  },
+  "components": [],
+  "diagnostics": [],
+  "environment": {
+    "os": "fixture",
+    "architecture": "x64",
+    "packageManagers": {}
+  },
+  "limitations": []
+}

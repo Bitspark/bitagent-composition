@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Bitspark/bitagent-composition/blob/main/schema/bundle-manifest.schema.json",
+  "title": "Bitagent composition bundle manifest v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["form", "bundleId", "compositionId", "family", "product", "lockDigest", "tool", "mode", "components", "files", "entrypoints", "reproducibility"],
+  "properties": {
+    "form": { "const": "bitagent.composition.bundle/1" }, "bundleId": { "type": "string", "minLength": 1 }, "compositionId": { "type": "string", "minLength": 1 },
+    "family": { "type": "string", "minLength": 1 }, "product": { "type": "string", "minLength": 1 }, "lockDigest": { "$ref": "#/$defs/digest" },
+    "tool": { "$ref": "#/$defs/tool" }, "mode": { "enum": ["runtime", "source", "runtime-and-source"] }, "components": { "type": "array", "items": { "$ref": "#/$defs/component" } },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/file" } }, "entrypoints": { "type": "array", "items": { "$ref": "#/$defs/entrypoint" } },
+    "reproducibility": { "$ref": "#/$defs/reproducibility" }
+  },
+  "$defs": {
+    "sha1": { "type": "string", "pattern": "^[0-9a-f]{40}$" }, "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "tool": { "type": "object", "additionalProperties": false, "required": ["repository", "commit", "version"], "properties": { "repository": { "type": "string", "minLength": 1 }, "commit": { "$ref": "#/$defs/sha1" }, "version": { "type": "string", "minLength": 1 } } },
+    "component": {
+      "type": "object", "additionalProperties": false, "required": ["pickId", "role", "kind", "outputRoots"],
+      "properties": {
+        "pickId": { "type": "string", "minLength": 1 }, "role": { "type": "string", "minLength": 1 }, "kind": { "type": "string", "minLength": 1 },
+        "repository": { "type": "string", "minLength": 1 }, "commit": { "$ref": "#/$defs/sha1" }, "sourceDigest": { "$ref": "#/$defs/digest" }, "artifactDigest": { "$ref": "#/$defs/digest" },
+        "buildProfile": { "type": "string", "minLength": 1 }, "outputRoots": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+      }
+    },
+    "file": {
+      "type": "object", "additionalProperties": false, "required": ["path", "size", "sha256", "kind"],
+      "properties": { "path": { "type": "string", "minLength": 1 }, "size": { "type": "integer", "minimum": 0 }, "sha256": { "$ref": "#/$defs/digest" }, "component": { "type": "string", "minLength": 1 }, "kind": { "enum": ["runtime", "source", "metadata", "evidence", "manifest"] } }
+    },
+    "entrypoint": {
+      "type": "object", "additionalProperties": false, "required": ["name", "path", "component"],
+      "properties": { "name": { "type": "string", "minLength": 1 }, "path": { "type": "string", "minLength": 1 }, "component": { "type": "string", "minLength": 1 } }
+    },
+    "reproducibility": {
+      "type": "object", "additionalProperties": false, "required": ["deterministicArchive", "sourceDateEpoch", "environmentPinned", "limitations"],
+      "properties": { "deterministicArchive": { "type": "boolean" }, "sourceDateEpoch": { "type": "integer", "minimum": 0 }, "environmentPinned": { "type": "boolean" }, "limitations": { "type": "array", "items": { "type": "string" } } }
+    }
+  }
+}

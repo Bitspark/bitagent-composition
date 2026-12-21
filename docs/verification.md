@@ -1,0 +1,43 @@
+# Composition verification is deliberately a pure Phase 1 package. It does not
+# fetch sources, install dependencies, execute provider code, or write archives.
+
+The pure operations validate the versioned lock, bundle-request, bundle-manifest,
+bundle-result, and audit-report forms. Planning validates the pick dependency
+graph and interface claims without running package scripts.
+
+Lock identity is canonical. Git commits are lower-case, object keys use
+Unicode UTF-16 code-unit order, and set-like `dependsOn`, `fulfils`, and
+`allowedHosts` arrays are sorted before hashing. Each pick declares whether its
+role is exclusive. Interface picks declare a version, and every claim must
+match both that version and its contract commit when one is supplied.
+
+The request digest is `sha256:` over the validated request's canonical JSON,
+including its normalized lock and all requested policies. A missing lock network
+policy defaults to `off`, so it is still an explicit upper bound. Request
+execution may narrow a `required` policy to an allowlist or `off`, but it may not
+broaden `off` or an allowlist. An execution allowlist must be a subset of the
+lock allowlist. This makes the lock the authority for what the selected
+composition permits.
+
+When a request is supplied to `verify`, its lock digest and `compositionId` must
+match the manifest before a result can be accepted. The result's lock digest,
+composition identity, and request digest are then checked against the manifest
+and request as well.
+
+```text
+node bin/bitagent-bundle.mjs lock verify --file lock.json
+node bin/bitagent-bundle.mjs plan --options request.json
+node bin/bitagent-bundle.mjs verify --manifest manifest.json --result result.json --request request.json
+node bin/bitagent-bundle.mjs inspect --manifest manifest.json
+node bin/bitagent-bundle.mjs audit --config audit.json
+```
+
+The declared typecheck runs TypeScript over `src/index.d.ts` and
+`src/phase1.d.ts`, then performs JavaScript syntax checks on the executable
+modules. This keeps the public declaration files syntactically and
+structurally valid while the implementation remains JavaScript.
+
+Materialization, archive creation, sandboxing, and provider-runtime bundle
+opening are later phases. The CLI reports `compose` as unavailable instead of
+claiming to have produced a bundle. Main runs retain their current forms until
+a later migration.

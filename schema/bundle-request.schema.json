@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Bitspark/bitagent-composition/blob/main/schema/bundle-request.schema.json",
+  "title": "Bitagent composition bundle request v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["form", "lock", "output"],
+  "properties": {
+    "form": { "const": "bitagent.composition.bundle-request/1" }, "lock": { "$ref": "composition-lock.schema.json" },
+    "expectedLockDigest": { "$ref": "#/$defs/digest" }, "profile": { "type": "string", "minLength": 1 },
+    "output": { "$ref": "#/$defs/output" }, "build": { "$ref": "#/$defs/build" }, "verification": { "$ref": "#/$defs/verification" }, "execution": { "$ref": "#/$defs/execution" }
+  },
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "output": {
+      "type": "object", "additionalProperties": false, "required": ["archivePath", "format", "mode", "includeEvidence", "includeTestReports", "rootDirectory"],
+      "properties": {
+        "archivePath": { "type": "string", "minLength": 1 }, "format": { "const": "zip" }, "mode": { "enum": ["runtime", "source", "runtime-and-source"] },
+        "includeEvidence": { "type": "boolean" }, "includeTestReports": { "type": "boolean" },
+        "rootDirectory": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\])(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$" }
+      }
+    },
+    "build": {
+      "type": "object", "additionalProperties": false, "required": ["installDependencies", "runTests", "failOnTestFailure", "cleanCheckout", "cachePolicy"],
+      "properties": {
+        "installDependencies": { "type": "boolean" }, "runTests": { "type": "boolean" }, "failOnTestFailure": { "type": "boolean" }, "cleanCheckout": { "type": "boolean" },
+        "cachePolicy": { "enum": ["disabled", "read-only", "read-write"] }, "sourceDateEpoch": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "verification": {
+      "type": "object", "additionalProperties": false, "required": ["verifyGitCommit", "verifyTreeDigest", "verifyInterfaceClaims", "reopenArchive"],
+      "properties": {
+        "verifyGitCommit": { "type": "boolean" }, "verifyTreeDigest": { "type": "boolean" }, "verifyInterfaceClaims": { "type": "boolean" }, "reopenArchive": { "type": "boolean" },
+        "maxArchiveBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "execution": {
+      "type": "object", "additionalProperties": false, "required": ["network"],
+      "properties": {
+        "workDirectory": { "type": "string", "minLength": 1 }, "network": { "enum": ["off", "allowlist", "required"] },
+        "allowedHosts": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "timeoutMs": { "type": "integer", "minimum": 1 },
+        "environment": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    }
+  }
+}
+
