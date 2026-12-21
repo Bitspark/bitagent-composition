@@ -14,7 +14,7 @@ supplies the schemas and fixtures at one pinned commit.
 - `bitagent.composition.bundle-result/1`
 - `bitagent.composition.audit-report/1`
 
-Locks select immutable Git commits or artifact digests. Picks declare roles, kinds (including `runtime` for lifecycle providers), interface claims, dependencies, build profiles, and outputs. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
+Locks select immutable Git commits or artifact digests. Picks declare roles, kinds (including `runtime` for lifecycle providers and `composition` for a nested child), interface claims, dependencies, build profiles, and outputs. A composition pick carries a child identity and entrypoint, and its artifact digest must equal the child bundle digest. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
 
 The library validates every shared form, plans an acyclic dependency graph,
 checks selected interface claims, and constructs validated records. Its
@@ -111,6 +111,54 @@ bits, and the archive contains `runtime-platform.json` with the build machine
 facts. Consumers must execute the unpacked runtime with network disabled. The
 composition tool records that boundary and cannot enforce arbitrary operating
 system network controls for a later consumer process.
+
+## Nested composition contract
+
+The lock is the parent-to-child selection boundary.
+
+```json
+{
+  "id": "child",
+  "kind": "composition",
+  "role": "child-composition",
+  "exclusive": true,
+  "source": { "type": "artifact", "uri": "file:///child.zip", "digest": "sha256:<child-archive>", "mediaType": "application/zip" },
+  "child": {
+    "compositionId": "child-composition",
+    "bundleId": "child-bundle",
+    "bundleDigest": "sha256:<child-archive>",
+    "lockDigest": "sha256:<child-lock>",
+    "manifestDigest": "sha256:<child-manifest>",
+    "entrypoint": "provider"
+  }
+}
+```
+
+`composeBundle` verifies the child archive, copies its sealed entries below the
+parent component, and adds a `children` record plus aliases such as
+`child/provider` to the parent manifest. The composition materializer exports
+`verifyMaterializedBundle({ root, request, bundleDigest })` for a verifier that
+already has the parent archive proof. The provider runtime consumes that verifier
+through this SPI.
+
+```ts
+export type BundleOpenRequest = {
+  entrypoint: string;
+  child?: string;
+  expected?: Partial<BundleIdentity>;
+};
+
+export function openNestedBundle<TAccount = unknown>(
+  source: BundleSource,
+  verify: BundleVerifier,
+  request: BundleOpenRequest & { child: string },
+): Promise<Opened<TAccount>>;
+```
+
+The composition verifier supplies child identity and entrypoint paths. The
+provider runtime validates them, loads the child module, and owns its `open` and
+`end` lifecycle. A family harness supplies the verifier and adapts the opened
+value to its own contract.
 
 ## Validation
 

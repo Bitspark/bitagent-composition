@@ -115,7 +115,10 @@ function validateSourceRoots(request, sources) {
   for (const source of sources.sources) {
     if (!byId.has(source.pickId)) fail('source_selection_invalid', `sources names unknown pick ${source.pickId}`);
     if (roots.has(source.pickId)) fail('source_selection_invalid', `sources names pick ${source.pickId} twice`);
-    if (!existsSync(source.root) || !statSync(source.root).isDirectory()) fail('source_invalid', `source root is not a directory: ${source.root}`);
+    if (!existsSync(source.root)) fail('source_invalid', `source root does not exist: ${source.root}`);
+    const sourceStat = statSync(source.root);
+    if (byId.get(source.pickId).source.type === 'git' && !sourceStat.isDirectory()) fail('source_invalid', `Git source root is not a directory: ${source.root}`);
+    if (byId.get(source.pickId).source.type === 'artifact' && !sourceStat.isFile()) fail('source_invalid', `artifact source root is not a file: ${source.root}`);
     roots.set(source.pickId, source.root);
   }
   for (const pick of request.lock.picks) if (!roots.has(pick.id)) fail('source_selection_invalid', `sources omit pick ${pick.id}`);
@@ -168,6 +171,49 @@ function collectTrackedFiles(root, pickId, rootDirectory, componentRoot = undefi
   }));
   files.sort((left, right) => compareUtf16(left.name, right.name));
   return files;
+}
+
+function artifactFiles(root, pick, rootDirectory) {
+  if (pick.kind !== 'composition' || pick.child === undefined) fail('source_invalid', `artifact pick ${pick.id} must declare a child composition reference`);
+  const bytes = readFileSync(root);
+  const actualDigest = digestBytes(bytes);
+  if (actualDigest !== pick.source.digest) fail('source_digest_mismatch', `artifact pick ${pick.id} has ${actualDigest}, expected ${pick.source.digest}`);
+  const entries = parseZip(bytes);
+  const checked = verifyArchiveEntries(entries, { lockDigest: pick.child.lockDigest, manifestDigest: pick.child.manifestDigest });
+  if (checked.manifest.compositionId !== pick.child.compositionId) fail('child_identity_mismatch', `artifact pick ${pick.id} has child composition ${checked.manifest.compositionId}, expected ${pick.child.compositionId}`);
+  if (checked.manifest.bundleId !== pick.child.bundleId) fail('child_identity_mismatch', `artifact pick ${pick.id} has child bundle ${checked.manifest.bundleId}, expected ${pick.child.bundleId}`);
+  if (checked.manifest.entrypoints.length === 0) fail('child_entrypoint_missing', `artifact pick ${pick.id} child declares no entrypoints`);
+  const childEntrypoint = checked.manifest.entrypoints.find((entrypoint) => entrypoint.name === pick.child.entrypoint);
+  if (!childEntrypoint) fail('child_entrypoint_missing', `artifact pick ${pick.id} child has no entrypoint ${pick.child.entrypoint}`);
+  const prefix = `${asArchivePath(rootDirectory)}/components/${pick.id}/bundle`;
+  const childRoot = checked.rootDirectory === '' ? prefix : `${prefix}/${checked.rootDirectory}`;
+  const files = entries.map((entry) => ({
+    name: `${prefix}/${entry.name}`,
+    relative: entry.name,
+    bytes: entry.bytes,
+    executable: entry.executable,
+    kind: entry.name.endsWith('/manifest.json') || entry.name.endsWith('/lock.json') ? 'metadata' : 'runtime',
+    component: pick.id,
+  }));
+  const entrypoints = checked.manifest.entrypoints.map((entrypoint) => ({
+    name: `${pick.id}/${entrypoint.name}`,
+    path: `${prefix}/${entrypoint.path}`,
+    component: pick.id,
+  }));
+  return {
+    files,
+    entrypoints,
+    child: {
+      pickId: pick.id,
+      root: childRoot,
+      compositionId: checked.manifest.compositionId,
+      bundleId: checked.manifest.bundleId,
+      bundleDigest: actualDigest,
+      lockDigest: checked.lockDigest,
+      manifestDigest: checked.manifestDigest,
+      entrypoint: childEntrypoint.name,
+    },
+  };
 }
 
 function copyTrackedFiles(root, workspace, pickId) {
@@ -241,16 +287,32 @@ function lifecycleEnvironment(request) {
   return environment;
 }
 
+function quoteWindowsArgument(value) {
+  const text = String(value);
+  if (text !== '' && !/[\s"]/u.test(text)) return text;
+  return `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1')}"`;
+}
+
+function windowsCommandLine(argv) {
+  return argv.map((value) => quoteWindowsArgument(value)).join(' ');
+}
+
 function commandExecutable(argv) {
-  if (process.platform === 'win32' && argv[0] === 'npm') {
+  if (process.platform !== 'win32') return { file: argv[0], args: argv.slice(1) };
+  const command = String(argv[0]);
+  const extensions = path.extname(command) ? [''] : ['.com', '.exe', '.bat', '.cmd', ''];
+  const candidates = [];
+  if (path.isAbsolute(command) || command.includes('\\') || command.includes('/')) {
+    for (const extension of extensions) candidates.push(`${command}${extension}`);
+  } else {
     const pathValue = process.env.Path ?? process.env.PATH ?? '';
-    for (const directory of pathValue.split(path.delimiter).filter(Boolean)) {
-      const cli = path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js');
-      if (existsSync(cli)) return { file: process.execPath, args: [cli, ...argv.slice(1)] };
-    }
-    fail('build_command_unavailable', 'npm-cli.js was not found beside npm on PATH');
+    for (const directory of pathValue.split(path.delimiter).filter(Boolean)) for (const extension of extensions) candidates.push(path.join(directory, `${command}${extension}`));
   }
-  return { file: argv[0], args: argv.slice(1) };
+  const executable = candidates.find((candidate) => existsSync(candidate));
+  if (!executable) fail('build_command_unavailable', `command ${command} was not found on PATH`);
+  const extension = path.extname(executable).toLowerCase();
+  if (extension === '.cmd' || extension === '.bat') return { file: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', windowsCommandLine([executable, ...argv.slice(1)])] };
+  return { file: executable, args: argv.slice(1) };
 }
 
 function runTargetCommand({ pickId, targetName, target, command, workspace, request, facts }) {
@@ -439,7 +501,9 @@ function componentResult(pick, files, lifecycle = {}, outputEvidence = []) {
       ...(pick.source.repository ? { repository: pick.source.repository } : {}),
       ...(pick.source.commit ? { commit: pick.source.commit } : {}),
       ...(pick.source.treeDigest ? { treeDigest: pick.source.treeDigest } : {}),
+      ...(pick.source.digest ? { artifactDigest: pick.source.digest } : {}),
     },
+    ...(pick.child ? { child: pick.child } : {}),
     status: 'succeeded',
     ...(lifecycle.build ? { build: lifecycle.build } : {}),
     ...(lifecycle.tests ? { tests: lifecycle.tests } : {}),
@@ -543,6 +607,11 @@ function verifyArchiveEntries(entries, expected = {}) {
     const lock = parseJson(lockEntry.bytes.toString('utf8'), 'archive lock candidate');
     return manifest.form === bundleManifestForm && lock.form === lockForm;
   });
+  if (expectedRootDirectory === undefined && rootManifests.length > 1) {
+    const depth = (entry) => (entry.name === 'manifest.json' ? 0 : entry.name.split('/').length);
+    const shortest = Math.min(...rootManifests.map(depth));
+    rootManifests.splice(0, rootManifests.length, ...rootManifests.filter((entry) => depth(entry) === shortest));
+  }
   if (rootManifests.length !== 1) fail('archive_invalid', 'archive must contain one root manifest.json beside lock.json');
   const manifestEntry = rootManifests[0];
   const rootDirectory = manifestEntry.name === 'manifest.json' ? '' : manifestEntry.name.slice(0, -'/manifest.json'.length);
@@ -566,7 +635,44 @@ function verifyArchiveEntries(entries, expected = {}) {
   }
   for (const file of manifest.files) if (!entries.some((entry) => entry.name === file.path)) fail('archive_invalid', `manifest file is missing from archive ${file.path}`);
   for (const entrypoint of manifest.entrypoints) if (!entries.some((entry) => entry.name === entrypoint.path)) fail('archive_invalid', `entrypoint is missing from archive ${entrypoint.path}`);
+  const childRecords = manifest.children ?? [];
+  for (const child of childRecords) {
+    const childRoot = asArchivePath(child.root);
+    const childManifestName = `${childRoot}/manifest.json`;
+    const childLockName = `${childRoot}/lock.json`;
+    const childManifestEntry = entries.find((entry) => entry.name === childManifestName);
+    const childLockEntry = entries.find((entry) => entry.name === childLockName);
+    if (!childManifestEntry || !childLockEntry) fail('archive_invalid', `child ${child.pickId} has no manifest.json and lock.json at ${childRoot}`);
+    const childManifest = validateBundleManifest(parseJson(childManifestEntry.bytes.toString('utf8'), `child ${child.pickId} manifest`));
+    const childLock = validateLock(parseJson(childLockEntry.bytes.toString('utf8'), `child ${child.pickId} lock`));
+    const childManifestDigest = digestBytes(childManifestEntry.bytes);
+    const childLockDigest = digestLock(childLock);
+    if (childManifest.lockDigest !== childLockDigest || childLockDigest !== child.lockDigest) fail('archive_invalid', `child ${child.pickId} lock identity does not match the parent manifest`);
+    if (childManifestDigest !== child.manifestDigest || childManifest.bundleId !== child.bundleId || childManifest.compositionId !== child.compositionId) fail('archive_invalid', `child ${child.pickId} bundle identity does not match the parent manifest`);
+    const childBase = archiveBaseFromManifestName(childManifestName, childManifest);
+    for (const file of childManifest.files) {
+      const childPath = childBase ? `${childBase}/${file.path}` : file.path;
+      const entry = entries.find((candidate) => candidate.name === childPath);
+      if (!entry || entry.bytes.length !== file.size || digestBytes(entry.bytes) !== file.sha256) fail('archive_invalid', `child ${child.pickId} file does not match its manifest ${file.path}`);
+    }
+    const entrypoint = childManifest.entrypoints.find((candidate) => candidate.name === child.entrypoint);
+    if (!entrypoint) fail('archive_invalid', `child ${child.pickId} has no entrypoint ${child.entrypoint}`);
+    const entrypointPath = childBase ? `${childBase}/${entrypoint.path}` : entrypoint.path;
+    if (!entries.some((entry) => entry.name === entrypointPath)) fail('archive_invalid', `child ${child.pickId} entrypoint is missing from archive ${entrypointPath}`);
+  }
   return { manifest, lock, manifestEntry, lockEntry, rootDirectory, manifestDigest, lockDigest };
+}
+
+function archiveBaseFromManifestName(manifestName, manifest) {
+  const directory = manifestName === 'manifest.json' ? [] : manifestName.slice(0, -'/manifest.json'.length).split('/');
+  const lockRecords = manifest.files.filter((file) => file.path === 'lock.json' || file.path.endsWith('/lock.json'));
+  const lockRecord = lockRecords
+    .map((file) => ({ file, directory: file.path === 'lock.json' ? [] : file.path.slice(0, -'/lock.json'.length).split('/') }))
+    .filter((candidate) => candidate.directory.length <= directory.length && candidate.directory.every((part, index) => directory[directory.length - candidate.directory.length + index] === part))
+    .sort((left, right) => right.directory.length - left.directory.length)[0]?.file;
+  const depth = lockRecord === undefined ? (directory.length === 0 ? 0 : 1) : lockRecord.path.split('/').length - 1;
+  if (depth > directory.length) fail('archive_invalid', `manifest lock path does not fit its archive root: ${manifestName}`);
+  return directory.slice(0, directory.length - depth).join('/');
 }
 
 function extractEntries(entries, into) {
@@ -592,8 +698,86 @@ export function verifyArchiveFile({ archivePath, into, expectedBundleDigest, exp
   const destination = path.resolve(into);
   if (existsSync(destination) && (!statSync(destination).isDirectory() || readdirSync(destination).length !== 0)) fail('archive_invalid', `extraction folder is not empty: ${destination}`);
   extractEntries(entries, destination);
-  const proof = validateVerifiedBundle({ form: verifiedBundleForm, bundleId: checked.manifest.bundleId, bundleDigest: digestBytes(bytes), lockDigest: checked.lockDigest, manifestDigest: checked.manifestDigest, entrypoints: checked.manifest.entrypoints });
+  const proof = validateVerifiedBundle({ form: verifiedBundleForm, bundleId: checked.manifest.bundleId, bundleDigest: digestBytes(bytes), lockDigest: checked.lockDigest, manifestDigest: checked.manifestDigest, entrypoints: checked.manifest.entrypoints, ...(checked.manifest.children ? { children: checked.manifest.children } : {}) });
   return { proof, manifest: checked.manifest, lock: checked.lock, archivePath: archive, into: destination, bytes: bytes.length };
+}
+
+function materializedManifest(root, manifestPath, label) {
+  const manifestBytes = readFileSync(manifestPath);
+  const manifest = validateBundleManifest(parseJson(manifestBytes.toString('utf8'), `${label} manifest`));
+  const lockPath = path.join(path.dirname(manifestPath), 'lock.json');
+  const lock = validateLock(parseJson(readFileSync(lockPath, 'utf8'), `${label} lock`));
+  const lockDigest = digestLock(lock);
+  if (manifest.lockDigest !== lockDigest) fail('archive_invalid', `${label} manifest lockDigest does not match lock.json`);
+  const relativeManifest = slash(path.relative(root, manifestPath));
+  const archiveBaseRelative = archiveBaseFromManifestName(relativeManifest, manifest);
+  const archiveBase = archiveBaseRelative === '' ? root : path.join(root, ...archiveBaseRelative.split('/'));
+  for (const file of manifest.files) {
+    const candidate = path.resolve(archiveBase, ...file.path.split('/'));
+    const relative = path.relative(root, candidate);
+    if (relative === '' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) fail('archive_path_invalid', `${label} file escapes the materialized bundle: ${file.path}`);
+    const bytes = readFileSync(candidate);
+    if (bytes.length !== file.size || digestBytes(bytes) !== file.sha256) fail('archive_invalid', `${label} file does not match its manifest ${file.path}`);
+  }
+  return { manifest, lock, manifestBytes, manifestDigest: digestBytes(manifestBytes), lockDigest, archiveBase };
+}
+
+function findMaterializedRoot(root) {
+  const found = [];
+  const visit = (directory) => {
+    for (const name of readdirSync(directory)) {
+      const candidate = path.join(directory, name);
+      const item = lstatSync(candidate);
+      if (item.isSymbolicLink()) fail('archive_path_invalid', `materialized bundle contains a symbolic link: ${candidate}`);
+      if (item.isDirectory()) visit(candidate);
+      else if (item.isFile() && name === 'manifest.json' && existsSync(path.join(directory, 'lock.json'))) found.push(candidate);
+    }
+  };
+  visit(root);
+  if (found.length === 0) fail('archive_invalid', 'materialized bundle has no manifest.json beside lock.json');
+  found.sort((left, right) => path.relative(root, left).split(path.sep).length - path.relative(root, right).split(path.sep).length);
+  return found[0];
+}
+
+/** Verifies an already extracted bundle and resolves a direct or nested child entrypoint. */
+export function verifyMaterializedBundle({ root, request, bundleDigest } = {}) {
+  if (typeof root !== 'string' || !path.isAbsolute(root) || !existsSync(root) || !statSync(root).isDirectory()) fail('archive_invalid', 'materialized bundle root must be an absolute directory');
+  const extractionRoot = path.resolve(root);
+  let manifestPath = findMaterializedRoot(extractionRoot);
+  let checked = materializedManifest(extractionRoot, manifestPath, 'root bundle');
+  let identity = {
+    bundleId: checked.manifest.bundleId,
+    bundleDigest: bundleDigest ?? fail('bundle_digest_missing', 'materialized root verification requires the sealed bundle digest'),
+    lockDigest: checked.lockDigest,
+    manifestDigest: checked.manifestDigest,
+  };
+  let entrypoints = checked.manifest.entrypoints;
+  const childPath = request?.child;
+  let resolvedBundleDigest = bundleDigest;
+  if (childPath !== undefined) {
+    if (typeof childPath !== 'string' || childPath.trim() === '' || childPath.includes('\\') || childPath.split('/').some((part) => part === '' || part === '.' || part === '..')) fail('child_path_invalid', 'child must be a slash-separated child pick path');
+    let current = checked;
+    for (const segment of childPath.split('/')) {
+      const child = (current.manifest.children ?? []).find((candidate) => candidate.pickId === segment);
+      if (!child) fail('child_missing', `materialized bundle has no child ${segment}`);
+      resolvedBundleDigest = child.bundleDigest;
+      manifestPath = path.resolve(current.archiveBase, ...child.root.split('/'), 'manifest.json');
+      current = materializedManifest(extractionRoot, manifestPath, `child ${segment}`);
+      if (current.manifest.compositionId !== child.compositionId || current.manifest.bundleId !== child.bundleId || current.manifestDigest !== child.manifestDigest || current.lockDigest !== child.lockDigest) fail('child_identity_mismatch', `materialized child ${segment} identity does not match its parent declaration`);
+    }
+    checked = current;
+    identity = { bundleId: checked.manifest.bundleId, bundleDigest: resolvedBundleDigest ?? fail('bundle_digest_missing', 'materialized child verification has no sealed bundle digest'), lockDigest: checked.lockDigest, manifestDigest: checked.manifestDigest };
+    entrypoints = checked.manifest.entrypoints;
+  }
+  const resolvedEntrypoints = entrypoints.map((entrypoint) => {
+    const archiveBase = checked.archiveBase;
+    const absolute = path.resolve(archiveBase, ...entrypoint.path.split('/'));
+    const relative = path.relative(extractionRoot, absolute);
+    if (relative === '' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) fail('archive_path_invalid', `entrypoint escapes the materialized bundle: ${entrypoint.path}`);
+    if (!existsSync(absolute) || !statSync(absolute).isFile()) fail('archive_invalid', `entrypoint is missing from the materialized bundle: ${entrypoint.path}`);
+    return { ...entrypoint, path: slash(relative) };
+  });
+  return validateVerifiedBundle({ form: verifiedBundleForm, ...identity, entrypoints: resolvedEntrypoints, ...(checked.manifest.children ? { children: checked.manifest.children } : {}) });
 }
 
 function archiveOutputPath(request, outDirectory) {
@@ -624,7 +808,8 @@ function failedBundleResult(request, requestDigest, lockDigest, startedAt, error
     components: request.lock.picks.map((pick) => ({
       pickId: pick.id,
       role: pick.role,
-      source: { ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}) },
+      source: { ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.digest ? { artifactDigest: pick.source.digest } : {}) },
+      ...(pick.child ? { child: pick.child } : {}),
       status: 'failed',
       outputs: [],
     })),
@@ -660,8 +845,17 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
     const pickedOutputEvidence = new Map();
     const pickedRoots = new Map();
     const entrypoints = [];
+    const children = [];
     for (const pick of request.lock.picks) {
       const root = roots.get(pick.id);
+      if (pick.source.type === 'artifact') {
+        const nested = artifactFiles(root, pick, rootDirectory);
+        pickedFiles.set(pick.id, nested.files.sort((left, right) => compareUtf16(left.name, right.name)));
+        pickedRoots.set(pick.id, [nested.child.root]);
+        children.push(nested.child);
+        entrypoints.push(...nested.entrypoints);
+        continue;
+      }
       if (pick.source.subdirectory !== undefined) fail('not-available-yet', `Git subdirectory picks are not materialized yet: ${pick.id}`);
       const actualCommit = gitHead(root);
       if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
@@ -708,12 +902,12 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
       ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), kind: 'metadata' }] : []),
       ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), component: file.component, kind: file.kind })),
     ].sort((left, right) => compareUtf16(left.path, right.path));
-    const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
+    const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.source.digest ? { artifactDigest: pick.source.digest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
     const runtimeLimitations = request.output.mode === 'source'
       ? ['source-only bundle', 'dependencies are not installed', 'tests are not run']
       : ['runtime files are selected from declared output paths', 'runtime consumers must execute with network disabled', `runtime platform is ${buildFacts.facts.os}/${buildFacts.facts.architecture} with node ${buildFacts.facts.node}`];
     if (request.output.mode === 'runtime-and-source') runtimeLimitations.push('source files are included alongside runtime files');
-    const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), reproducibility: { deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: true, limitations: runtimeLimitations } });
+    const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), ...(children.length > 0 ? { children: children.sort((left, right) => compareUtf16(left.pickId, right.pickId)) } : {}), reproducibility: { deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: true, limitations: runtimeLimitations } });
     const manifestBytes = bytesOf(manifest);
     const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
     const zipBytes = writeZip([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0);

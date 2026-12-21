@@ -76,7 +76,10 @@ materializer cannot impose an operating-system firewall on a later consumer, so
 the consumer remains responsible for enforcing that boundary. The runtime
 archive and result record this platform binding and the selected output roots.
 
-Artifact picks, lock inputs, Git subdirectory selections, and source-only declaration exemptions
+Composition artifact picks are materialized as nested bundles. The child archive
+is verified against the lock's child identity, copied under the parent component,
+and exposed through the manifest's `children` record and entrypoint aliases.
+Lock inputs, Git subdirectory selections, and source-only declaration exemptions
 remain refused explicitly until their contract meaning is implemented. A refusal
 is written as a failed bundle result and no archive is published.
 
