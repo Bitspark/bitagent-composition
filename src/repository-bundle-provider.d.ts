@@ -1,0 +1,78 @@
+import type { BundleFact, LogicalPack, MaterializedPack, SlotMap } from './phase1.d.ts';
+import type { DataPackContext, DataPackKind } from './index.d.ts';
+
+export const repositoryBundleKind: 'bitspark.repository.bundle/1';
+export const repositoryArtifactKind: 'bitspark.artifact.ref/1';
+export const repositoryManifestKind: 'bitspark.repository.manifest/1';
+export const repositoryComponentKind: 'bitspark.repository.component/1';
+
+export interface RepositoryArtifactReference extends MaterializedPack {
+  readonly kind: typeof repositoryArtifactKind;
+}
+export type RepositoryAwaitable<T> = T | PromiseLike<T>;
+export interface RepositoryFileEntry { readonly path: string; readonly bytes: Uint8Array; readonly executable?: boolean; readonly type?: 'file' | 'symlink'; readonly target?: string }
+export interface RepositoryGitCapability {
+  worktreeRoot(root: string): RepositoryAwaitable<string>;
+  head(root: string): RepositoryAwaitable<string>;
+  trackedFiles(root: string, options?: { readonly subdirectory?: string }): RepositoryAwaitable<readonly RepositoryFileEntry[]>;
+  hasDirtyWorktree(root: string): RepositoryAwaitable<boolean>;
+  treeDigest?(root: string, options?: { readonly subdirectory?: string }): RepositoryAwaitable<string>;
+}
+export interface RepositoryWorkspace { readonly path: string; cleanup(): RepositoryAwaitable<void> }
+export interface RepositoryWorkspaceCapability { create(options?: { readonly sourceRoot?: string; readonly signal?: AbortSignal }): RepositoryAwaitable<RepositoryWorkspace> }
+export interface RepositoryCommandResult { readonly exitCode: number | null; readonly signal?: string; readonly stdout: Uint8Array; readonly stderr: Uint8Array; readonly durationMs?: number }
+export interface RepositoryCommandCapability {
+  run(command: readonly string[], options: { readonly cwd: string; readonly env?: Readonly<Record<string, string | undefined>>; readonly signal?: AbortSignal; readonly timeoutMs?: number }): Promise<RepositoryCommandResult>;
+}
+export interface RepositoryArchiveWriteResult { readonly artifact: RepositoryArtifactReference }
+export interface RepositoryArchiveCapability {
+  write(entries: readonly RepositoryFileEntry[], options?: { readonly sourceDateEpoch?: number; readonly signal?: AbortSignal }): Promise<RepositoryArchiveWriteResult>;
+  read(artifact: RepositoryArtifactReference, options?: { readonly signal?: AbortSignal }): Promise<Uint8Array>;
+  verify(artifact: RepositoryArtifactReference, options?: { readonly signal?: AbortSignal }): Promise<void>;
+}
+export interface RepositoryArtifactCapability {
+  put(bytes: Uint8Array, metadata?: { readonly uri?: string; readonly mediaType?: string; readonly manifestDigest?: string }): Promise<RepositoryArtifactReference>;
+  resolve(artifact: RepositoryArtifactReference, options?: { readonly signal?: AbortSignal }): Promise<Uint8Array>;
+}
+export interface RepositoryBundleServices {
+  readonly git: RepositoryGitCapability;
+  readonly workspaces: RepositoryWorkspaceCapability;
+  readonly commands: RepositoryCommandCapability;
+  readonly archives: RepositoryArchiveCapability;
+  readonly artifacts: RepositoryArtifactCapability;
+}
+export interface RepositoryBundleComposeInput {
+  readonly node: LogicalPack;
+  readonly output?: unknown;
+  readonly context: DataPackContext<unknown>;
+  readonly meta?: unknown;
+}
+export interface RepositoryBundleDecomposeInput {
+  readonly node: MaterializedPack;
+  readonly archive?: RepositoryArtifactReference;
+  readonly input?: unknown;
+  readonly context: DataPackContext<unknown>;
+  readonly meta?: unknown;
+}
+export interface RepositoryBundleComposeResult {
+  readonly facts: readonly BundleFact[];
+  readonly manifest?: MaterializedPack;
+  readonly archive?: RepositoryArtifactReference;
+  readonly components?: readonly MaterializedPack[];
+}
+export interface RepositoryBundleDecomposeResult {
+  readonly facts: readonly BundleFact[];
+  readonly slots: SlotMap<LogicalPack>;
+}
+export interface RepositoryBundleProvider {
+  compose(input: RepositoryBundleComposeInput & { readonly services?: RepositoryBundleServices }): RepositoryBundleComposeResult | Promise<RepositoryBundleComposeResult>;
+  decompose(input: RepositoryBundleDecomposeInput & { readonly services?: RepositoryBundleServices }): RepositoryBundleDecomposeResult | Promise<RepositoryBundleDecomposeResult>;
+}
+export interface RepositoryBundleImplementation {
+  compose(input: RepositoryBundleComposeInput & { readonly services: RepositoryBundleServices }): RepositoryBundleComposeResult | Promise<RepositoryBundleComposeResult>;
+  decompose(input: RepositoryBundleDecomposeInput & { readonly services: RepositoryBundleServices }): RepositoryBundleDecomposeResult | Promise<RepositoryBundleDecomposeResult>;
+}
+export function artifactReference(input: { uri: string; digest: string; size: number; mediaType?: string; manifestDigest?: string }): RepositoryArtifactReference;
+export function createRepositoryBundleCodec(provider: RepositoryBundleProvider): DataPackKind;
+export function createRepositoryBundleProvider(services: RepositoryBundleServices, implementation: RepositoryBundleImplementation): RepositoryBundleProvider & { readonly services: RepositoryBundleServices };
+export const repositoryBundleContract: unknown;

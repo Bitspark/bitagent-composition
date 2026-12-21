@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  artifactReference,
+  createRepositoryBundleCodec,
+  createRepositoryBundleProvider,
+  repositoryArtifactKind,
+  repositoryBundleKind,
+  repositoryManifestKind,
+} from '../src/repository-bundle-provider.mjs';
+
+const pack = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
+
+test('repository provider codec returns a recursive materialized pack with an artifact reference', async () => {
+  const services = { git: {}, workspaces: {}, commands: {}, archives: {}, artifacts: {} };
+  const provider = createRepositoryBundleProvider(services, {
+    async compose({ node, services: received, meta }) {
+      assert.equal(received, services);
+      assert.equal(meta.operation, 'compose');
+      return {
+        facts: [['status', 'succeeded']],
+        manifest: pack(repositoryManifestKind, [['digest', 'sha256:manifest']]),
+        archive: artifactReference({ uri: 'file:///bundle.zip', digest: 'sha256:archive', size: 12, manifestDigest: 'sha256:manifest' }),
+        components: [pack('bitspark.repository.component/1', [['id', 'compiler']])],
+      };
+    },
+    async decompose() {
+      return { facts: [['status', 'logical']], slots: {} };
+    },
+  });
+  const codec = createRepositoryBundleCodec(provider);
+  const logical = pack(repositoryBundleKind, [['compositionId', 'example']], { lock: [pack('bitspark.lock/1')], picks: [pack('bitspark.pick/1', [['id', 'compiler']])] });
+  const materialized = await codec.compose(logical, { context: () => ({}) }, { operation: 'compose', path: ['root'], signal: new AbortController().signal });
+  assert.equal(materialized.kind, repositoryBundleKind);
+  assert.deepEqual(materialized.facts, [['status', 'succeeded']]);
+  assert.equal(materialized.slots.archive[0].kind, repositoryArtifactKind);
+  assert.equal(materialized.slots.manifest[0].kind, repositoryManifestKind);
+  assert.equal(materialized.slots.components[0].facts[0][1], 'compiler');
+});
+
+test('repository provider adapter keeps capabilities replaceable and extracts archive references on decompose', async () => {
+  const services = { git: { id: 'git' }, workspaces: { id: 'workspace' }, commands: { id: 'commands' }, archives: { id: 'archives' }, artifacts: { id: 'artifacts' } };
+  let seen;
+  const provider = createRepositoryBundleProvider(services, {
+    compose: async () => ({ facts: [], archive: artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 }), manifest: pack(repositoryManifestKind) }),
+    decompose: async (input) => { seen = input; return { facts: [['recovered', true]], slots: {} }; },
+  });
+  const codec = createRepositoryBundleCodec(provider);
+  const archive = artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 });
+  const result = await codec.decompose(pack(repositoryBundleKind, [], { archive: [archive] }), { context: () => ({}) }, { operation: 'decompose', path: ['archive'], signal: new AbortController().signal });
+  assert.equal(seen.archive.kind, repositoryArtifactKind);
+  assert.equal(seen.meta.operation, 'decompose');
+  assert.deepEqual(result.facts, [['recovered', true]]);
+});
+
+test('artifact references validate their transport identity', () => {
+  assert.throws(() => artifactReference({ uri: '', digest: 'sha256:a', size: 1 }), /uri/);
+  assert.throws(() => artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: -1 }), /size/);
+  const ref = artifactReference({ uri: 'memory://a', digest: 'sha256:a', size: 0 });
+  assert.equal(ref.kind, repositoryArtifactKind);
+  assert.deepEqual(ref.slots, {});
+});
