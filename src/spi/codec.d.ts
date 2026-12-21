@@ -1,0 +1,33 @@
+import type { BundleFact, DataPackContract, LogicalPack, MaterializedPack, SlotMap } from '../data/model.js';
+import type { Awaitable } from './types.js';
+import type { ContextScope } from './scope.js';
+
+export interface ComposeNode {
+  readonly kind: string;
+  readonly facts: readonly BundleFact[];
+  readonly slots: SlotMap<MaterializedPack>;
+}
+
+export interface DecomposeNode {
+  readonly kind: string;
+  readonly facts: readonly BundleFact[];
+  readonly slots: SlotMap<LogicalPack>;
+}
+
+export interface NodeMetadata {
+  readonly operation: 'compose' | 'decompose';
+  readonly path: readonly (string | number)[];
+  readonly signal: AbortSignal;
+}
+
+export interface DataPackCodec<CCompose = unknown, CDecompose = unknown> {
+  createComposeContext(scope: ContextScope, meta: NodeMetadata): CCompose;
+  compose(node: ComposeNode, context: CCompose, meta: NodeMetadata): Awaitable<MaterializedPack>;
+  createDecomposeContext(scope: ContextScope, meta: NodeMetadata): CDecompose;
+  decompose(node: DecomposeNode, context: CDecompose, meta: NodeMetadata): Awaitable<LogicalPack>;
+}
+
+export interface DataPackRegistration<CCompose = unknown, CDecompose = unknown> {
+  readonly codec: DataPackCodec<CCompose, CDecompose>;
+  readonly contract: DataPackContract;
+}

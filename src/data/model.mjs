@@ -252,7 +252,7 @@ function normalizeSlotName(value, normalizer, path) {
 
 function normalizeIdentityValue(value, normalizer, path) {
   if (typeof value !== 'string' && typeof value !== 'number') fail('schema_invalid', 'identity fact must be a string or number', path);
-  let result = String(value);
+  let result = String(value).normalize('NFC');
   if (normalizer === 'path') {
     result = result.replaceAll('\\', '/');
     while (result.startsWith('./')) result = result.slice(2);

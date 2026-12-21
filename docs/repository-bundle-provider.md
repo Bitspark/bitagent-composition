@@ -1,6 +1,6 @@
 # Repository bundle provider
 
-`repository-bundle-provider.mjs` defines a capability boundary for repository
+`src/codecs/repository-bundle-provider.mjs` defines a capability boundary for repository
 bundles. The generic registry still owns recursive traversal, recipe identity,
 operation lifetime, and the session directory. A repository implementation owns
 the meaning of its facts and the policy for obtaining source files, producing an

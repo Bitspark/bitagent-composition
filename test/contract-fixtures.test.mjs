@@ -20,7 +20,7 @@ import {
   validateRepositoryTargets,
   validateVerifiedBundle,
   targetRequirementsSatisfied,
-} from '../src/phase1.mjs';
+} from '../src/data/model.mjs';
 
 const fixtureRoot = path.dirname(path.dirname(fileURLToPath(import.meta.resolve('@bitspark/bitagent-composition-interface/fixtures/valid/valid-lock.json'))));
 const read = (file) => readFileSync(path.join(fixtureRoot, file), 'utf8');

@@ -16,8 +16,8 @@ import {
   validateBundleRequest,
   validateBundleResult,
   validateLock,
-} from '../src/phase1.mjs';
-import { composeBundle, verifyArchiveFile } from '../src/materialize.mjs';
+} from '../src/data/model.mjs';
+import { composeBundle, verifyArchiveFile } from '../src/providers/repository-composition.mjs';
 
 const EXIT = Object.freeze({
   ok: 0,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import process from 'node:process';
-import { runCommand, CommandRunnerError } from '../src/command-runner.mjs';
+import { runCommand, CommandRunnerError } from '../src/providers/command-runner.mjs';
 
 const node = (script) => [process.execPath, '-e', script];
 

@@ -10,9 +10,9 @@ import {
   repositoryLockKind,
   repositoryManifestKind,
   repositoryPickKind,
-} from '../src/repository-bundle-provider.mjs';
-import { validateDataPackContract } from '../src/phase1.mjs';
-import { BundleRegistry } from '../src/registry.mjs';
+} from '../src/codecs/repository-bundle-provider.mjs';
+import { validateDataPackContract } from '../src/data/model.mjs';
+import { BundleRegistry } from '../src/providers/bundle-registry.mjs';
 
 const pack = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
 const services = () => ({

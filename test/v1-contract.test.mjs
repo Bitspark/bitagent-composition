@@ -48,6 +48,20 @@ test('v1 canonicalization normalizes facts, slot names, and omitted optional por
   });
 });
 
+test('v1 identity normalization uses Unicode NFC before ordering and hashing', () => {
+  const decomposed = 'e\u0301';
+  const composed = '\u00e9';
+  const contract = {
+    form: 'bitspark.bundle-kind-contract/1',
+    kind: 'v1.unicode/1',
+    logical: { ports: { items: { min: 0, max: 'many', ordering: 'set', identity: { kind: 'fact', name: 'id', normalize: 'string' } } }, unknownPorts: 'reject' },
+    materialized: { ports: {}, unknownPorts: 'reject' },
+  };
+  const left = canonicalizeBundleDeclaration({ kind: 'v1.unicode/1', facts: [], slots: { items: [{ kind: 'v1.item/1', facts: [['id', decomposed]], slots: {} }] } }, contract);
+  const right = canonicalizeBundleDeclaration({ kind: 'v1.unicode/1', facts: [], slots: { items: [{ kind: 'v1.item/1', facts: [['id', composed]], slots: {} }] } }, contract);
+  assert.deepEqual(left, right);
+});
+
 test('v1 hashing follows per-port order semantics and rejects duplicate set identities', () => {
   const pluginA = declaration('v1.plugin/1', [['id', 'a']]);
   const pluginB = declaration('v1.plugin/1', [['id', 'b']]);

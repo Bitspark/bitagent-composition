@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { composeBundle } from '../src/materialize.mjs';
-import { createBundleRequest, createLock, digestLock, validateLock } from '../src/phase1.mjs';
+import { composeBundle } from '../src/providers/repository-composition.mjs';
+import { createBundleRequest, createLock, digestLock, validateLock } from '../src/data/model.mjs';
 
 const commit = '0123456789abcdef0123456789abcdef01234567';
 

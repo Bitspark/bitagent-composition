@@ -1,5 +1,7 @@
-import type { BundleFact, DataPackContract, LogicalPack, MaterializedPack, SlotMap } from './phase1.d.ts';
-import type { BundleNodeMetadata, BundleOperationScope, CapabilityToken, DataPackContext, DataPackKind } from './index.d.ts';
+import type { BundleFact, DataPackContract, LogicalPack, MaterializedPack, SlotMap } from '../data/model.js';
+import type { BundleNodeMetadata, BundleOperationScope, CapabilityToken, DataPackContext, DataPackKind } from '../index.js';
+import type { ComposeNode, DataPackCodec, DecomposeNode, NodeMetadata } from '../spi/codec.js';
+import type { ContextScope } from '../spi/scope.js';
 
 export const repositoryBundleKind: 'bitspark.repository.bundle/1';
 export const repositoryLockKind: 'bitspark.lock/1';
@@ -46,24 +48,26 @@ export interface RepositoryBundleServices {
 /** Resolves capabilities inside the current registry operation. The context
  * exposes the operation's cached acquire/defer surface, so providers never
  * need global service state. */
-export interface RepositoryBundleOperationContext extends DataPackContext<unknown> {
+export interface RepositoryBundleOperationContext extends ContextScope {
+  readonly context?: () => unknown;
+  readonly newContext?: (segment: string) => RepositoryBundleOperationContext;
   readonly signal: AbortSignal;
   acquire<T>(capability: CapabilityToken<T>): T;
   defer(cleanup: (outcome: 'success' | 'failure', error?: unknown) => void | Promise<void>): void;
 }
-export type RepositoryBundleServiceFactory = (context: RepositoryBundleOperationContext, meta?: BundleNodeMetadata) => RepositoryBundleServices | Promise<RepositoryBundleServices>;
+export type RepositoryBundleServiceFactory = (context: RepositoryBundleOperationContext, meta?: NodeMetadata) => RepositoryBundleServices | Promise<RepositoryBundleServices>;
 export interface RepositoryBundleComposeInput {
-  readonly node: LogicalPack;
+  readonly node: ComposeNode;
   readonly output?: unknown;
-  readonly context: DataPackContext<unknown>;
-  readonly meta?: unknown;
+  readonly context: RepositoryBundleOperationContext;
+  readonly meta?: NodeMetadata;
 }
 export interface RepositoryBundleDecomposeInput {
-  readonly node: MaterializedPack;
+  readonly node: DecomposeNode;
   readonly archive: RepositoryArtifactReference;
   readonly input?: unknown;
-  readonly context: DataPackContext<unknown>;
-  readonly meta?: unknown;
+  readonly context: RepositoryBundleOperationContext;
+  readonly meta?: NodeMetadata;
 }
 export interface RepositoryBundleComposeResult {
   readonly facts: readonly BundleFact[];
@@ -79,11 +83,12 @@ export interface RepositoryBundleProvider {
   compose(input: RepositoryBundleComposeInput & { readonly services?: RepositoryBundleServices }): RepositoryBundleComposeResult | Promise<RepositoryBundleComposeResult>;
   decompose(input: RepositoryBundleDecomposeInput & { readonly services?: RepositoryBundleServices }): RepositoryBundleDecomposeResult | Promise<RepositoryBundleDecomposeResult>;
 }
+export type RepositoryBundleCodec = DataPackCodec<unknown, unknown> & DataPackKind<unknown, unknown>;
 export interface RepositoryBundleImplementation {
   compose(input: RepositoryBundleComposeInput & { readonly services: RepositoryBundleServices }): RepositoryBundleComposeResult | Promise<RepositoryBundleComposeResult>;
   decompose(input: RepositoryBundleDecomposeInput & { readonly services: RepositoryBundleServices }): RepositoryBundleDecomposeResult | Promise<RepositoryBundleDecomposeResult>;
 }
 export function artifactReference(input: { uri: string; digest: string; size: number; mediaType?: string; manifestDigest?: string }): RepositoryArtifactReference;
-export function createRepositoryBundleCodec(provider: RepositoryBundleProvider): DataPackKind;
+export function createRepositoryBundleCodec(provider: RepositoryBundleProvider): RepositoryBundleCodec;
 export function createRepositoryBundleProvider(services: RepositoryBundleServices | RepositoryBundleServiceFactory, implementation: RepositoryBundleImplementation): RepositoryBundleProvider & { readonly services?: RepositoryBundleServices };
 export const repositoryBundleContract: DataPackContract & { readonly kind: typeof repositoryBundleKind; readonly materializedSlots: 'transform' };

@@ -22,7 +22,7 @@ import {
   createAuditReport,
   validateRepositoryRole,
   validateRepositoryTargets,
-} from '../src/phase1.mjs';
+} from '../src/data/model.mjs';
 
 const readFixture = (name) => parseJson(readFileSync(contractFixturePath(name), 'utf8'), name);
 

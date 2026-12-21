@@ -35,7 +35,7 @@ node bin/bitagent-bundle.mjs audit --config audit.json
 ```
 
 The declared typecheck runs TypeScript over `src/index.d.ts` and
-`src/phase1.d.ts`, then performs JavaScript syntax checks on the executable
+`src/data/model.d.ts`, then performs JavaScript syntax checks on the executable
 modules. This keeps the public declaration files syntactically and
 structurally valid while the implementation remains JavaScript.
 

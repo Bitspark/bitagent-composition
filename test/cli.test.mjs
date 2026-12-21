@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { contractFixturePath } from './contract-fixtures.mjs';
 import test from 'node:test';
-import { createBundleRequest, createLock, digestBundleRequest, digestLock, parseJson } from '../src/phase1.mjs';
+import { createBundleRequest, createLock, digestBundleRequest, digestLock, parseJson } from '../src/data/model.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'bin', 'bitagent-bundle.mjs');

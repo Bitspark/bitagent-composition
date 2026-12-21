@@ -41,7 +41,7 @@ import {
   validateVerifiedBundle,
   targetRequirementsSatisfied,
   verifiedBundleForm,
-} from './phase1.mjs';
+} from '../data/model.mjs';
 import { runCommand } from './command-runner.mjs';
 
 const ZIP_LOCAL = 0x04034b50;
@@ -204,7 +204,7 @@ function readArchiveBytes(archivePath, maxArchiveBytes) {
   const limits = archiveLimits(maxArchiveBytes === undefined ? {} : { maxArchiveBytes });
   let metadata;
   try { metadata = lstatSync(archive); }
-  catch (error) { fail('archive_path_invalid', `archive cannot be read: ${error?.message ?? String(error)}`); }
+  catch (error) { fail('archive_path_invalid', `archive cannot be read: ${error?.message ?? String(error)}`, { cause: error }); }
   if (metadata.isSymbolicLink() || !metadata.isFile()) fail('archive_path_invalid', 'archive path must be a regular file');
   if (metadata.size > limits.maxArchiveBytes) fail('archive_invalid', `archive exceeds ${limits.maxArchiveBytes} bytes`);
   const bytes = readFileSync(archive);
@@ -221,7 +221,7 @@ function readGenericBundleArchive({ archivePath, expectedBundleDigest, expectedR
   if (archiveManifestEntry === undefined) fail('archive_invalid', 'generic bundle archive has no bundle-archive.json');
   let archiveManifest;
   try { archiveManifest = parseJson(archiveManifestEntry.bytes.toString('utf8'), 'bundle-archive.json'); }
-  catch (error) { fail('archive_invalid', `bundle-archive.json is invalid: ${error instanceof Error ? error.message : String(error)}`); }
+  catch (error) { fail('archive_invalid', `bundle-archive.json is invalid: ${error instanceof Error ? error.message : String(error)}`, { cause: error }); }
   if (archiveManifest === null || typeof archiveManifest !== 'object' || Array.isArray(archiveManifest)
     || archiveManifest.form !== genericBundleArchiveForm || archiveManifest.format !== GENERIC_ARCHIVE_FORMAT
     || archiveManifest.root !== 'bundle/' || !SHA256.test(archiveManifest.recipeHash)
@@ -281,7 +281,7 @@ function readGenericBundleArchive({ archivePath, expectedBundleDigest, expectedR
   try {
     declaration = validateBundleDeclaration(parseJson(declarationEntry.bytes.toString('utf8'), 'bundle-declaration.json'));
   } catch (error) {
-    fail('archive_invalid', `bundle-declaration.json is invalid: ${error instanceof Error ? error.message : String(error)}`);
+    fail('archive_invalid', `bundle-declaration.json is invalid: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   if (!Buffer.from(bytesOf(declaration)).equals(declarationEntry.bytes)) fail('archive_invalid', 'bundle-declaration.json is not canonical JSON');
   const recipeHash = digestBundleDeclaration(declaration);
@@ -334,15 +334,18 @@ export async function decomposeBundleArchive({ archivePath, into, registry, veri
 }
 
 export class BundleOperationError extends Error {
-  constructor(code, message, details = undefined) {
-    super(message);
+  constructor(code, message, details = undefined, options = undefined) {
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'BundleOperationError';
     this.code = code;
     if (details !== undefined) this.details = details;
   }
 }
 
-const fail = (code, message, details = undefined) => { throw new BundleOperationError(code, message, details); };
+const fail = (code, message, details = undefined) => {
+  const cause = details !== null && typeof details === 'object' ? details.cause : undefined;
+  throw new BundleOperationError(code, message, details, cause === undefined ? undefined : { cause });
+};
 const digestBytes = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 const bytesOf = (value) => Buffer.from(canonicalJson(value), 'utf8');
 const slash = (value) => value.split(path.sep).join('/').replaceAll('\\', '/');
@@ -370,7 +373,7 @@ function git(root, args, encoding = 'utf8') {
     return execFileSync('git', ['-C', root, ...args], { encoding, maxBuffer: GIT_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
     const message = error?.stderr?.toString?.().trim() || error?.message || String(error);
-    fail('source_invalid', message);
+    fail('source_invalid', message, { cause: error });
   }
 }
 
@@ -404,13 +407,13 @@ function gitBlob(root, relative) {
     return result.stdout;
   } catch (error) {
     const message = error?.stderr?.toString?.().trim() || error?.message || String(error);
-    fail('source_invalid', `cannot read tracked file ${relative}: ${message}`);
+    fail('source_invalid', `cannot read tracked file ${relative}: ${message}`, { cause: error });
   }
 }
 
 function readJsonFile(file) {
   try { return parseJson(readFileSync(file, 'utf8'), file); }
-  catch (error) { if (error instanceof BundleOperationError) throw error; fail('schema_invalid', error instanceof Error ? error.message : String(error)); }
+  catch (error) { if (error instanceof BundleOperationError) throw error; fail('schema_invalid', error instanceof Error ? error.message : String(error), { cause: error }); }
 }
 
 function validateSourceRoots(request, sources) {
@@ -425,7 +428,7 @@ function validateSourceRoots(request, sources) {
     if (!existsSync(source.root) || !statSync(source.root).isDirectory()) fail('source_invalid', `source root is not a directory: ${source.root}`);
     let canonicalRoot;
     try { canonicalRoot = realpathSync(source.root); }
-    catch (error) { fail('source_invalid', `cannot resolve source root ${source.root}: ${error?.message ?? String(error)}`); }
+    catch (error) { fail('source_invalid', `cannot resolve source root ${source.root}: ${error?.message ?? String(error)}`, { cause: error }); }
     const previous = [...canonicalRoots.entries()].find(([, root]) => root === canonicalRoot);
     if (previous !== undefined) fail('source_selection_invalid', `source picks ${previous[0]} and ${source.pickId} resolve to the same canonical directory: ${canonicalRoot}`);
     canonicalRoots.set(source.pickId, canonicalRoot);
@@ -446,7 +449,7 @@ function validateDeclarations(root, pick) {
     } catch (error) {
       const code = error?.code ?? (error instanceof CompositionValidationError ? error.code : 'declaration_invalid');
       const pathDetail = error?.path ? ` at ${error.path}` : '';
-      fail(code, `pick ${pick.id} ${label} is invalid${pathDetail}: ${error?.message ?? String(error)}`, { pickId: pick.id, path: error?.path });
+      fail(code, `pick ${pick.id} ${label} is invalid${pathDetail}: ${error?.message ?? String(error)}`, { pickId: pick.id, path: error?.path, cause: error });
     }
   };
   const role = validate('repository-role.json', roleFile, validateRepositoryRole);
@@ -1071,7 +1074,7 @@ function extractEntries(entries, into) {
       const targetPath = path.posix.normalize(path.posix.join(path.posix.dirname(entry.name), entry.linkTarget));
       if (targetPath === '..' || targetPath.startsWith('../')) fail('archive_path_invalid', `archive symlink escapes extraction folder: ${entry.name}`);
       const targetIsDirectory = isDirectory(targetPath);
-      try { symlinkSync(entry.linkTarget, destination, targetIsDirectory ? 'dir' : 'file'); } catch (error) { fail('archive_path_invalid', `archive symlink could not be created at ${entry.name}: ${error?.message ?? String(error)}`); }
+      try { symlinkSync(entry.linkTarget, destination, targetIsDirectory ? 'dir' : 'file'); } catch (error) { fail('archive_path_invalid', `archive symlink could not be created at ${entry.name}: ${error?.message ?? String(error)}`, { cause: error }); }
     } else {
       writeFileSync(destination, entry.bytes, { flag: 'wx' });
       if (entry.executable) chmodSync(destination, 0o755);

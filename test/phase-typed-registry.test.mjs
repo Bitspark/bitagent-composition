@@ -53,6 +53,29 @@ test('phase contracts validate logical and materialized packs independently', as
   }
 });
 
+test('registry exposes phase-aware canonicalization and hashing through the surface', async () => {
+  const registry = new BundleRegistry();
+  try {
+    registry.register('phase.surface/1', {
+      compose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
+      decompose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
+    }, {
+      form: 'bitspark.bundle-kind-contract/1',
+      kind: 'phase.surface/1',
+      logical: { ports: {}, unknownPorts: 'reject' },
+      materialized: { ports: {}, unknownPorts: 'reject' },
+    });
+    const logical = declaration('phase.surface/1', [['value', 'x']]);
+    const materialized = { kind: 'phase.surface/1', facts: [['value', 'x']], slots: {} };
+    assert.deepEqual(registry.canonicalize(logical, 'logical'), logical);
+    assert.deepEqual(registry.canonicalize(materialized, 'materialized'), materialized);
+    assert.match(registry.hash(logical, 'logical'), /^sha256:[0-9a-f]{64}$/);
+    assert.match(registry.hash(materialized, 'materialized'), /^sha256:[0-9a-f]{64}$/);
+  } finally {
+    registry.close();
+  }
+});
+
 test('identity-free multisets canonicalize by child content while preserving multiplicity', () => {
   const registry = new BundleRegistry();
   registry.register('phase.multiset/1', {

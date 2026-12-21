@@ -108,6 +108,12 @@ function validateServices(services) {
 export function createRepositoryBundleCodec(provider) {
   if (!isRecord(provider) || typeof provider.compose !== 'function' || typeof provider.decompose !== 'function') fail('repository provider must supply compose and decompose');
   return Object.freeze({
+    createComposeContext(context) {
+      return context;
+    },
+    createDecomposeContext(context) {
+      return context;
+    },
     async compose(node, context, meta = undefined) {
       return resultPack(node, await provider.compose({ node, output: contextValue(context), context, meta }));
     },

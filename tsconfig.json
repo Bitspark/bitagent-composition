@@ -7,5 +7,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "files": ["src/index.d.ts", "src/phase1.d.ts"]
+  "files": ["src/index.d.ts", "src/data/model.d.ts"]
 }

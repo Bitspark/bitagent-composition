@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DataPackRegistry, DataPackRegistryError, capability, getFact, requireStringFact } from '../src/index.mjs';
+import * as core from '../src/core.mjs';
+
+const declaration = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
+const contract = (kind, ports = {}) => ({
+  form: 'bitspark.bundle-kind-contract/1',
+  kind,
+  logical: { ports, unknownPorts: 'reject' },
+  materialized: { ports, unknownPorts: 'reject' },
+});
+
+test('core barrel exposes generic traversal without filesystem providers', () => {
+  assert.equal(typeof core.DataPackRegistry, 'function');
+  assert.equal(Object.hasOwn(core, 'BundleRegistry'), false);
+});
+
+test('data fact accessors read tuple facts without introducing runtime handles', () => {
+  const pack = declaration('test.datapack.fact/1', [['name', 'sample'], ['count', 2]]);
+  assert.equal(getFact(pack, 'name'), 'sample');
+  assert.equal(getFact(pack, 'missing'), undefined);
+  assert.equal(requireStringFact(pack, 'name'), 'sample');
+  assert.throws(() => requireStringFact(pack, 'count'), /Fact count must be a string/);
+});
+
+test('DataPackRegistry composes and decomposes recursive packs without filesystem handles', async () => {
+  const registry = new DataPackRegistry();
+  const leafKind = 'test.datapack.leaf/1';
+  const parentKind = 'test.datapack.parent/1';
+  const leafCodec = {
+    createComposeContext: (scope, meta) => ({ scope, meta }),
+    compose: (pack, context, meta) => ({ kind: pack.kind, facts: pack.facts, slots: {} }),
+    createDecomposeContext: (scope, meta) => ({ scope, meta }),
+    decompose: (pack, context, meta) => ({ kind: pack.kind, facts: pack.facts, slots: {} }),
+  };
+  registry.register(leafKind, leafCodec, contract(leafKind));
+  registry.register(parentKind, {
+    createComposeContext: (scope, meta) => ({ scope, meta }),
+    compose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: pack.slots }),
+    createDecomposeContext: (scope, meta) => ({ scope, meta }),
+    decompose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: pack.slots }),
+  }, contract(parentKind, {
+    children: { min: 1, max: 'many', ordering: 'ordered', expectedKinds: [leafKind] },
+  }));
+
+  const input = declaration(parentKind, [['name', 'root']], {
+    children: [declaration(leafKind, [['name', 'a']]), declaration(leafKind, [['name', 'b']])],
+  });
+  const materialized = await registry.compose(input);
+  assert.deepEqual(materialized.slots.children.map((child) => child.facts), [[['name', 'a']], [['name', 'b']]]);
+  assert.equal(Object.hasOwn(materialized, 'path'), false);
+  const logical = await registry.decompose(materialized);
+  assert.deepEqual(logical, input);
+  registry.close();
+});
+
+test('DataPackRegistry creates per-node contexts and caches concurrent recipes in one operation', async () => {
+  const registry = new DataPackRegistry();
+  const leafKind = 'test.datapack.context-leaf/1';
+  const parentKind = 'test.datapack.context-parent/1';
+  const service = capability('context-service', (scope) => ({ createdAt: scope.path }));
+  let composeCount = 0;
+  const seen = [];
+  const leafCodec = {
+    createComposeContext: (scope, meta) => ({ path: scope.path, service: scope.acquire(service) }),
+    compose: (pack, context, meta) => {
+      composeCount += 1;
+      seen.push({ path: context.path, servicePath: context.service.createdAt, metaPath: meta.path });
+      return { kind: pack.kind, facts: pack.facts, slots: {} };
+    },
+    createDecomposeContext: (scope) => ({ path: scope.path }),
+    decompose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: {} }),
+  };
+  registry.register(leafKind, leafCodec, contract(leafKind));
+  registry.register(parentKind, {
+    createComposeContext: () => undefined,
+    compose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: pack.slots }),
+    createDecomposeContext: () => undefined,
+    decompose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: pack.slots }),
+  }, contract(parentKind, { children: { min: 2, max: 'many', ordering: 'ordered' } }));
+  const leaf = declaration(leafKind, [['name', 'same']]);
+  const input = declaration(parentKind, [], { children: [leaf, leaf] });
+  const [left, right] = await registry.withOperation((scope) => Promise.all([scope.compose(input), scope.compose(input)]));
+  assert.deepEqual(left, right);
+  assert.equal(composeCount, 1);
+  assert.deepEqual(seen, [{ path: ['children', 0], servicePath: [], metaPath: ['children', 0] }]);
+  registry.close();
+});
+
+test('DataPackRegistry rejects an unknown child kind during decompose', async () => {
+  const registry = new DataPackRegistry();
+  const parentKind = 'test.datapack.unknown-parent/1';
+  registry.register(parentKind, {
+    createComposeContext: () => undefined,
+    compose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: pack.slots }),
+    createDecomposeContext: () => undefined,
+    decompose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: pack.slots }),
+  }, contract(parentKind, { children: { min: 1, max: 'many', ordering: 'ordered' } }));
+  await assert.rejects(
+    registry.decompose(declaration(parentKind, [], { children: [declaration('test.datapack.missing/1')] })),
+    (error) => error instanceof DataPackRegistryError && error.code === 'kind_unknown',
+  );
+  registry.close();
+});
+
+test('DataPackRegistry propagates cancellation through node metadata and scope cleanup', async () => {
+  const controller = new AbortController();
+  const registry = new DataPackRegistry();
+  const kind = 'test.datapack.cancel/1';
+  let cleaned = false;
+  registry.register(kind, {
+    createComposeContext: (scope) => {
+      scope.defer(() => { cleaned = true; });
+      return scope;
+    },
+    async compose(pack, context, meta) {
+      assert.equal(meta.signal, context.signal);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { kind: pack.kind, facts: pack.facts, slots: {} };
+    },
+    createDecomposeContext: (scope) => scope,
+    decompose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: {} }),
+  }, contract(kind));
+  const pending = registry.compose(declaration(kind), { signal: controller.signal });
+  setTimeout(() => controller.abort(), 5);
+  await assert.rejects(pending, (error) => error instanceof DataPackRegistryError && error.code === 'operation_cancelled');
+  assert.equal(cleaned, true);
+  registry.close();
+});

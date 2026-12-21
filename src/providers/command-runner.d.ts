@@ -14,7 +14,7 @@ export interface CommandResult {
   readonly command: readonly string[];
   readonly status: CommandStatus;
   readonly exitCode: number | null;
-  readonly signal: NodeJS.Signals | null;
+  readonly signal: string | null;
   readonly stdout: Uint8Array;
   readonly stderr: Uint8Array;
   readonly durationMs: number;

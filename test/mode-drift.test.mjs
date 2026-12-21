@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeBundle } from '../src/materialize.mjs';
-import { createBundleRequest, createLock, digestLock } from '../src/phase1.mjs';
+import { composeBundle } from '../src/providers/repository-composition.mjs';
+import { createBundleRequest, createLock, digestLock } from '../src/data/model.mjs';
 
 function git(root, ...args) {
   return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();

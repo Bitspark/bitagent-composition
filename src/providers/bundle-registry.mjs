@@ -1,8 +1,9 @@
 import { cpSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { canonicalJson, canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateDataPackContract, validateKindSlotSchema } from './phase1.mjs';
-import { createBundleInput } from './input.mjs';
+import { canonicalJson, canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateDataPackContract, validateKindSlotSchema } from '../data/model.mjs';
+import { createBundleInput } from './bundle-input.mjs';
+import { DataPackRegistry } from '../impl/registry.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -171,16 +172,10 @@ function createBundleContext(scope, contextFactory, meta) {
     // providers can acquire scoped services and register cleanup without
     // reaching into registry internals or relying on a global environment.
     signal: scope.signal,
+    path: Object.freeze([...(meta?.path ?? [])]),
     acquire: scope.acquire,
     defer: scope.defer,
   });
-}
-
-async function awaitAll(tasks) {
-  const results = await Promise.allSettled(tasks);
-  const failure = results.find((result) => result.status === 'rejected');
-  if (failure !== undefined) throw failure.reason;
-  return results.map((result) => result.value);
 }
 
 function nodeMetadata(operation, nodePath, signal) {
@@ -262,12 +257,6 @@ function createOperationScope(signal = undefined, capabilityProviders = undefine
   return Object.freeze(scope);
 }
 
-/** Create a stable capability token. Providers are bound per operation. */
-export function capability(name) {
-  if (typeof name !== 'string' || name.trim() === '') fail('capability_invalid', 'capability name must be a non-empty string');
-  return Object.freeze({ id: Symbol(name), name });
-}
-
 function materializedBundle(value, expectedKind, schemaResolver) {
   if (!isRecord(value) || !Object.prototype.hasOwnProperty.call(value, 'kind') || !Object.prototype.hasOwnProperty.call(value, 'facts') || !Object.prototype.hasOwnProperty.call(value, 'slots')) fail('materialization_invalid', 'implementation must return a recursive { kind, facts, slots } materialized pack');
   if (value.kind !== expectedKind) fail('materialization_invalid', `implementation result kind must be ${expectedKind}`);
@@ -305,8 +294,10 @@ export class BundleRegistry {
   #handleForMaterialized = new WeakMap();
   #scopeFactory;
   #capabilityProviders;
+  #dataRegistry;
 
   constructor({ sessionDirectory = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityProviders = undefined } = {}) {
+    this.#dataRegistry = new DataPackRegistry();
     if (sessionDirectory === undefined) {
       this.sessionDirectory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-bundle-session-'));
       this.#ownsSession = true;
@@ -351,17 +342,63 @@ export class BundleRegistry {
     const decomposeContext = isRecord(contextOptions) && typeof contextOptions.decompose === 'function' ? contextOptions.decompose : (scope) => scope.input;
     if (typeof composeContext !== 'function' || typeof decomposeContext !== 'function') fail('context_factory_invalid', `kind ${kind} must supply context factories`);
     if (this.#implementations.has(kind)) fail('kind_duplicate', `bundle kind is already registered: ${kind}`);
+    const dataContract = contract ?? {
+      form: 'bitspark.bundle-kind-contract/1',
+      kind,
+      logical: { ports: {}, unknownPorts: 'allow' },
+      materialized: { ports: {}, unknownPorts: 'allow' },
+      materializedSlots: 'preserve',
+    };
+    try {
+      this.#dataRegistry.register(kind, {
+        createComposeContext: () => undefined,
+        compose: (node) => node,
+        createDecomposeContext: () => undefined,
+        decompose: (node) => node,
+      }, dataContract);
+    } catch (error) {
+      fail(error?.code ?? 'kind_invalid', `kind ${kind} has an invalid data-pack contract: ${error?.message ?? String(error)}`);
+    }
     this.#implementations.set(kind, { implementation, composeContext, decomposeContext, contract });
     return this;
   }
 
   recipeHash(declaration) {
-    return digestBundleDeclaration(this.canonicalize(declaration), (kind) => this.#implementations.get(kind)?.contract);
+    return this.hash(declaration, 'logical');
   }
 
-  canonicalize(declaration) {
+  canonicalize(declaration, phase = 'logical') {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
-    return freezeTree(validateBundleDeclaration(declaration, (kind) => this.#implementations.get(kind)?.contract, 'logical'));
+    if (phase !== 'logical' && phase !== 'materialized') fail('phase_invalid', 'canonicalize phase must be logical or materialized');
+    try {
+      if (this.#allKindsRegistered(declaration)) return this.#dataRegistry.canonicalize(declaration, phase);
+      return freezeTree(validateBundleDeclaration(declaration, (kind) => this.#implementations.get(kind)?.contract, phase));
+    } catch (error) {
+      if (error instanceof BundleRegistryError) throw error;
+      fail(error?.code ?? 'schema_invalid', error?.message ?? String(error), error?.details);
+    }
+  }
+
+  hash(pack, phase = 'logical') {
+    try {
+      if (this.#allKindsRegistered(pack)) return this.#dataRegistry.hash(pack, phase);
+      return digestBundleDeclaration(this.canonicalize(pack, phase), (kind) => this.#implementations.get(kind)?.contract, phase);
+    } catch (error) {
+      if (error instanceof BundleRegistryError) throw error;
+      fail(error?.code ?? 'schema_invalid', error?.message ?? String(error), error?.details);
+    }
+  }
+
+  #allKindsRegistered(pack, active = new Set()) {
+    if (!isRecord(pack) || typeof pack.kind !== 'string' || !isRecord(pack.slots)) return false;
+    if (active.has(pack)) return false;
+    if (!this.#implementations.has(pack.kind)) return false;
+    active.add(pack);
+    try {
+      return Object.values(pack.slots).every((children) => Array.isArray(children) && children.every((child) => this.#allKindsRegistered(child, active)));
+    } finally {
+      active.delete(pack);
+    }
   }
 
   async compose(declaration, options = {}) {
@@ -498,10 +535,17 @@ export class BundleRegistry {
 
   async #build(prepared, ancestors, operation, nodePath) {
     throwIfAborted(operation);
-    // Wait for every sibling before propagating a failure. This gives the
-    // operation scope a complete view of child work before it runs deferred
-    // cleanup, which is essential for cancellable providers and workspaces.
-    const resolved = await awaitAll(Object.entries(prepared.slots).map(async ([slot, children]) => [slot, await awaitAll(children.map((child, index) => this.#compose(child, [...ancestors, { hash: prepared.hash, slot, index }], operation, [...nodePath, slot, index])))]));
+    // Traverse child slots in canonical slot and array order. A shared operation
+    // scope may expose stateful capabilities, so sibling codecs are serialized
+    // unless a domain provider deliberately manages its own parallelism.
+    const resolved = [];
+    for (const [slot, children] of Object.entries(prepared.slots)) {
+      const resolvedChildren = [];
+      for (const [index, child] of children.entries()) {
+        resolvedChildren.push(await this.#compose(child, [...ancestors, { hash: prepared.hash, slot, index }], operation, [...nodePath, slot, index]));
+      }
+      resolved.push([slot, resolvedChildren]);
+    }
     const resolvedSlots = Object.freeze(Object.fromEntries(resolved));
     const slots = Object.freeze(Object.fromEntries(resolved.map(([slot, children]) => [slot, Object.freeze(children.map((child) => this.#toMaterialized(child)))])));
     const outputDirectory = mkdtempSync(path.join(this.#stagingDirectory, `${prepared.hash.slice(7, 19)}-output-`));
@@ -570,6 +614,7 @@ export class BundleRegistry {
     if (this.#closed) return;
     if (this.#inFlight.size > 0 || this.#operations.size > 0) fail('registry_busy', 'cannot close a registry with bundle operations in flight');
     this.#closed = true;
+    this.#dataRegistry.close();
     if (this.#ownsSession) rmSync(this.sessionDirectory, { recursive: true, force: true });
   }
 
@@ -581,3 +626,4 @@ export class BundleRegistry {
 export function createBundleRegistry(options) {
   return new BundleRegistry(options);
 }
+

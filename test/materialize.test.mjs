@@ -4,9 +4,9 @@ import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, wr
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { composeBundle, composeBundleDeclaration, verifyArchiveFile, parseZip, writeZip } from '../src/materialize.mjs';
-import { BundleRegistry } from '../src/registry.mjs';
-import { createBundleRequest, createLock, digestLock, validateBundleResult } from '../src/phase1.mjs';
+import { composeBundle, composeBundleDeclaration, verifyArchiveFile, parseZip, writeZip } from '../src/providers/repository-composition.mjs';
+import { BundleRegistry } from '../src/providers/bundle-registry.mjs';
+import { createBundleRequest, createLock, digestLock, validateBundleResult } from '../src/data/model.mjs';
 
 function git(root, ...args) { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
 function repository(parent, name, role, content) {
@@ -591,7 +591,7 @@ test('compose cleans output when archive reopen fails', async () => {
 });
 
 test('compose contains no network, fetch, clone, or install path', async () => {
-  const source = readFileSync(new URL('../src/materialize.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/providers/repository-composition.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /\b(fetch|clone|install)\s*\(/i);
   assert.doesNotMatch(source, /https?:\/\/|network\s*request/i);
 });

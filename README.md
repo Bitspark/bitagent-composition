@@ -50,6 +50,16 @@ the caller. Provider runtime policy is intentionally not a dependency of this
 package. The old permissive lock and per-case result forms are not accepted as
 the new bundle forms.
 
+The source tree follows the protocol boundaries used by the DataPack reference
+implementation. `src/data` contains wire models and fact accessors. `src/spi`
+contains the codec, registry, scope, capability, and error contracts.
+`src/impl` contains canonical traversal, hashing, and operation scopes.
+`src/codecs` contains reusable kind codecs and `src/providers` contains the
+filesystem registry adapter plus command, input, and repository providers.
+`src/examples` contains registry wiring examples. `src/core.mjs` is the
+data/SPI/implementation barrel, while `src/index.mjs` adds codecs, providers,
+and examples for the package surface.
+
 ## CLI
 
 The pure Phase 1 CLI is `bitagent-bundle`.
@@ -146,15 +156,66 @@ kind, tuple facts, and named ports whose values are ordered child arrays.
 }
 ```
 
-Each registered kind supplies the domain implementation. The registry validates
-and hashes the declaration after canonical normalization, materializes child
-slots first, and then passes recursive materialized packs and a per-kind scoped
-context to its implementation. The
-context is the only side-effect surface. A kind can receive a different
-capability type from every other kind. The registry opens one operation scope
-for each compose or decompose call, closes it after traversal, and runs its
-registered cleanup in either outcome. `withOperation` allows several calls to
-share one explicit scope.
+Each registered kind supplies the domain implementation. The agnostic
+`DataPackRegistry` validates and hashes the declaration after canonical
+normalization, materializes child slots first, and then invokes the codec with
+the recursively materialized node and that kind's context value. The context is
+the only side-effect surface. The registry owns traversal, cycle checks,
+canonical hashes, operation lifetime, and inverse traversal.
+
+```ts
+interface ContextScope {
+  readonly signal: AbortSignal;
+  readonly path: readonly (string | number)[];
+  acquire<T>(capability: Capability<T>): T;
+}
+
+interface ManagedScope extends ContextScope {
+  fork(path: readonly (string | number)[]): ManagedScope;
+  defer(cleanup: () => void | Promise<void>): void;
+  close(): Promise<void>;
+}
+
+interface DataPackCodec<C, D> {
+  createComposeContext(scope: ContextScope, meta: NodeMetadata): C;
+  compose(node: ComposeNode, context: C, meta: NodeMetadata): MaterializedPack | PromiseLike<MaterializedPack>;
+  createDecomposeContext(scope: ContextScope, meta: NodeMetadata): D;
+  decompose(node: DecomposeNode, context: D, meta: NodeMetadata): LogicalPack | PromiseLike<LogicalPack>;
+}
+
+interface RegistryOptions { readonly signal?: AbortSignal; }
+interface DataPackRegistryOptions extends RegistryOptions {
+  readonly scopeFactory?: OperationScopeFactory;
+  readonly operationScopeFactory?: OperationScopeFactory;
+}
+
+interface DataPackRegistrySurface {
+  register<C, D>(kind: string, codec: DataPackCodec<C, D>, contract: DataPackContract): this;
+  canonicalize(pack: LogicalPack | MaterializedPack, phase: 'logical' | 'materialized'): LogicalPack | MaterializedPack;
+  hash(pack: LogicalPack | MaterializedPack, phase: 'logical' | 'materialized'): Sha256;
+  compose(pack: LogicalPack, options?: RegistryOptions): Promise<MaterializedPack>;
+  decompose(pack: MaterializedPack, options?: RegistryOptions): Promise<LogicalPack>;
+  withOperation<T>(work: (scope: OperationScope) => T | PromiseLike<T>, options?: RegistryOptions): Promise<T>;
+  composeInScope(pack: LogicalPack, scope: ManagedScope): Promise<MaterializedPack>;
+  decomposeInScope(pack: MaterializedPack, scope: ManagedScope): Promise<LogicalPack>;
+}
+
+declare const DataPackRegistry: {
+  new(options?: DataPackRegistryOptions): DataPackRegistrySurface;
+};
+```
+
+`DataPackRegistry` invokes `createComposeContext` and `compose` on the way down,
+then `createDecomposeContext` and `decompose` on the way back up. Capability
+factories are supplied through the generic `capability(name, factory)`
+constructor. The operation scope caches each capability value and closes
+registered cleanup callbacks once the whole recursive operation settles.
+
+The package's `BundleRegistry` is a filesystem adapter layered beside this
+agnostic registry. It adds session-local directories, `BundleOutput` and
+`BundleInput` capabilities, archive publication, and symlink-safe adoption.
+Those operational paths are returned only by `BundleRegistry` handles and are
+never part of a logical `DataPack`.
 
 ```ts
 export type SlotMap<P> = Readonly<Record<string, readonly P[]>>;
@@ -170,6 +231,8 @@ export type LogicalPack = {
   readonly facts: readonly BundleFact[];
   readonly slots: SlotMap<LogicalPack>;
 };
+
+### Filesystem adapter types
 
 export type BundleHandle = {
   readonly kind: string;
@@ -202,24 +265,6 @@ export type BundleScope = {
   newContext(segment?: string): BundleScope;
 };
 
-export type DataPackContext<T> = {
-  context(): T;
-  newContext(segment: string): DataPackContext<T>;
-};
-
-export type DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput> = {
-  compose(
-    pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<MaterializedPack> },
-    context: DataPackContext<TCompose>,
-    metadata: BundleNodeMetadata,
-  ): MaterializedPack | Promise<MaterializedPack>;
-  decompose?(
-    pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<LogicalPack> },
-    context: DataPackContext<TDecompose>,
-    metadata: BundleNodeMetadata,
-  ): LogicalPack | Promise<LogicalPack>;
-};
-
 const registry = new BundleRegistry();
 registerBasicComposers(registry);
 registerBundleAssembly(registry);
@@ -230,9 +275,8 @@ const result = await registry.compose(declaration);
 The declaration passed to `compose` remains the path-free `{ kind, facts,
 slots }` contract. `MaterializedPack` is the recursive serializable result.
 `BundleHandle` is the registry-owned runtime result with a session-local root
-path. That path is excluded from recipe hashes. Providers receive materialized
-child packs and use the scoped capability returned by `context()` for child
-operations.
+path. That path is excluded from recipe hashes. Filesystem providers receive
+materialized child packs and use the scoped `BundleScope` for child operations.
 
 The shipped context-only kinds are `bitspark.bundle.file/1` for declarative
 text or base64 files, `bitspark.bundle.directory/1` for composing child slots,
@@ -268,14 +312,14 @@ validates paths and rejects symbolic links. `decomposeBundleAssembly` reads the
 assembly manifest and returns its materialized child inputs. It does not infer
 child declaration kinds because the assembly manifest does not record them.
 
-The registry is the symmetric codec entry point. `registry.compose(declaration)`
-materializes a declaration and returns a `BundleHandle`. `registry.decompose(handle)`
+The filesystem adapter is the operational entry point. `BundleRegistry.compose(declaration)`
+materializes a declaration and returns a `BundleHandle`. `BundleRegistry.decompose(handle)`
 recursively reads that handle, invokes each registered kind's `decompose` method,
 and returns a path-free logical pack. A kind that supports the inverse operation
 must register a `decompose(pack, context, metadata)` implementation. One-way
 kinds may omit it and the registry reports `implementation_invalid` if callers
 try to decompose one.
-`registry.decomposePack(pack)` performs the same inverse traversal when the
+`BundleRegistry.decomposePack(pack)` performs the same inverse traversal when the
 caller has a path-free materialized pack. `BundleHandle.materialized` preserves
 the complete returned materialized pack when a kind intentionally transforms its
 child slots.
@@ -289,19 +333,32 @@ not invoke a kind's `decompose` method. Use `registry.decompose` for the true
 recursive inverse, and treat archive extraction as an I/O operation rather than
 logical decomposition.
 
-Failures are `BundleOperationError` or `BundleRegistryError` values with a stable
+Generic failures are `DataPackError` values. Filesystem failures are
+`BundleOperationError` or `BundleRegistryError` values with a stable
 `code` and structured `details`. Recursive registry failures include an
 `operation` (`compose` or `decompose`), a node `path` made from slot names and
 indexes, and the original `cause` when one exists. Archive failures use the same
 shape with archive entry paths where applicable.
 
-The registry owns recipe addresses, in-flight reuse, cycle rejection, symmetric compose/decompose traversal, operation scopes, and session-local output directories. Decomposition recursively transforms materialized child packs into logical child packs before invoking the parent decomposer. A recipe address is derived from the kind, canonical facts, and normalized slot lists with their child recipe addresses. New bundle meanings such as repositories, single files, directories, npm packages, or pip packages are independent registered kinds. Their facts and composers own the corresponding domain rules. The registry fills `result.path` with the session-local directory, while `result.materialized` and `result.facts` describe the materialized output. Neither the path nor the returned facts participate in the recipe address. Call `registry.close()` after consumers finish with returned handles.
+`BundleRegistry` owns recipe addresses, in-flight reuse, cycle rejection,
+filesystem publication, and session-local output directories. Decomposition
+recursively transforms materialized child packs into logical child packs before
+invoking the parent decomposer. A recipe address is derived from the kind,
+canonical facts, and normalized slot lists with their child recipe addresses.
+New bundle meanings such as repositories, single files, directories, npm
+packages, or pip packages are independent registered kinds. Their facts and
+composers own the corresponding domain rules. The adapter fills `result.path`
+with the session-local directory, while `result.materialized` and `result.facts`
+describe the materialized output. Neither the path nor the returned facts
+participate in the recipe address. Call `BundleRegistry.close()` after
+consumers finish with returned handles.
 
 For asynchronous external commands, the package exports `runCommand`. It is a
 capability implementation that accepts an `AbortSignal`, timeout, bounded output
-limits, and process-group cleanup. The built-in repository materializer remains
-a synchronous facade around its existing Git/archive operations. A provider that
-needs cancellable build execution should acquire `runCommand` through its
+limits, and process-group cleanup. Target execution is asynchronous and
+cancellable through `runCommand`. Git and archive file operations remain
+synchronous within their provider implementation. A provider that needs
+cancellable build execution should acquire `runCommand` through its
 operation-scoped command capability.
 
 ## Validation

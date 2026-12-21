@@ -1,5 +1,5 @@
-import { canonicalJson } from './phase1.mjs';
-import { BundleInputError, createBundleInput } from './input.mjs';
+import { canonicalJson } from '../data/model.mjs';
+import { BundleInputError, createBundleInput } from '../providers/bundle-input.mjs';
 
 /**
  * The generic assembly kind copies each resolved child slot into a named

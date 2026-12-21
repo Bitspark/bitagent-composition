@@ -194,3 +194,15 @@ test('generic extraction rejects entries outside the bundle root and missing des
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('archive operation errors preserve low-level causes', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-archive-cause-'));
+  try {
+    assert.throws(
+      () => extractBundleArchive({ archivePath: path.join(directory, 'missing.zip'), into: path.join(directory, 'out') }),
+      (error) => error?.code === 'archive_path_invalid' && error.cause instanceof Error && error.details?.cause === error.cause,
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
