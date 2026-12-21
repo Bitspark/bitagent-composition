@@ -312,7 +312,7 @@ function resultOutputPath(archivePath) {
   return archivePath.replace(/\.zip$/i, '.result.json');
 }
 
-function failedBundleResult(request, requestDigest, lockDigest, startedAt, archivePath, error) {
+function failedBundleResult(request, requestDigest, lockDigest, startedAt, error) {
   const finishedAt = new Date().toISOString();
   const diagnostic = {
     code: String(error?.code ?? 'compose_failed'),
@@ -348,6 +348,8 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
   const lockDigest = digestLock(request.lock);
   const archivePath = archiveOutputPath(request, outDirectory);
   const resultPath = resultOutputPath(archivePath);
+  let temporary;
+  let extraction;
   try {
     const sources = validateCompositionSources(sourcesValue);
     if (request.output.mode !== 'source') fail('not-available-yet', 'only source mode is available');
@@ -379,23 +381,27 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
     const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
     const zipBytes = writeZip([lockEntry, ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0);
     mkdirSync(path.dirname(archivePath), { recursive: true });
-    const temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
-    const extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
+    temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
+    extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
     writeFileSync(temporary, zipBytes, { flag: 'wx' });
     verifyArchiveFile({ archivePath: temporary, into: extraction, expectedBundleDigest: digestBytes(zipBytes), expectedLockDigest: lockDigest, expectedManifestDigest: digestBytes(manifestBytes), maxArchiveBytes: request.verification?.maxArchiveBytes });
     if (existsSync(archivePath)) rmSync(archivePath, { force: true });
     renameSync(temporary, archivePath);
     rmSync(extraction, { recursive: true, force: true });
+    extraction = undefined;
     rmSync(temporary, { force: true });
+    temporary = undefined;
     const finishedAt = new Date().toISOString();
     const result = validateBundleResult({ form: 'bitagent.composition.bundle-result/1', resultId: `${manifest.bundleId}-${requestDigest.slice(7, 19)}`, status: 'succeeded', startedAt, finishedAt, compositionId: request.lock.compositionId, lockDigest, requestDigest, tool: manifest.tool, archive: { path: archivePath, sha256: digestBytes(zipBytes), bytes: zipBytes.length, manifestDigest: digestBytes(manifestBytes) }, components: request.lock.picks.map((pick) => componentResult(pick, pickedFiles.get(pick.id) ?? [])), diagnostics: [], environment: machineFacts(), limitations: ['source-only bundle', 'the composition step does not install dependencies or run tests'] });
     writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
     return { archivePath, resultPath, result, manifest, lockDigest, requestDigest };
   } catch (error) {
     // A failed compose must not leave a stale or partial archive under the requested name.
+    if (extraction) { try { rmSync(extraction, { recursive: true, force: true }); } catch { /* preserve original refusal */ } }
+    if (temporary) { try { rmSync(temporary, { force: true }); } catch { /* preserve original refusal */ } }
     try { rmSync(archivePath, { force: true }); } catch { /* preserve the original refusal */ }
     try {
-      const result = failedBundleResult(request, requestDigest, lockDigest, startedAt, archivePath, error);
+      const result = failedBundleResult(request, requestDigest, lockDigest, startedAt, error);
       mkdirSync(path.dirname(resultPath), { recursive: true });
       writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
     } catch { /* preserve the original refusal if diagnostics cannot be written */ }
