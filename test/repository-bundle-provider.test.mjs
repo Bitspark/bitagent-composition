@@ -12,12 +12,19 @@ import {
 import { validateDataPackContract } from '../src/phase1.mjs';
 
 const pack = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
+const services = () => ({
+  git: { worktreeRoot() {}, head() {}, trackedFiles() {}, hasDirtyWorktree() {} },
+  workspaces: { create() {} },
+  commands: { run() {} },
+  archives: { write() {}, read() {}, verify() {} },
+  artifacts: { put() {}, resolve() {} },
+});
 
 test('repository provider codec returns a recursive materialized pack with an artifact reference', async () => {
-  const services = { git: {}, workspaces: {}, commands: {}, archives: {}, artifacts: {} };
-  const provider = createRepositoryBundleProvider(services, {
+  const capabilitySet = services();
+  const provider = createRepositoryBundleProvider(capabilitySet, {
     async compose({ node, services: received, meta }) {
-      assert.equal(received, services);
+      assert.equal(received, capabilitySet);
       assert.equal(meta.operation, 'compose');
       return {
         facts: [['status', 'succeeded']],
@@ -41,9 +48,14 @@ test('repository provider codec returns a recursive materialized pack with an ar
 });
 
 test('repository provider adapter keeps capabilities replaceable and extracts archive references on decompose', async () => {
-  const services = { git: { id: 'git' }, workspaces: { id: 'workspace' }, commands: { id: 'commands' }, archives: { id: 'archives' }, artifacts: { id: 'artifacts' } };
+  const capabilitySet = services();
+  capabilitySet.git.id = 'git';
+  capabilitySet.workspaces.id = 'workspace';
+  capabilitySet.commands.id = 'commands';
+  capabilitySet.archives.id = 'archives';
+  capabilitySet.artifacts.id = 'artifacts';
   let seen;
-  const provider = createRepositoryBundleProvider(services, {
+  const provider = createRepositoryBundleProvider(capabilitySet, {
     compose: async () => ({ facts: [], archive: artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 }), manifest: pack(repositoryManifestKind) }),
     decompose: async (input) => { seen = input; return { facts: [['recovered', true]], slots: {} }; },
   });
@@ -53,6 +65,10 @@ test('repository provider adapter keeps capabilities replaceable and extracts ar
   assert.equal(seen.archive.kind, repositoryArtifactKind);
   assert.equal(seen.meta.operation, 'decompose');
   assert.deepEqual(result.facts, [['recovered', true]]);
+});
+
+test('repository provider rejects incomplete capability sets', () => {
+  assert.throws(() => createRepositoryBundleProvider({ git: {} }, { compose() {}, decompose() {} }), /service git\.worktreeRoot is required/);
 });
 
 test('artifact references validate their transport identity', () => {

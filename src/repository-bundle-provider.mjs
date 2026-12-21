@@ -102,7 +102,17 @@ export function createRepositoryBundleCodec(provider) {
 /** Create a provider adapter with explicit, replaceable service capabilities. */
 export function createRepositoryBundleProvider(services, implementation) {
   if (!isRecord(services)) fail('repository provider services must be an object');
-  for (const name of ['git', 'workspaces', 'commands', 'archives', 'artifacts']) if (!isRecord(services[name])) fail(`repository provider service ${name} is required`);
+  const requiredCapabilities = {
+    git: ['worktreeRoot', 'head', 'trackedFiles', 'hasDirtyWorktree'],
+    workspaces: ['create'],
+    commands: ['run'],
+    archives: ['write', 'read', 'verify'],
+    artifacts: ['put', 'resolve'],
+  };
+  for (const [name, methods] of Object.entries(requiredCapabilities)) {
+    if (!isRecord(services[name])) fail(`repository provider service ${name} is required`);
+    for (const method of methods) if (typeof services[name][method] !== 'function') fail(`repository provider service ${name}.${method} is required`);
+  }
   if (!isRecord(implementation) || typeof implementation.compose !== 'function' || typeof implementation.decompose !== 'function') fail('repository provider implementation must supply compose and decompose');
   return Object.freeze({
     services: Object.freeze({ ...services }),
