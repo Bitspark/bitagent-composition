@@ -62,6 +62,28 @@ execution, archive read/write/verification, and artifact storage or resolution.
 The module does not choose a Git client, process runner, archive format, or
 artifact store. Those choices remain with the provider host.
 
+Declare capability tokens separately from their host-owned providers.
+
+```ts
+import { BundleRegistry, capability } from '@bitspark/bitagent-composition'
+
+const gitCapability = capability<RepositoryGitCapability>('repository.git')
+const workspaceCapability = capability<RepositoryWorkspaceCapability>('repository.workspaces')
+const commandCapability = capability<RepositoryCommandCapability>('repository.commands')
+const archiveCapability = capability<RepositoryArchiveCapability>('repository.archives')
+const artifactCapability = capability<RepositoryArtifactCapability>('repository.artifacts')
+
+const registry = new BundleRegistry({
+  capabilityProviders: new Map([
+    [gitCapability, scope => createGitService(scope)],
+    [workspaceCapability, scope => createWorkspaceService(scope)],
+    [commandCapability, scope => createCommandService(scope)],
+    [archiveCapability, scope => createArchiveService(scope)],
+    [artifactCapability, scope => createArtifactService(scope)]
+  ])
+})
+```
+
 For registry-backed composition, resolve those services from the operation
 context so each nested operation gets the host's scoped capabilities and
 cleanup. The context supplied by `BundleRegistry` exposes `signal`, `acquire`,
