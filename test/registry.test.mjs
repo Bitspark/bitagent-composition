@@ -22,20 +22,16 @@ test('recursive registry resolves named slots and returns a bundle directory', a
         calls.push(['parent', facts, slots]);
         assert.deepEqual(Object.keys(slots), ['leaf']);
         await context.context().writeFile('bundle.txt', Buffer.from(facts.find(([name]) => name === 'value')[1]));
-        await context.context().copy(slots.leaf, 'child');
+        await context.context().copy(slots.leaf[0], 'child');
         await context.context().newContext('nested').writeFile('marker.txt', Buffer.from('scoped'));
-        await context.context().writeFile('child-path.txt', Buffer.from(slots.leaf.path));
         return { facts: [['produced', 'parent']] };
       },
     });
-    const rootDeclaration = declaration('fixture.parent/1', [['value', 'parent']], { leaf: declaration('fixture.leaf/1', [['value', 'leaf']]) });
+    const rootDeclaration = declaration('fixture.parent/1', [['value', 'parent']], { leaf: [declaration('fixture.leaf/1', [['value', 'leaf']])] });
     const output = await registry.compose(rootDeclaration);
     assert.equal(readFileSync(path.join(output.path, 'bundle.txt'), 'utf8'), 'parent');
-    const childPath = readFileSync(path.join(output.path, 'child-path.txt'), 'utf8');
-    assert.equal(readFileSync(path.join(childPath, 'bundle.txt'), 'utf8'), 'leaf');
     assert.equal(readFileSync(path.join(output.path, 'child', 'bundle.txt'), 'utf8'), 'leaf');
     assert.equal(readFileSync(path.join(output.path, 'nested', 'marker.txt'), 'utf8'), 'scoped');
-    assert.equal(path.dirname(childPath), path.join(registry.sessionDirectory, 'recipes'));
     assert.deepEqual(output.facts, [['produced', 'parent']]);
     assert.deepEqual(calls.map(([kind]) => kind), ['leaf', 'parent']);
   } finally {
@@ -45,11 +41,11 @@ test('recursive registry resolves named slots and returns a bundle directory', a
 
 test('recipe addresses include facts and named slot recipes independent of object order', () => {
   const leaf = declaration('fixture.leaf/1', [['z', 1], ['a', 2]]);
-  const first = declaration('fixture.parent/1', [['z', 1], ['a', 2]], { child: leaf });
-  const second = declaration('fixture.parent/1', [['a', 2], ['z', 1]], { child: declaration('fixture.leaf/1', [['a', 2], ['z', 1]]) });
+  const first = declaration('fixture.parent/1', [['z', 1], ['a', 2]], { child: [leaf] });
+  const second = declaration('fixture.parent/1', [['a', 2], ['z', 1]], { child: [declaration('fixture.leaf/1', [['a', 2], ['z', 1]])] });
   assert.equal(digestBundleDeclaration(first), digestBundleDeclaration(second));
   const changedSlot = structuredClone(second);
-  changedSlot.slots.child.facts.find(([name]) => name === 'a')[1] = 3;
+  changedSlot.slots.child[0].facts.find(([name]) => name === 'a')[1] = 3;
   assert.notEqual(digestBundleDeclaration(first), digestBundleDeclaration(changedSlot));
   const changedName = structuredClone(second);
   changedName.slots.other = changedName.slots.child;
@@ -75,7 +71,7 @@ test('registry reuses a completed recipe and rejects recursive declaration cycle
     assert.equal(calls, 1);
 
     const cycle = declaration('fixture.leaf/1', [['value', 'cycle']]);
-    cycle.slots.self = cycle;
+    cycle.slots.self = [cycle];
     await assert.rejects(() => registry.compose(cycle), (error) => error.code === 'bundle_cycle');
   } finally {
     registry.close();
@@ -89,16 +85,16 @@ test('registry supports arbitrarily deep recursive declarations', async () => {
       compose: async ({ facts, slots }, context) => {
         const depth = facts.find(([name]) => name === 'depth')?.[1] ?? 'leaf';
         await context.context().writeFile('bundle.txt', Buffer.from(String(depth)));
-        if (slots.child !== undefined) await context.context().writeFile('child-path.txt', Buffer.from(slots.child.path));
+        if (slots.child?.[0] !== undefined) await context.context().copy(slots.child[0], 'child');
         return { facts };
       },
     });
     let nested = declaration('fixture.deep/1', [['depth', 0]]);
-    for (let depth = 1; depth <= 32; depth += 1) nested = declaration('fixture.deep/1', [['depth', depth]], { child: nested });
+    for (let depth = 1; depth <= 32; depth += 1) nested = declaration('fixture.deep/1', [['depth', depth]], { child: [nested] });
     const output = await registry.compose(nested);
     let current = output.path;
     for (let depth = 32; depth >= 1; depth -= 1) {
-      current = readFileSync(path.join(current, 'child-path.txt'), 'utf8');
+      current = path.join(current, 'child');
       assert.equal(readFileSync(path.join(current, 'bundle.txt'), 'utf8'), String(depth - 1));
     }
   } finally {

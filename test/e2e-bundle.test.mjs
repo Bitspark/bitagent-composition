@@ -32,27 +32,27 @@ function registryWithBuiltins() {
 
 function endToEndDeclaration() {
   const tree = declaration(DIRECTORY_BUNDLE_KIND, [], {
-    app: declaration(DIRECTORY_BUNDLE_KIND, [], {
-      entry: declaration(FILE_BUNDLE_KIND, [
+    app: [declaration(DIRECTORY_BUNDLE_KIND, [], {
+      entry: [declaration(FILE_BUNDLE_KIND, [
         ['path', 'main.mjs'],
         ['content', 'export default 42;\n'],
-      ]),
-    }),
-    readme: declaration(FILE_BUNDLE_KIND, [
+      ])],
+    })],
+    readme: [declaration(FILE_BUNDLE_KIND, [
       ['path', 'README.md'],
       ['content', '# offline fixture\n'],
-    ]),
+    ])],
   });
   const repository = declaration(repositoryBundleKind, [
     ['repository', 'Bitspark/e2e-fixture'],
     ['commit', commit],
-  ], { tree });
+  ], { tree: [tree] });
   return declaration(bundleAssemblyKind, [['includeFacts', true]], {
-    source: repository,
-    notice: declaration(FILE_BUNDLE_KIND, [
+    source: [repository],
+    notice: [declaration(FILE_BUNDLE_KIND, [
       ['path', 'NOTICE.txt'],
       ['content', 'assembled\n'],
-    ]),
+    ])],
   });
 }
 
@@ -133,7 +133,7 @@ test('end-to-end recursive directory materialization supports deep nesting', asy
       ['path', 'leaf.txt'],
       ['content', 'deep\n'],
     ]);
-    for (let index = 0; index < depth; index += 1) nested = declaration(DIRECTORY_BUNDLE_KIND, [], { child: nested });
+    for (let index = 0; index < depth; index += 1) nested = declaration(DIRECTORY_BUNDLE_KIND, [], { child: [nested] });
     const output = await composeBundleDeclaration({ declaration: nested, registry, outDirectory: directory });
     let current = output.bundle.path;
     for (let index = 0; index < depth; index += 1) current = path.join(current, 'child');
