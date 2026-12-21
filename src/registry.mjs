@@ -1,7 +1,7 @@
 import { cpSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration } from './phase1.mjs';
+import { canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateKindSlotSchema } from './phase1.mjs';
 import { createBundleInput } from './input.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -270,13 +270,18 @@ export class BundleRegistry {
     const registrationSchema = schema
       ?? (isRecord(contexts) && Object.prototype.hasOwnProperty.call(contexts, 'schema') ? contexts.schema : undefined)
       ?? implementation.schema;
+    let normalizedSchema;
+    if (registrationSchema !== undefined) {
+      try { normalizedSchema = validateKindSlotSchema(registrationSchema); }
+      catch (error) { fail('schema_invalid', `kind ${kind} has an invalid slot schema: ${error instanceof Error ? error.message : String(error)}`); }
+    }
     const composeContext = typeof contexts === 'function'
       ? contexts
       : (isRecord(contexts) && typeof contexts.compose === 'function' ? contexts.compose : (scope) => scope.output);
     const decomposeContext = isRecord(contexts) && typeof contexts.decompose === 'function' ? contexts.decompose : (scope) => scope.input;
     if (typeof composeContext !== 'function' || typeof decomposeContext !== 'function') fail('context_factory_invalid', `kind ${kind} must supply context factories`);
     if (this.#implementations.has(kind)) fail('kind_duplicate', `bundle kind is already registered: ${kind}`);
-    this.#implementations.set(kind, { implementation, composeContext, decomposeContext, schema: registrationSchema });
+    this.#implementations.set(kind, { implementation, composeContext, decomposeContext, schema: normalizedSchema });
     return this;
   }
 
