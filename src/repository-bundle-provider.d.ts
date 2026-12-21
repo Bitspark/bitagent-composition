@@ -12,11 +12,11 @@ export interface RepositoryArtifactReference extends MaterializedPack {
 export type RepositoryAwaitable<T> = T | PromiseLike<T>;
 export interface RepositoryFileEntry { readonly path: string; readonly bytes: Uint8Array; readonly executable?: boolean; readonly type?: 'file' | 'symlink'; readonly target?: string }
 export interface RepositoryGitCapability {
-  worktreeRoot(root: string): RepositoryAwaitable<string>;
-  head(root: string): RepositoryAwaitable<string>;
-  trackedFiles(root: string, options?: { readonly subdirectory?: string }): RepositoryAwaitable<readonly RepositoryFileEntry[]>;
-  hasDirtyWorktree(root: string): RepositoryAwaitable<boolean>;
-  treeDigest?(root: string, options?: { readonly subdirectory?: string }): RepositoryAwaitable<string>;
+  worktreeRoot(root: string, options?: { readonly signal?: AbortSignal }): RepositoryAwaitable<string>;
+  head(root: string, options?: { readonly signal?: AbortSignal }): RepositoryAwaitable<string>;
+  trackedFiles(root: string, options?: { readonly subdirectory?: string; readonly signal?: AbortSignal }): RepositoryAwaitable<readonly RepositoryFileEntry[]>;
+  hasDirtyWorktree(root: string, options?: { readonly signal?: AbortSignal }): RepositoryAwaitable<boolean>;
+  treeDigest?(root: string, options?: { readonly subdirectory?: string; readonly signal?: AbortSignal }): RepositoryAwaitable<string>;
 }
 export interface RepositoryWorkspace { readonly path: string; cleanup(): RepositoryAwaitable<void> }
 export interface RepositoryWorkspaceCapability { create(options?: { readonly sourceRoot?: string; readonly signal?: AbortSignal }): RepositoryAwaitable<RepositoryWorkspace> }
@@ -31,7 +31,7 @@ export interface RepositoryArchiveCapability {
   verify(artifact: RepositoryArtifactReference, options?: { readonly signal?: AbortSignal }): Promise<void>;
 }
 export interface RepositoryArtifactCapability {
-  put(bytes: Uint8Array, metadata?: { readonly uri?: string; readonly mediaType?: string; readonly manifestDigest?: string }): Promise<RepositoryArtifactReference>;
+  put(bytes: Uint8Array, metadata?: { readonly uri?: string; readonly mediaType?: string; readonly manifestDigest?: string; readonly signal?: AbortSignal }): Promise<RepositoryArtifactReference>;
   resolve(artifact: RepositoryArtifactReference, options?: { readonly signal?: AbortSignal }): Promise<Uint8Array>;
 }
 export interface RepositoryBundleServices {
