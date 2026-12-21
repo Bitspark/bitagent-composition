@@ -84,16 +84,19 @@ test('compose refusal prints its failed bundle result', () => {
     const source = fixtureRepository(directory);
     const request = cliRequest(source, 'bundle.zip');
     request.output.mode = 'runtime';
+    const lock = createLock({ ...request.lock, picks: request.lock.picks.map((pick) => ({ ...pick, kind: 'implementation' })) });
+    request.lock = lock;
+    request.expectedLockDigest = digestLock(lock);
     const requestFile = path.join(directory, 'request.json');
     const sourcesFile = path.join(directory, 'sources.json');
     writeFileSync(requestFile, JSON.stringify(request));
     writeFileSync(sourcesFile, JSON.stringify({ form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: source.repository }] }));
     const composed = run('compose', '--options', requestFile, '--sources', sourcesFile, '--out', path.join(directory, 'out'));
-    assert.equal(composed.status, 6);
+    assert.equal(composed.status, 5);
     const result = JSON.parse(composed.stdout);
     assert.equal(result.form, 'bitagent.composition.bundle-result/1');
     assert.equal(result.status, 'failed');
-    assert.equal(result.diagnostics[0].code, 'not-available-yet');
+    assert.equal(result.diagnostics[0].code, 'runtime_output_missing');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

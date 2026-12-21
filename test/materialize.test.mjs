@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, cpSync, symlinkSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, cpSync, symlinkSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -20,6 +20,36 @@ function repository(parent, name, role, content) {
   return { root, commit: git(root, 'rev-parse', 'HEAD') };
 }
 
+function runtimeRepository(parent) {
+  const root = path.join(parent, 'runtime');
+  mkdirSync(path.join(root, '.bitagent'), { recursive: true });
+  mkdirSync(path.join(root, 'vendor', 'fixture-dependency'), { recursive: true });
+  writeFileSync(path.join(root, 'repository-role.json'), JSON.stringify({ schema: 'bitspark.repository-role/v1', role: 'implementation', serves: [], uses: ['fixture-interface'] }, null, 2));
+  writeFileSync(path.join(root, '.bitagent', 'targets.json'), JSON.stringify({
+    form: 'bitspark.repository-targets/v1',
+    sources: [],
+    targets: {
+      install: { purpose: 'build', commands: { any: ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'] }, requires: { needs: [{ program: 'npm' }] } },
+      build: { purpose: 'build', commands: { any: ['node', 'build.mjs'] }, requires: { needs: [{ program: 'node' }] } },
+      test: { purpose: 'test', commands: { any: ['npm', 'test'] }, requires: { needs: [{ program: 'npm' }] } },
+    },
+  }, null, 2));
+  writeFileSync(path.join(root, 'package.json'), JSON.stringify({ type: 'module', private: true, scripts: { test: 'node test.mjs' }, dependencies: { 'fixture-dependency': 'file:vendor/fixture-dependency' } }, null, 2));
+  writeFileSync(path.join(root, 'vendor', 'fixture-dependency', 'package.json'), JSON.stringify({ name: 'fixture-dependency', version: '1.0.0', type: 'module', exports: './index.mjs' }, null, 2));
+  writeFileSync(path.join(root, 'vendor', 'fixture-dependency', 'index.mjs'), 'export const value = "installed";\n');
+  writeFileSync(path.join(root, 'build.mjs'), 'import { chmodSync, mkdirSync, writeFileSync } from "node:fs"; mkdirSync("dist", { recursive: true }); writeFileSync("dist/entry.mjs", "export const built = true;\\n"); chmodSync("dist/entry.mjs", 0o755);\n');
+  writeFileSync(path.join(root, 'launch.mjs'), '#!/usr/bin/env node\nconsole.log("launch");\n');
+  writeFileSync(path.join(root, 'test.mjs'), 'import { value } from "fixture-dependency"; if (value !== "installed") process.exit(9);\n');
+  const npmExecutable = process.platform === 'win32' ? process.execPath : 'npm';
+  const npmArguments = process.platform === 'win32' ? [path.join(process.env.APPDATA ?? '', 'npm', 'node_modules', 'npm', 'bin', 'npm-cli.js'), 'install', '--package-lock-only', '--ignore-scripts', '--offline', '--no-audit', '--no-fund'] : ['install', '--package-lock-only', '--ignore-scripts', '--offline', '--no-audit', '--no-fund'];
+  execFileSync(npmExecutable, npmArguments, { cwd: root, stdio: 'ignore' });
+  execFileSync('git', ['init', '-q', root]);
+  execFileSync('git', ['-C', root, 'add', '.']);
+  execFileSync('git', ['-C', root, 'update-index', '--chmod=+x', 'build.mjs', 'launch.mjs']);
+  execFileSync('git', ['-C', root, '-c', 'user.name=composition-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'runtime fixture']);
+  return { root, commit: git(root, 'rev-parse', 'HEAD') };
+}
+
 function requestFor(interfaceRepo, implementationRepo, archivePath) {
   const lock = createLock({ compositionId: 'fixture-compose', family: 'fixture', product: 'fixture', picks: [
     { id: 'interface', role: 'contract-one-interface', kind: 'interface', version: '1.0.0', exclusive: true, source: { type: 'git', repository: 'fixture/interface', url: 'https://example.invalid/interface.git', commit: interfaceRepo.commit } },
@@ -31,6 +61,13 @@ function requestFor(interfaceRepo, implementationRepo, archivePath) {
 function replacePickSource(request, pickId, source) {
   const lock = createLock({ ...request.lock, picks: request.lock.picks.map((pick) => pick.id === pickId ? { ...pick, source: { ...pick.source, ...source } } : pick) });
   return createBundleRequest({ ...request, lock, expectedLockDigest: digestLock(lock) });
+}
+
+function runtimeRequest(runtimeRepo, archivePath, mode = 'runtime') {
+  const lock = createLock({ compositionId: 'fixture-runtime', family: 'fixture', product: 'fixture', picks: [
+    { id: 'runtime', role: 'contract-one-implementation', kind: 'implementation', exclusive: true, source: { type: 'git', repository: 'fixture/runtime', url: 'https://example.invalid/runtime.git', commit: runtimeRepo.commit }, buildProfile: 'build', outputs: [{ name: 'package', path: '.', required: true, kind: 'runtime' }] },
+  ], policy: { network: 'off' } });
+  return createBundleRequest({ lock, expectedLockDigest: digestLock(lock), output: { archivePath, format: 'zip', mode, includeEvidence: true, includeTestReports: true, rootDirectory: 'fixture-runtime' }, build: { installDependencies: true, runTests: true, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 }, verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true }, execution: { network: 'off' } });
 }
 
 test('compose creates and reopens a deterministic source archive', () => {
@@ -49,6 +86,41 @@ test('compose creates and reopens a deterministic source archive', () => {
     const verified = verifyArchiveFile({ archivePath: first.archivePath, into: unpacked, expectedBundleDigest: first.result.archive.sha256, expectedLockDigest: lockDigest });
     assert.equal(verified.proof.bundleId, first.manifest.bundleId);
     assert.equal(readFileSync(path.join(unpacked, 'fixture-compose', 'components', 'implementation', 'src.txt'), 'utf8'), 'implementation');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose builds a self-contained offline runtime and preserves executable modes', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-runtime-'));
+  try {
+    const runtimeRepo = runtimeRepository(directory);
+    const request = runtimeRequest(runtimeRepo, 'bundle.zip');
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    const composed = composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    assert.equal(composed.result.status, 'succeeded');
+    assert.equal(composed.result.components[0].build.status, 'passed');
+    assert.equal(composed.result.components[0].tests.status, 'passed');
+    assert.equal(composed.manifest.mode, 'runtime');
+    assert.ok(composed.manifest.files.some((file) => file.path.endsWith('/runtime-platform.json')));
+    assert.equal(parseZip(readFileSync(composed.archivePath)).find((entry) => entry.name.endsWith('/components/runtime/launch.mjs')).executable, true);
+    const unpacked = path.join(directory, 'unpacked');
+    const verified = verifyArchiveFile({ archivePath: composed.archivePath, into: unpacked, expectedBundleDigest: composed.result.archive.sha256 });
+    assert.equal(verified.manifest.entrypoints.length, 0);
+    const packageRoot = path.join(unpacked, 'fixture-runtime', 'components', 'runtime');
+    const npmRunFile = process.platform === 'win32' ? process.execPath : 'npm';
+    const npmRunArgs = process.platform === 'win32' ? [path.join(process.env.APPDATA ?? '', 'npm', 'node_modules', 'npm', 'bin', 'npm-cli.js'), 'test', '--', '--offline'] : ['test', '--', '--offline'];
+    const offline = spawnSync(npmRunFile, npmRunArgs, { cwd: packageRoot, encoding: 'utf8', env: { ...process.env, npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' }, windowsHide: true });
+    assert.equal(offline.status, 0, `${offline.stdout}\n${offline.stderr}`);
+    assert.equal(readFileSync(path.join(packageRoot, 'node_modules', 'fixture-dependency', 'index.mjs'), 'utf8'), 'export const value = "installed";\n');
+    if (process.platform !== 'win32') assert.ok((statSync(path.join(packageRoot, 'dist', 'entry.mjs')).mode & 0o111) !== 0);
+    assert.equal(existsSync(path.join(runtimeRepo.root, 'node_modules')), false);
+
+    const sourceRequest = runtimeRequest(runtimeRepo, 'bundle-runtime-and-source.zip', 'runtime-and-source');
+    const sourceBundle = composeBundle({ request: sourceRequest, sources, outDirectory: path.join(directory, 'out') });
+    assert.equal(sourceBundle.manifest.mode, 'runtime-and-source');
+    assert.ok(sourceBundle.manifest.files.some((file) => file.path.endsWith('/components/runtime/runtime/package.json')));
+    assert.ok(sourceBundle.manifest.files.some((file) => file.path.endsWith('/components/runtime/source/package.json')));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -125,7 +197,7 @@ test('compose requires each source declaration and refuses duplicate or missing 
   }
 });
 
-test('compose rejects unavailable modes and writes a failed result without an archive', () => {
+test('compose refuses a runtime pick without a declared runtime output and writes a failed result', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-policy-'));
   try {
     const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
@@ -135,14 +207,14 @@ test('compose rejects unavailable modes and writes a failed result without an ar
     const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
     const archivePath = path.join(directory, 'out', 'bundle.zip');
     request.output.archivePath = 'bundle.zip';
-    assert.throws(() => composeBundle({ request, sources, outDirectory: path.dirname(archivePath) }), (error) => error.code === 'not-available-yet');
+    assert.throws(() => composeBundle({ request, sources, outDirectory: path.dirname(archivePath) }), (error) => error.code === 'runtime_output_missing');
     assert.equal(existsSync(archivePath), false);
     const resultPath = archivePath.replace(/\.zip$/i, '.result.json');
     const result = JSON.parse(readFileSync(resultPath, 'utf8'));
     assert.equal(result.form, 'bitagent.composition.bundle-result/1');
     assert.equal(result.status, 'failed');
     assert.equal(result.archive, undefined);
-    assert.equal(result.diagnostics[0].code, 'not-available-yet');
+    assert.equal(result.diagnostics[0].code, 'runtime_output_missing');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

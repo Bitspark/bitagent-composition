@@ -17,9 +17,11 @@ supplies the schemas and fixtures at one pinned commit.
 Locks select immutable Git commits or artifact digests. Picks declare roles, kinds (including `runtime` for lifecycle providers), interface claims, dependencies, build profiles, and outputs. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
 
 The library validates every shared form, plans an acyclic dependency graph,
-checks selected interface claims, and constructs validated records. Its source
-materializer accepts folders handed over by a runner. It does not fetch,
-install dependencies, or run candidate tests.
+checks selected interface claims, and constructs validated records. Its
+materializer accepts folders handed over by a runner. Source mode reads the
+locked Git blobs. Runtime modes build in an isolated temporary workspace from
+those blobs, run the declared repository targets, and seal the declared output
+paths. The handed-over checkout stays unchanged.
 
 ## Library
 
@@ -58,9 +60,9 @@ node bin/bitagent-bundle.mjs audit --config audit.json
 ```
 
 Each successful command writes machine-readable JSON to stdout. Diagnostics go
-to stderr. `compose` performs source-only materialization with network off,
-writes a deterministic stored ZIP and result, reopens the temporary archive,
-and only then publishes the requested archive path. `verify --archive` checks
+to stderr. `compose` writes a deterministic stored ZIP and result, reopens the
+temporary archive, and only then publishes the requested archive path.
+`verify --archive` checks
 the ZIP, lock, manifest, file hashes, and extraction paths before unpacking.
 The verified-bundle proof deliberately contains identity digests only. Consumers
 read component folder, repository, and commit identities from the extracted
@@ -75,7 +77,40 @@ second component catalogue in the proof form.
 - Harnesses own executable cases and correctness interpretation.
 - Provider runtime owns opening, holding, restoring, observing, and closing.
 - Runs repositories own concrete locks, results, reports, pages, and policy.
-- This repository owns generic composition validation, dependency planning, and later bundle orchestration through injected adapters. The contract home owns the generic forms.
+- This repository owns generic composition validation, dependency planning, and
+  bundle materialization from the selected repository declarations. The
+  contract home owns the generic forms.
+
+## Runtime bundle contract
+
+The materializer consumes the repository target declaration supplied by each
+Git pick.
+
+```json
+{
+  "form": "bitspark.repository-targets/v1",
+  "targets": {
+    "install": { "purpose": "build", "commands": { "any": ["npm", "ci"] } },
+    "build": { "purpose": "build", "commands": { "any": ["npm", "run", "build"] } },
+    "test": { "purpose": "test", "commands": { "any": ["npm", "test"] } }
+  },
+  "sources": []
+}
+```
+
+`buildProfile` selects the build or test target for a pick. The request's
+`installDependencies` flag runs the `install` target. `runTests` runs the
+selected test target. A target's `children` are expanded in declaration order,
+and target machine-fact requirements are checked before a command runs.
+
+Runtime output selections use paths relative to the isolated workspace. A
+selection with path `.` carries the complete workspace, including installed
+packages. Runtime-and-source mode stores runtime files below a `runtime` folder
+beside the selected source files. ZIP external attributes preserve executable
+bits, and the archive contains `runtime-platform.json` with the build machine
+facts. Consumers must execute the unpacked runtime with network disabled. The
+composition tool records that boundary and cannot enforce arbitrary operating
+system network controls for a later consumer process.
 
 ## Validation
 
@@ -85,6 +120,7 @@ npm run typecheck
 ```
 
 Tests cover duplicate-key rejection, canonical digesting, dependency order and
-cycles, interface claims, repository-target validation, deterministic ZIP
-creation, archive reopening, and strict shared schemas. A runner remains
-responsible for handing compose the declared source folders and machine facts.
+cycles, interface claims, repository-target validation, runtime installation
+and test execution, executable ZIP entries, deterministic ZIP creation, archive
+reopening, and strict shared schemas. A runner remains responsible for handing
+compose the declared source folders and machine facts.

@@ -1,6 +1,6 @@
-# Composition verification has a pure Phase 1 package and a source-only materializer.
+# Composition verification has a pure Phase 1 package and a bundle materializer.
 # The materializer consumes handed-over clean Git checkouts and writes a verified
-# source archive without installing dependencies or executing provider code.
+# source or runtime archive without modifying those checkouts.
 
 The pure operations validate the versioned lock, bundle-request, bundle-manifest,
 bundle-result, and audit-report forms from `bitagent-composition-interface`.
@@ -44,8 +44,41 @@ network `off`, `installDependencies: false`, and `runTests: false`. It checks ea
 handed source set against the lock before applying policy and dependency planning,
 then checks each source at the lock commit, reads committed Git blobs, sorts archive entries by
 UTF-16 path order, writes the lock and manifest, reopens the archive, and writes
-a bundle result. Runtime bundles, dependency installation, provider execution,
-and test reports remain later phases.
+a bundle result.
+
+Runtime materialization accepts `runtime` and `runtime-and-source`. It copies the
+locked Git blobs into an isolated workspace for each pick. The repository's
+`bitspark.repository-targets/v1` declaration is the build SPI.
+
+```json
+{
+  "targets": {
+    "install": { "purpose": "build", "commands": { "any": ["npm", "ci"] } },
+    "build": { "purpose": "build", "commands": { "any": ["npm", "run", "build"] } },
+    "test": { "purpose": "test", "commands": { "any": ["npm", "test"] } }
+  }
+}
+```
+
+The lock pick supplies `buildProfile` and `outputs`. The bundle request supplies
+`installDependencies` and `runTests`. Composition invokes the selected target,
+captures step evidence, and copies each declared output path into the archive.
+An output path of `.` carries the complete workspace, which includes packages
+installed by the declared install target. `runtime-and-source` keeps the source
+tree beside the runtime tree. The materializer preserves Git executable modes
+and executable modes reported by the built workspace. A symlink is followed only
+when it resolves inside that workspace, and the copied archive entry remains a
+regular file.
+
+Runtime archives contain `runtime-platform.json` with the machine facts used for
+the build. The unpacked runtime is intended for network-off execution. The
+materializer cannot impose an operating-system firewall on a later consumer, so
+the consumer remains responsible for enforcing that boundary. The runtime
+archive and result record this platform binding and the selected output roots.
+
+Artifact picks, lock inputs, Git subdirectory selections, and source-only declaration exemptions
+remain refused explicitly until their contract meaning is implemented. A refusal
+is written as a failed bundle result and no archive is published.
 
 The requested `output.rootDirectory` is the authoritative archive root, including
 relative paths with more than one segment. Reopen verification binds the root

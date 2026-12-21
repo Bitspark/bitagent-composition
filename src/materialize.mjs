@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -34,6 +34,7 @@ import {
   validateRepositoryRole,
   validateRepositoryTargets,
   validateVerifiedBundle,
+  targetRequirementsSatisfied,
   verifiedBundleForm,
 } from './phase1.mjs';
 
@@ -127,15 +128,15 @@ function validateDeclarations(root, pick) {
   if (!existsSync(roleFile)) fail('declaration_invalid', `pick ${pick.id} has no repository-role.json`, { pickId: pick.id });
   if (!existsSync(targetsFile)) fail('declaration_invalid', `pick ${pick.id} has no .bitagent/targets.json`, { pickId: pick.id });
   const role = validateRepositoryRole(readJsonFile(roleFile));
-  validateRepositoryTargets(readJsonFile(targetsFile));
+  const targets = validateRepositoryTargets(readJsonFile(targetsFile));
   // The repository declaration owns a domain role. The lock role is the composition's slot identity, so equal text is
   // neither required nor meaningful for compatibility.
-  return { role, targets: readJsonFile(targetsFile) };
+  return { role, targets };
 }
 
-function collectTrackedFiles(root, pickId, rootDirectory) {
+function trackedFiles(root, pickId) {
   const staged = git(root, ['ls-files', '--stage', '-z'], 'buffer').toString('utf8');
-    const files = [];
+  const files = [];
   for (const record of staged.split('\0')) {
     if (!record) continue;
     const separator = record.indexOf('\t');
@@ -152,11 +153,30 @@ function collectTrackedFiles(root, pickId, rootDirectory) {
     // Read the committed blob instead of the checkout bytes. This keeps source archives identical when Git presents
     // LF blobs as CRLF working-tree files on Windows.
     const bytes = gitBlob(root, relative);
-    const name = `${asArchivePath(rootDirectory)}/components/${pickId}/${relative}`;
-    files.push({ name, relative, bytes, executable: mode === '100755', kind: 'source', component: pickId });
+    files.push({ relative, bytes, executable: mode === '100755' });
   }
+  return files;
+}
+
+function collectTrackedFiles(root, pickId, rootDirectory, componentRoot = undefined) {
+  const prefix = componentRoot ?? `${asArchivePath(rootDirectory)}/components/${pickId}`;
+  const files = trackedFiles(root, pickId).map((file) => ({
+    ...file,
+    name: `${prefix}/${file.relative}`,
+    kind: 'source',
+    component: pickId,
+  }));
   files.sort((left, right) => compareUtf16(left.name, right.name));
   return files;
+}
+
+function copyTrackedFiles(root, workspace, pickId) {
+  for (const file of trackedFiles(root, pickId)) {
+    const destination = path.join(workspace, ...file.relative.split('/'));
+    mkdirSync(path.dirname(destination), { recursive: true });
+    writeFileSync(destination, file.bytes, { flag: 'wx' });
+    if (file.executable) chmodSync(destination, 0o755);
+  }
 }
 
 function compareUtf16(left, right) {
@@ -188,8 +208,243 @@ function toolInfo() {
 function machineFacts() {
   const facts = { os: process.platform, architecture: process.arch, node: process.versions.node, executor: process.env.BITAGENT_EXECUTOR ?? 'local' };
   try { facts.git = git(process.cwd(), ['--version']).trim().replace(/^git version\s+/i, ''); } catch { /* git is required for compose sources, but the fact is optional */ }
-  try { facts.npm = execFileSync('npm', ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch { /* npm is not required for source-only materialization */ }
+  try { const npm = commandExecutable(['npm', '--version']); facts.npm = execFileSync(npm.file, npm.args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch { /* npm is not required for source-only materialization */ }
   return { form: machineFactValuesForm, facts };
+}
+
+const EXECUTABLE_PICK_KINDS = new Set(['implementation', 'harness', 'runner', 'runtime', 'tool']);
+
+function safeWorkspacePath(workspace, relative, field = 'path') {
+  const normalized = relative.replaceAll('\\', '/');
+  const candidate = path.resolve(workspace, ...normalized.split('/'));
+  const lexical = path.relative(workspace, candidate);
+  if (lexical !== '' && (lexical.startsWith(`..${path.sep}`) || path.isAbsolute(lexical))) fail('runtime_output_invalid', `${field} escapes the build workspace`);
+  return candidate;
+}
+
+function commandForTarget(target, targetName) {
+  if (!target.commands) return undefined;
+  const candidates = [process.platform, process.platform === 'win32' ? 'windows' : undefined, process.platform === 'darwin' ? 'macos' : undefined, process.platform === 'linux' ? 'linux' : undefined, process.platform === 'win32' ? undefined : 'posix', 'any'].filter(Boolean);
+  for (const candidate of candidates) if (target.commands[candidate] !== undefined) return target.commands[candidate];
+  fail('build_target_unavailable', `target ${targetName} has no command for ${process.platform}`);
+}
+
+function lifecycleEnvironment(request) {
+  const environment = { ...process.env, ...(request.execution?.environment ?? {}) };
+  if (request.execution?.network === 'off') {
+    // npm honours this switch before it resolves a package. Other tools remain
+    // subject to the execution policy supplied by the runner.
+    environment.npm_config_offline = 'true';
+    environment.npm_config_audit = 'false';
+    environment.npm_config_fund = 'false';
+  }
+  return environment;
+}
+
+function commandExecutable(argv) {
+  if (process.platform === 'win32' && argv[0] === 'npm') {
+    const pathValue = process.env.Path ?? process.env.PATH ?? '';
+    for (const directory of pathValue.split(path.delimiter).filter(Boolean)) {
+      const cli = path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+      if (existsSync(cli)) return { file: process.execPath, args: [cli, ...argv.slice(1)] };
+    }
+    fail('build_command_unavailable', 'npm-cli.js was not found beside npm on PATH');
+  }
+  return { file: argv[0], args: argv.slice(1) };
+}
+
+function runTargetCommand({ pickId, targetName, target, command, workspace, request, facts }) {
+  if (!targetRequirementsSatisfied(target, facts)) fail('build_requirements_unsatisfied', `target ${targetName} requirements are not satisfied on this machine`, { pickId, target: targetName });
+  if (target.argsRequired === true) fail('build_target_args_required', `target ${targetName} requires caller arguments that the bundle request does not declare`, { pickId, target: targetName });
+  const executable = commandExecutable(command);
+  const started = Date.now();
+  const result = spawnSync(executable.file, executable.args, {
+    cwd: workspace,
+    env: lifecycleEnvironment(request),
+    encoding: 'utf8',
+    timeout: request.execution?.timeoutMs,
+    maxBuffer: 32 * 1024 * 1024,
+    windowsHide: true,
+  });
+  const stdout = Buffer.from(result.stdout ?? '');
+  const stderr = Buffer.from(result.stderr ?? '');
+  const durationMs = Date.now() - started;
+  const status = result.error || result.status !== 0 ? 'failed' : 'passed';
+  const exitCode = result.status === null || result.status === undefined ? 1 : result.status;
+  return {
+    status,
+    operation: `${targetName}: ${command.join(' ')}`,
+    exitCode,
+    stdout,
+    stderr,
+    durationMs,
+    error: result.error,
+    targetPurpose: target.purpose,
+    pickId,
+  };
+}
+
+function lifecycleStep(steps, operation) {
+  if (steps.length === 0) return undefined;
+  const failed = steps.find((step) => step.status === 'failed');
+  return {
+    status: failed ? 'failed' : 'passed',
+    operation,
+    ...(failed ? { exitCode: failed.exitCode } : {}),
+    stdoutDigest: digestBytes(Buffer.concat(steps.map((step) => step.stdout))),
+    stderrDigest: digestBytes(Buffer.concat(steps.map((step) => step.stderr))),
+    durationMs: steps.reduce((total, step) => total + step.durationMs, 0),
+  };
+}
+
+function runTarget({ pickId, targets, targetName, workspace, request, facts, state, allowTestFailure }) {
+  const target = targets.targets[targetName];
+  if (target === undefined) fail('build_target_missing', `pick ${pickId} declares no target ${targetName}`, { pickId, target: targetName });
+  if (state.stack.has(targetName)) fail('build_target_cycle', `target ${targetName} has a child cycle`, { pickId, target: targetName });
+  if (state.executed.has(targetName)) return [];
+  state.stack.add(targetName);
+  const steps = [];
+  for (const child of target.children ?? []) {
+    const childTarget = targets.targets[child];
+    if (childTarget === undefined) fail('build_target_missing', `target ${targetName} names unknown child ${child}`, { pickId, target: targetName });
+    if (child === 'install' && request.build?.installDependencies !== true) {
+      state.executed.add(child);
+      continue;
+    }
+    const childSteps = runTarget({ pickId, targets, targetName: child, workspace, request, facts, state, allowTestFailure });
+    steps.push(...childSteps);
+    if (childSteps.some((step) => step.status === 'failed')) {
+      state.stack.delete(targetName);
+      state.executed.add(targetName);
+      return steps;
+    }
+  }
+  if (target.commands) {
+    const command = commandForTarget(target, targetName);
+    const step = runTargetCommand({ pickId, targetName, target, command, workspace, request, facts });
+    steps.push(step);
+    if (step.status === 'failed' && (target.purpose !== 'test' || !allowTestFailure)) {
+      const detail = step.error?.message ?? `exit code ${step.exitCode}`;
+      fail(target.purpose === 'test' ? 'build_test_failed' : 'build_command_failed', `target ${targetName} for pick ${pickId} failed: ${detail}`, { pickId, target: targetName, exitCode: step.exitCode });
+    }
+  }
+  state.stack.delete(targetName);
+  state.executed.add(targetName);
+  return steps;
+}
+
+function lifecycleForPick({ pick, targets, workspace, request, facts }) {
+  const state = { executed: new Set(), stack: new Set() };
+  const buildSteps = [];
+  const testSteps = [];
+  if (request.build?.installDependencies === true) {
+    if (targets.targets.install === undefined) fail('build_target_missing', `pick ${pick.id} has no install target`, { pickId: pick.id, target: 'install' });
+    buildSteps.push(...runTarget({ pickId: pick.id, targets, targetName: 'install', workspace, request, facts, state, allowTestFailure: false }));
+  }
+  const profileName = pick.buildProfile;
+  const profile = profileName === undefined ? undefined : targets.targets[profileName];
+  if (profileName !== undefined && profile === undefined) fail('build_target_missing', `pick ${pick.id} declares unknown buildProfile ${profileName}`, { pickId: pick.id, target: profileName });
+  if (profileName !== undefined && profile?.purpose !== 'test' && request.output.mode !== 'source') {
+    buildSteps.push(...runTarget({ pickId: pick.id, targets, targetName: profileName, workspace, request, facts, state, allowTestFailure: false }));
+  }
+  if (request.build?.runTests === true) {
+    const testName = profile?.purpose === 'test' ? profileName : (targets.targets.test === undefined ? undefined : 'test');
+    if (testName === undefined) fail('build_target_missing', `pick ${pick.id} has no test target`, { pickId: pick.id, target: 'test' });
+    testSteps.push(...runTarget({ pickId: pick.id, targets, targetName: testName, workspace, request, facts, state, allowTestFailure: request.build?.failOnTestFailure !== true }));
+  }
+  return { build: lifecycleStep(buildSteps, 'build'), tests: lifecycleStep(testSteps, 'test') };
+}
+
+function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId, executablePaths = new Set()) {
+  const root = safeWorkspacePath(workspace, selectedPath, `pick ${pickId} output ${output.name}`);
+  if (!existsSync(root)) {
+    if (output.required === false) return { files: [], evidence: [] };
+    fail('runtime_output_missing', `required output ${output.name} is missing for pick ${pickId}`, { pickId, output: output.name, path: selectedPath });
+  }
+  const files = [];
+  const evidence = [];
+  const entrypoints = [];
+  const workspaceReal = canonicalFolder(workspace);
+  const visit = (candidate, relativeToWorkspace, relativeToSelection, ancestors = new Set()) => {
+    let stat;
+    try { stat = lstatSync(candidate); } catch { fail('runtime_output_invalid', `output ${output.name} disappeared while composing`, { pickId, output: output.name }); }
+    if (stat.isSymbolicLink()) {
+      let resolved;
+      try { resolved = canonicalFolder(realpathSync(candidate)); } catch { fail('runtime_symlink', `runtime output ${output.name} contains an unresolved symbolic link`, { pickId, output: output.name, path: relativeToWorkspace }); }
+      const resolvedRelative = path.relative(workspaceReal, resolved);
+      if (resolvedRelative === '' || resolvedRelative.startsWith(`..${path.sep}`) || path.isAbsolute(resolvedRelative)) fail('runtime_symlink', `runtime output ${output.name} links outside the build workspace`, { pickId, output: output.name, path: relativeToWorkspace });
+      if (ancestors.has(resolved)) fail('runtime_symlink', `runtime output ${output.name} contains a symbolic-link cycle`, { pickId, output: output.name, path: relativeToWorkspace });
+      visit(resolved, relativeToWorkspace, relativeToSelection, ancestors);
+      return;
+    }
+    if (stat.isDirectory()) {
+      const real = canonicalFolder(candidate);
+      const nextAncestors = new Set([...ancestors, real]);
+      for (const child of readdirSync(candidate).sort(compareUtf16)) visit(path.join(candidate, child), `${relativeToWorkspace}/${child}`.replace(/^\//, ''), `${relativeToSelection}/${child}`.replace(/^\//, ''), nextAncestors);
+      return;
+    }
+    if (!stat.isFile()) fail('runtime_output_invalid', `runtime output ${output.name} contains a non-regular file`, { pickId, output: output.name, path: relativeToWorkspace });
+    const bytes = readFileSync(candidate);
+    const name = `${archiveRoot}/${relativeToWorkspace}`;
+    if (files.some((file) => file.name === name)) fail('runtime_output_collision', `runtime outputs for pick ${pickId} overlap at ${name}`, { pickId, path: name });
+    files.push({ name, relative: relativeToWorkspace, bytes, executable: (stat.mode & 0o111) !== 0 || executablePaths.has(relativeToWorkspace), kind: 'runtime', component: pickId, outputName: output.name });
+    evidence.push({ name: `${output.name}/${relativeToSelection.replace(/^\.\//, '')}`, path: name, sha256: digestBytes(bytes), bytes: bytes.length, present: true });
+    if (relativeToSelection === '.') entrypoints.push({ name: output.name, path: name, component: pickId });
+  };
+  const relative = slash(path.relative(workspace, root)) || '.';
+  visit(root, relative === '.' ? '' : relative, '.');
+  if (output.required !== false && files.length === 0) fail('runtime_output_missing', `required output ${output.name} is empty for pick ${pickId}`, { pickId, output: output.name, path: selectedPath });
+  return { files, evidence, entrypoints };
+}
+
+function runtimeFilesForPick(workspace, pick, rootDirectory, mode, executablePaths = new Set()) {
+  const selections = (pick.outputs ?? []).filter((output) => output.kind === undefined || output.kind === 'runtime');
+  if (selections.length === 0) {
+    if (EXECUTABLE_PICK_KINDS.has(pick.kind)) fail('runtime_output_missing', `runtime pick ${pick.id} declares no runtime output`, { pickId: pick.id });
+    return { files: [], evidence: [], entrypoints: [], roots: [] };
+  }
+  const componentRoot = `${asArchivePath(rootDirectory)}/components/${pick.id}`;
+  const archiveRoot = mode === 'runtime' ? componentRoot : `${componentRoot}/runtime`;
+  const files = [];
+  const evidence = [];
+  const entrypoints = [];
+  for (const output of selections) {
+    const collected = collectOutputFiles(workspace, output.path, output, archiveRoot, pick.id, executablePaths);
+    files.push(...collected.files);
+    evidence.push(...collected.evidence);
+    entrypoints.push(...collected.entrypoints);
+  }
+  return { files: files.sort((left, right) => compareUtf16(left.name, right.name)), evidence, entrypoints, roots: [archiveRoot] };
+}
+
+function buildWorkspaceParent(request) {
+  const requested = request.execution?.workDirectory;
+  if (requested === undefined) return os.tmpdir();
+  const parent = path.resolve(requested);
+  mkdirSync(parent, { recursive: true });
+  return parent;
+}
+
+function prepareBuildWorkspace(root, pick, request) {
+  const workspace = mkdtempSync(path.join(buildWorkspaceParent(request), `bitagent-compose-${pick.id}-`));
+  copyTrackedFiles(root, workspace, pick.id);
+  return workspace;
+}
+
+function componentResult(pick, files, lifecycle = {}, outputEvidence = []) {
+  return {
+    pickId: pick.id,
+    role: pick.role,
+    source: {
+      ...(pick.source.repository ? { repository: pick.source.repository } : {}),
+      ...(pick.source.commit ? { commit: pick.source.commit } : {}),
+      ...(pick.source.treeDigest ? { treeDigest: pick.source.treeDigest } : {}),
+    },
+    status: 'succeeded',
+    ...(lifecycle.build ? { build: lifecycle.build } : {}),
+    ...(lifecycle.tests ? { tests: lifecycle.tests } : {}),
+    outputs: [...outputEvidence, ...files.filter((file) => file.component === pick.id && file.outputName === undefined).map((file) => ({ name: file.relative, path: file.name, sha256: digestBytes(file.bytes), bytes: file.bytes.length, present: true }))],
+  };
 }
 
 function dosDateTime(epoch) {
@@ -341,10 +596,6 @@ export function verifyArchiveFile({ archivePath, into, expectedBundleDigest, exp
   return { proof, manifest: checked.manifest, lock: checked.lock, archivePath: archive, into: destination, bytes: bytes.length };
 }
 
-function componentResult(pick, files) {
-  return { pickId: pick.id, role: pick.role, source: { ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { treeDigest: pick.source.treeDigest } : {}) }, status: 'succeeded', outputs: files.filter((file) => file.component === pick.id).map((file) => ({ name: file.relative, path: file.name, sha256: digestBytes(file.bytes), bytes: file.bytes.length, present: true })) };
-}
-
 function archiveOutputPath(request, outDirectory) {
   const outputDirectory = path.resolve(outDirectory ?? path.dirname(request.output.archivePath));
   return path.isAbsolute(request.output.archivePath) ? request.output.archivePath : path.resolve(outputDirectory, request.output.archivePath);
@@ -379,7 +630,7 @@ function failedBundleResult(request, requestDigest, lockDigest, startedAt, error
     })),
     diagnostics: [diagnostic],
     environment: machineFacts(),
-    limitations: ['no archive was published', 'the composition step does not install dependencies or run tests'],
+    limitations: ['no archive was published'],
   });
 }
 
@@ -392,38 +643,80 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
   const resultPath = resultOutputPath(archivePath);
   let temporary;
   let extraction;
+  const workspaces = [];
   try {
     const sources = validateCompositionSources(sourcesValue);
     const { roots } = validateSourceRoots(request, sources);
-    if (request.output.mode !== 'source') fail('not-available-yet', 'only source mode is available');
-    if (request.build?.installDependencies || request.build?.runTests) fail('not-available-yet', 'compose does not install dependencies or run tests');
+    if (request.output.mode === 'source' && (request.build?.installDependencies || request.build?.runTests)) fail('not-available-yet', 'source mode does not install dependencies or run tests');
+    if (request.output.mode === 'source' && request.execution?.network && request.execution.network !== 'off') fail('not-available-yet', 'source mode requires network off');
     if (request.build?.cleanCheckout === false) fail('not-available-yet', 'compose requires cleanCheckout to remain enabled');
     if (request.verification?.verifyGitCommit === false) fail('not-available-yet', 'compose requires verifyGitCommit to remain enabled');
-    if (request.execution?.network && request.execution.network !== 'off') fail('not-available-yet', 'compose requires network off');
+    if (request.lock.inputs?.length) fail('not-available-yet', 'lock inputs are not materialized yet');
     planComposition(request.lock);
+    const rootDirectory = asArchivePath(request.output.rootDirectory);
+    const buildFacts = machineFacts();
     const pickedFiles = new Map();
+    const pickedLifecycle = new Map();
+    const pickedOutputEvidence = new Map();
+    const pickedRoots = new Map();
+    const entrypoints = [];
     for (const pick of request.lock.picks) {
       const root = roots.get(pick.id);
-      if (pick.source.type !== 'git') fail('source_invalid', `compose does not materialize artifact pick ${pick.id}`);
+      if (pick.source.subdirectory !== undefined) fail('not-available-yet', `Git subdirectory picks are not materialized yet: ${pick.id}`);
       const actualCommit = gitHead(root);
       if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
       if (request.build?.cleanCheckout !== false && git(root, ['status', '--porcelain', '--untracked-files=all']).trim() !== '') fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
-      validateDeclarations(root, pick);
-      const files = collectTrackedFiles(root, pick.id, request.output.rootDirectory);
-      if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(files) !== pick.source.treeDigest) fail('source_tree_mismatch', `pick ${pick.id} tree digest differs from the lock`);
-      pickedFiles.set(pick.id, files);
+      const declarations = validateDeclarations(root, pick);
+      const sourceFiles = collectTrackedFiles(root, pick.id, request.output.rootDirectory, `${rootDirectory}/components/${pick.id}/source`);
+      if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(sourceFiles) !== pick.source.treeDigest) fail('source_tree_mismatch', `pick ${pick.id} tree digest differs from the lock`);
+      const files = request.output.mode === 'source' ? collectTrackedFiles(root, pick.id, request.output.rootDirectory) : [];
+      const hasRuntimeSelection = (pick.outputs ?? []).some((output) => output.kind === undefined || output.kind === 'runtime');
+      const runtimeMaterializationNeeded = request.output.mode !== 'source' && (EXECUTABLE_PICK_KINDS.has(pick.kind) || hasRuntimeSelection);
+      const lifecycleNeeded = request.output.mode !== 'source' && (runtimeMaterializationNeeded || pick.buildProfile !== undefined || ((request.build?.installDependencies === true || request.build?.runTests === true) && EXECUTABLE_PICK_KINDS.has(pick.kind)));
+      let lifecycle;
+      if (lifecycleNeeded) {
+        const workspace = prepareBuildWorkspace(root, pick, request);
+        workspaces.push(workspace);
+        lifecycle = lifecycleForPick({ pick, targets: declarations.targets, workspace, request, facts: buildFacts.facts });
+        const executablePaths = new Set(sourceFiles.filter((file) => file.executable).map((file) => file.relative));
+        const runtime = runtimeFilesForPick(workspace, pick, request.output.rootDirectory, request.output.mode, executablePaths);
+        files.push(...runtime.files);
+        pickedOutputEvidence.set(pick.id, runtime.evidence);
+        pickedRoots.set(pick.id, runtime.roots);
+        entrypoints.push(...runtime.entrypoints);
+      }
+      if (request.output.mode === 'runtime-and-source') {
+        files.push(...sourceFiles);
+        const sourceRoot = `${rootDirectory}/components/${pick.id}/source`;
+        pickedRoots.set(pick.id, [...(pickedRoots.get(pick.id) ?? []), sourceRoot]);
+      } else if (request.output.mode === 'source') {
+        pickedRoots.set(pick.id, [`${rootDirectory}/components/${pick.id}`]);
+      } else if (!pickedRoots.has(pick.id)) {
+        pickedRoots.set(pick.id, [`${rootDirectory}/components/${pick.id}`]);
+      }
+      pickedFiles.set(pick.id, files.sort((left, right) => compareUtf16(left.name, right.name)));
+      if (lifecycle) pickedLifecycle.set(pick.id, lifecycle);
     }
     const allSourceFiles = [...pickedFiles.values()].flat().sort((left, right) => compareUtf16(left.name, right.name));
-    const rootDirectory = asArchivePath(request.output.rootDirectory);
     const lockBytes = bytesOf(request.lock);
     const lockName = `${rootDirectory}/lock.json`;
     const lockEntry = { name: lockName, bytes: lockBytes, executable: false, kind: 'metadata' };
-    const manifestFiles = [{ path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), kind: 'metadata' }, ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), component: file.component, kind: file.kind }))].sort((left, right) => compareUtf16(left.path, right.path));
-    const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: [`${rootDirectory}/components/${pick.id}`] }));
-    const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: [], reproducibility: { deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: true, limitations: ['source-only bundle', 'dependencies are not installed', 'tests are not run'] } });
+    const platformName = `${rootDirectory}/runtime-platform.json`;
+    const platformEntry = request.output.mode === 'source' ? undefined : { name: platformName, bytes: bytesOf(buildFacts), executable: false, kind: 'metadata' };
+    const manifestFiles = [
+      { path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), kind: 'metadata' },
+      ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), kind: 'metadata' }] : []),
+      ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), component: file.component, kind: file.kind })),
+    ].sort((left, right) => compareUtf16(left.path, right.path));
+    const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
+    const runtimeLimitations = request.output.mode === 'source'
+      ? ['source-only bundle', 'dependencies are not installed', 'tests are not run']
+      : ['runtime files are selected from declared output paths', 'runtime consumers must execute with network disabled', `runtime platform is ${buildFacts.facts.os}/${buildFacts.facts.architecture} with node ${buildFacts.facts.node}`];
+    if (request.output.mode === 'runtime-and-source') runtimeLimitations.push('source files are included alongside runtime files');
+    const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), reproducibility: { deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: true, limitations: runtimeLimitations } });
     const manifestBytes = bytesOf(manifest);
     const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
-    const zipBytes = writeZip([lockEntry, ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0);
+    const zipBytes = writeZip([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0);
     mkdirSync(path.dirname(archivePath), { recursive: true });
     temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
     extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
@@ -436,13 +729,16 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
     rmSync(temporary, { force: true });
     temporary = undefined;
     const finishedAt = new Date().toISOString();
-    const result = validateBundleResult({ form: 'bitagent.composition.bundle-result/1', resultId: `${manifest.bundleId}-${requestDigest.slice(7, 19)}`, status: 'succeeded', startedAt, finishedAt, compositionId: request.lock.compositionId, lockDigest, requestDigest, tool: manifest.tool, archive: { path: archivePath, sha256: digestBytes(zipBytes), bytes: zipBytes.length, manifestDigest: digestBytes(manifestBytes) }, components: request.lock.picks.map((pick) => componentResult(pick, pickedFiles.get(pick.id) ?? [])), diagnostics: [], environment: machineFacts(), limitations: ['source-only bundle', 'the composition step does not install dependencies or run tests'] });
+    for (const workspace of workspaces) rmSync(workspace, { recursive: true, force: true });
+    workspaces.length = 0;
+    const result = validateBundleResult({ form: 'bitagent.composition.bundle-result/1', resultId: `${manifest.bundleId}-${requestDigest.slice(7, 19)}`, status: 'succeeded', startedAt, finishedAt, compositionId: request.lock.compositionId, lockDigest, requestDigest, tool: manifest.tool, archive: { path: archivePath, sha256: digestBytes(zipBytes), bytes: zipBytes.length, manifestDigest: digestBytes(manifestBytes) }, components: request.lock.picks.map((pick) => componentResult(pick, pickedFiles.get(pick.id) ?? [], pickedLifecycle.get(pick.id) ?? {}, pickedOutputEvidence.get(pick.id) ?? [])), diagnostics: [], environment: buildFacts, limitations: runtimeLimitations });
     writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
     return { archivePath, resultPath, result, manifest, lockDigest, requestDigest };
   } catch (error) {
     // A failed compose must not leave a stale or partial archive under the requested name.
     if (extraction) { try { rmSync(extraction, { recursive: true, force: true }); } catch { /* preserve original refusal */ } }
     if (temporary) { try { rmSync(temporary, { force: true }); } catch { /* preserve original refusal */ } }
+    for (const workspace of workspaces) { try { rmSync(workspace, { recursive: true, force: true }); } catch { /* preserve the original refusal */ } }
     try { rmSync(archivePath, { force: true }); } catch { /* preserve the original refusal */ }
     try {
       const result = failedBundleResult(request, requestDigest, lockDigest, startedAt, error);
