@@ -1,4 +1,4 @@
-import type { BundleFact, LogicalPack, MaterializedPack, SlotMap } from './phase1.d.ts';
+import type { BundleFact, DataPackContract, LogicalPack, MaterializedPack, SlotMap } from './phase1.d.ts';
 import type { DataPackContext, DataPackKind } from './index.d.ts';
 
 export const repositoryBundleKind: 'bitspark.repository.bundle/1';
@@ -75,4 +75,4 @@ export interface RepositoryBundleImplementation {
 export function artifactReference(input: { uri: string; digest: string; size: number; mediaType?: string; manifestDigest?: string }): RepositoryArtifactReference;
 export function createRepositoryBundleCodec(provider: RepositoryBundleProvider): DataPackKind;
 export function createRepositoryBundleProvider(services: RepositoryBundleServices, implementation: RepositoryBundleImplementation): RepositoryBundleProvider & { readonly services: RepositoryBundleServices };
-export const repositoryBundleContract: unknown;
+export const repositoryBundleContract: DataPackContract & { readonly kind: typeof repositoryBundleKind; readonly materializedSlots: 'transform' };

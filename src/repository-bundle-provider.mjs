@@ -114,6 +114,7 @@ export function createRepositoryBundleProvider(services, implementation) {
 /** Declarative phase contracts for the repository provider's pack shape. */
 export const repositoryBundleContract = Object.freeze({
   kind: repositoryBundleKind,
+  materializedSlots: 'transform',
   logical: Object.freeze({
     ports: Object.freeze({
       lock: Object.freeze({ min: 1, max: 1, order: 'ordered' }),
