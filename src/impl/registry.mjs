@@ -227,6 +227,7 @@ export class DataPackRegistry {
       try { context = await registration.codec.createComposeContext(contextScope, metadata); output = await registration.codec.compose({ kind: declaration.kind, facts: declaration.facts, slots: childSlots }, context, metadata); }
       catch (error) { if (error instanceof DataPackRegistryError) throw error; fail('materialization_failed', `kind ${declaration.kind} failed: ${error?.message ?? String(error)}`, { kind: declaration.kind, path: nodePath, cause: error }); }
       abortIfNeeded(scope);
+      if (!isRecord(output) || output.kind !== declaration.kind) fail('materialization_invalid', `codec changed kind from ${declaration.kind}`, { kind: declaration.kind, path: nodePath });
       const materialized = freezeTree(this.canonicalize(output, 'materialized'));
       if (registration.contract.materializedSlots !== 'transform' && !equalSlots(materialized.slots, childSlots)) fail('materialization_invalid', 'codec must preserve recursively materialized child slots', { kind: declaration.kind, path: nodePath });
       completed.set(hash, materialized);

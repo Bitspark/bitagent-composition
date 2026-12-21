@@ -104,6 +104,22 @@ test('DataPackRegistry rejects an unknown child kind during decompose', async ()
   registry.close();
 });
 
+test('DataPackRegistry rejects a compose codec that changes kind', async () => {
+  const registry = new DataPackRegistry();
+  const kind = 'test.datapack.kind-change/1';
+  registry.register(kind, {
+    createComposeContext: () => undefined,
+    compose: (pack) => ({ kind: 'test.datapack.other/1', facts: pack.facts, slots: {} }),
+    createDecomposeContext: () => undefined,
+    decompose: (pack) => ({ kind: pack.kind, facts: pack.facts, slots: {} }),
+  }, contract(kind));
+  await assert.rejects(
+    registry.compose(declaration(kind)),
+    (error) => error instanceof DataPackRegistryError && error.code === 'materialization_invalid',
+  );
+  registry.close();
+});
+
 test('DataPackRegistry propagates cancellation through node metadata and scope cleanup', async () => {
   const controller = new AbortController();
   const registry = new DataPackRegistry();
