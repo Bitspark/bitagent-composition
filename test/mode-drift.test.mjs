@@ -11,7 +11,7 @@ function git(root, ...args) {
   return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-test('compose accepts a worktree whose executable mode differs from the committed index', () => {
+test('compose accepts a worktree whose executable mode differs from the committed index', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-mode-drift-'));
   try {
     const root = path.join(directory, 'interface');
@@ -40,7 +40,7 @@ test('compose accepts a worktree whose executable mode differs from the committe
       execution: { network: 'off' },
     });
     const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(lock), sources: [{ pickId: 'interface', root }] };
-    const composed = composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
     assert.equal(composed.result.status, 'succeeded');
   } finally {
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

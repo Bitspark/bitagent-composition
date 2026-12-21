@@ -25,9 +25,9 @@ const bundle = await registry.compose({
 });
 ```
 
-The implementation receives recursive `MaterializedPack` slots and writes
-through the kind's `DataPackContext<BundleOutput>` capability. Its v2 assembly
-manifest stores an array of entries for every port. It does not read the host
-filesystem, invoke processes, or access a network. Repository and package
-behavior belongs in independently owned kinds with their own input and
-authority contracts.
+The implementation receives recursive `MaterializedPack` slots, a
+`BundleNodeMetadata` value, and writes through the kind's
+`DataPackContext<BundleOutput>` capability. Its v2 assembly manifest stores an
+array of entries for every port. It does not read the host filesystem, invoke
+processes, or access a network. Repository and package behavior belongs in
+independently owned kinds with their own input and authority contracts.

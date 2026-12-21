@@ -70,6 +70,36 @@ test('repository provider adapter keeps capabilities replaceable and extracts ar
   assert.deepEqual(result.facts, [['recovered', true]]);
 });
 
+test('repository provider service factories resolve per operation and can register cleanup', async () => {
+  const capabilitySet = services();
+  const seen = [];
+  const provider = createRepositoryBundleProvider((context, meta) => {
+    assert.equal(meta.operation, 'compose');
+    assert.equal(context.signal instanceof AbortSignal, true);
+    assert.equal(typeof context.acquire, 'function');
+    assert.equal(typeof context.defer, 'function');
+    context.defer(() => seen.push('cleanup'));
+    return capabilitySet;
+  }, {
+    compose: async () => ({ facts: [], archive: artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 }), manifest: pack(repositoryManifestKind) }),
+    decompose: async () => ({ facts: [], slots: {} }),
+  });
+  const registry = new BundleRegistry();
+  try {
+    const leaf = { compose: async (node) => node };
+    registry.register(repositoryLockKind, leaf);
+    registry.register(repositoryPickKind, leaf);
+    registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
+    await registry.compose(pack(repositoryBundleKind, [], {
+      lock: [pack(repositoryLockKind)],
+      picks: [pack(repositoryPickKind, [['id', 'compiler']])],
+    }));
+    assert.deepEqual(seen, ['cleanup']);
+  } finally {
+    registry.close();
+  }
+});
+
 test('repository provider rejects incomplete capability sets', () => {
   assert.throws(() => createRepositoryBundleProvider({ git: {} }, { compose() {}, decompose() {} }), /service git\.worktreeRoot is required/);
 });
@@ -114,6 +144,7 @@ test('repository provider contract declares transformed materialized slots', () 
 
 test('repository provider codec composes through the registry with transformed slots', async () => {
   let seenNode;
+  let seenDecomposeNode;
   const provider = createRepositoryBundleProvider(services(), {
     compose: async ({ node }) => {
       seenNode = node;
@@ -123,7 +154,7 @@ test('repository provider codec composes through the registry with transformed s
         archive: artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 }),
       };
     },
-    decompose: async () => ({ facts: [], slots: {} }),
+    decompose: async ({ node }) => { seenDecomposeNode = node; return { facts: [], slots: { lock: [pack(repositoryLockKind)], picks: [pack(repositoryPickKind, [['id', 'compiler']])] } }; },
   });
   const registry = new BundleRegistry();
   try {
@@ -139,6 +170,8 @@ test('repository provider codec composes through the registry with transformed s
     assert.equal(seenNode.slots.lock.length, 1);
     assert.equal(seenNode.slots.picks[0].kind, repositoryPickKind);
     assert.equal(result.facts[0][1], 'succeeded');
+    await registry.decompose(result);
+    assert.equal(seenDecomposeNode.slots.archive[0].kind, repositoryArtifactKind);
   } finally {
     registry.close();
   }

@@ -37,7 +37,10 @@ Optional component packs are placed in the `components` slot. The adapter turns
 this result into one recursive materialized pack with `manifest`, `archive`,
 and `components` slots. `decompose` receives the archive reference from that
 slot and returns the logical facts and child slots for the registry to continue
-traversing.
+traversing. The registry retains the complete transformed pack on
+`BundleHandle.materialized` and uses it when `registry.decompose(handle)` runs.
+Callers that already have a pathless materialized pack can use
+`registry.decomposePack(pack)`.
 
 ## Capability services
 
@@ -58,6 +61,29 @@ The interfaces cover Git inspection, isolated workspace allocation, command
 execution, archive read/write/verification, and artifact storage or resolution.
 The module does not choose a Git client, process runner, archive format, or
 artifact store. Those choices remain with the provider host.
+
+For registry-backed composition, resolve those services from the operation
+context so each nested operation gets the host's scoped capabilities and
+cleanup. The context supplied by `BundleRegistry` exposes `signal`, `acquire`,
+and `defer` alongside `context()` and `newContext()`.
+
+```ts
+const provider = createRepositoryBundleProvider(
+  (context, meta) => ({
+    git: context.acquire(gitCapability),
+    workspaces: context.acquire(workspaceCapability),
+    commands: context.acquire(commandCapability),
+    archives: context.acquire(archiveCapability),
+    artifacts: context.acquire(artifactCapability),
+  }),
+  implementation,
+)
+```
+
+Register temporary workspaces, child processes, and open artifact handles with
+`context.defer(...)`. Cleanup runs in reverse order after all sibling codecs
+have settled, including a failed or cancelled composition. A fixed service
+object remains useful for hosts that already own the complete operation scope.
 
 ## Registration
 

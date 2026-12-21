@@ -23,28 +23,38 @@ export interface BundleTool { repository: string; commit: Sha1; version: string 
 export interface BundledComponent { pickId: string; role: string; kind: string; repository?: string; commit?: Sha1; sourceDigest?: Sha256; artifactDigest?: Sha256; buildProfile?: string; outputRoots: readonly string[] }
 export interface BundledFile { path: string; size: number; sha256: Sha256; component?: string; kind: 'runtime' | 'source' | 'metadata' | 'evidence' | 'manifest'; type?: 'file' | 'symlink'; target?: string }
 export interface BundleEntrypoint { name: string; path: string; component: string }
-export interface BundleManifest { form: 'bitagent.composition.bundle/1'; bundleId: string; compositionId: string; family: string; product: string; lockDigest: Sha256; tool: BundleTool; mode: BundleMode; components: readonly BundledComponent[]; files: readonly BundledFile[]; entrypoints: readonly BundleEntrypoint[]; reproducibility: { deterministicArchive: boolean; sourceDateEpoch: number; environmentPinned: boolean; limitations: readonly string[] } }
+export interface BundleManifest { form: 'bitagent.composition.bundle/1'; bundleId: string; compositionId: string; family: string; product: string; lockDigest: Sha256; tool: BundleTool; mode: BundleMode; components: readonly BundledComponent[]; files: readonly BundledFile[]; entrypoints: readonly BundleEntrypoint[]; reproducibility: { mode: 'portable-source' | 'host-runtime' | 'pinned-runtime'; deterministicArchive: boolean; sourceDateEpoch: number; environmentPinned: boolean; limitations: readonly string[] } }
 export type BundleFact = readonly [name: string, value: BundleJsonValue]
 export type SlotMap<P> = Readonly<Record<string, readonly P[]>>
 export type PortOrder = 'ordered' | 'set' | 'multiset'
 export type IdentityRule =
-  | { readonly kind: 'fact'; readonly name: string; readonly normalize?: 'path' | 'string' | 'package' | 'numeric' }
+  | { readonly kind: 'fact'; readonly name: string; readonly normalize?: 'none' | 'path' | 'string' | 'package' | 'digest' | 'lowercase' }
   | { readonly kind: 'digest' }
 export interface SlotRule {
   readonly min: number;
   readonly max: number | 'many';
-  readonly order: PortOrder;
+  readonly ordering: PortOrder;
   readonly identity?: IdentityRule;
   readonly expectedKinds?: readonly string[];
 }
 export interface KindSlotSchema {
   readonly ports: Readonly<Record<string, SlotRule>>;
   readonly unknownPorts: 'reject' | 'allow';
+  readonly unknownPortRule?: SlotRule;
+  readonly slotNameNormalization?: 'none' | 'path' | 'string' | 'package' | 'digest' | 'lowercase';
+}
+export interface DataPackContract {
+  readonly form: 'bitspark.bundle-kind-contract/1';
+  readonly kind: string;
+  readonly logical: KindSlotSchema;
+  readonly materialized: KindSlotSchema;
+  readonly materializedSlots?: 'preserve' | 'transform';
 }
 export type BundleSlotSchemaResolver =
   | KindSlotSchema
-  | Readonly<Record<string, KindSlotSchema>>
-  | ((kind: string) => KindSlotSchema | undefined)
+  | DataPackContract
+  | Readonly<Record<string, KindSlotSchema | DataPackContract>>
+  | ((kind: string) => KindSlotSchema | DataPackContract | undefined)
 export interface BundleDeclaration { kind: string; facts: readonly BundleFact[]; slots: SlotMap<BundleDeclaration> }
 export interface LogicalPack { kind: string; facts: readonly BundleFact[]; slots: SlotMap<LogicalPack> }
 export interface MaterializedPack { kind: string; facts: readonly BundleFact[]; slots: SlotMap<MaterializedPack> }
@@ -103,11 +113,12 @@ export function targetRequirementsSatisfied(target: unknown, facts: Readonly<Rec
 export function validateMachineFacts(value: unknown): MachineFacts;
 export function validateMachineFactValues(value: unknown): MachineFactValues;
 export function validateVerifiedBundle(value: unknown): VerifiedBundleContract;
-export function validateBundleDeclaration(value: unknown, schema?: BundleSlotSchemaResolver): BundleDeclaration;
-export function canonicalizeBundleDeclaration(value: unknown, schema?: BundleSlotSchemaResolver): BundleDeclaration;
+export function validateBundleDeclaration(value: unknown, schema?: BundleSlotSchemaResolver, phase?: 'logical' | 'materialized'): BundleDeclaration;
+export function canonicalizeBundleDeclaration(value: unknown, schema?: BundleSlotSchemaResolver, phase?: 'logical' | 'materialized'): BundleDeclaration;
 export function validateKindSlotSchema(value: unknown): KindSlotSchema;
+export function validateDataPackContract(value: unknown, expectedKind?: string): DataPackContract;
 export function canonicalizeBundleSlots(value: unknown, kind: string, schema?: BundleSlotSchemaResolver): SlotMap<BundleDeclaration>;
 export function canonicalizeBundleFacts(value: unknown): readonly BundleFact[];
-export function digestBundleDeclaration(declaration: BundleDeclaration, schema?: BundleSlotSchemaResolver): Sha256;
+export function digestBundleDeclaration(declaration: BundleDeclaration, schema?: BundleSlotSchemaResolver, phase?: 'logical' | 'materialized'): Sha256;
 export function createBundleDeclaration(input: BundleDeclaration): BundleDeclaration;
 export function planComposition(lock: CompositionLock): { order: string[]; layers: string[][]; picks: CompositionPick[]; profile?: string; policy: LockPolicy };

@@ -88,6 +88,22 @@ function contextValue(context) {
   return context;
 }
 
+function validateServices(services) {
+  if (!isRecord(services)) fail('repository provider services must be an object');
+  const requiredCapabilities = {
+    git: ['worktreeRoot', 'head', 'trackedFiles', 'hasDirtyWorktree'],
+    workspaces: ['create'],
+    commands: ['run'],
+    archives: ['write', 'read', 'verify'],
+    artifacts: ['put', 'resolve'],
+  };
+  for (const [name, methods] of Object.entries(requiredCapabilities)) {
+    if (!isRecord(services[name])) fail(`repository provider service ${name} is required`);
+    for (const method of methods) if (typeof services[name][method] !== 'function') fail(`repository provider service ${name}.${method} is required`);
+  }
+  return services;
+}
+
 /** Adapt a caller-owned provider to the generic DataPack codec SPI. */
 export function createRepositoryBundleCodec(provider) {
   if (!isRecord(provider) || typeof provider.compose !== 'function' || typeof provider.decompose !== 'function') fail('repository provider must supply compose and decompose');
@@ -111,42 +127,42 @@ export function createRepositoryBundleCodec(provider) {
 
 /** Create a provider adapter with explicit, replaceable service capabilities. */
 export function createRepositoryBundleProvider(services, implementation) {
-  if (!isRecord(services)) fail('repository provider services must be an object');
-  const requiredCapabilities = {
-    git: ['worktreeRoot', 'head', 'trackedFiles', 'hasDirtyWorktree'],
-    workspaces: ['create'],
-    commands: ['run'],
-    archives: ['write', 'read', 'verify'],
-    artifacts: ['put', 'resolve'],
-  };
-  for (const [name, methods] of Object.entries(requiredCapabilities)) {
-    if (!isRecord(services[name])) fail(`repository provider service ${name} is required`);
-    for (const method of methods) if (typeof services[name][method] !== 'function') fail(`repository provider service ${name}.${method} is required`);
-  }
+  const serviceFactory = typeof services === 'function' ? services : undefined;
+  const fixedServices = serviceFactory === undefined ? validateServices(services) : undefined;
   if (!isRecord(implementation) || typeof implementation.compose !== 'function' || typeof implementation.decompose !== 'function') fail('repository provider implementation must supply compose and decompose');
+  const resolveServices = async (input) => {
+    if (serviceFactory !== undefined && (input?.context === undefined || typeof input.context.acquire !== 'function' || typeof input.context.defer !== 'function' || !(input.context.signal instanceof AbortSignal))) {
+      fail('repository provider context must expose operation-scoped signal, acquire, and defer methods');
+    }
+    const resolved = serviceFactory === undefined
+      ? fixedServices
+      : await serviceFactory(input.context, input.meta);
+    return validateServices(resolved);
+  };
   return Object.freeze({
-    services: Object.freeze({ ...services }),
-    compose: (input) => implementation.compose(Object.freeze({ ...input, services })),
-    decompose: (input) => implementation.decompose(Object.freeze({ ...input, services })),
+    ...(fixedServices === undefined ? {} : { services: Object.freeze({ ...fixedServices }) }),
+    compose: async (input) => implementation.compose(Object.freeze({ ...input, services: await resolveServices(input) })),
+    decompose: async (input) => implementation.decompose(Object.freeze({ ...input, services: await resolveServices(input) })),
   });
 }
 
 /** Declarative phase contracts for the repository provider's pack shape. */
 export const repositoryBundleContract = Object.freeze({
+  form: 'bitspark.bundle-kind-contract/1',
   kind: repositoryBundleKind,
   materializedSlots: 'transform',
   logical: Object.freeze({
     ports: Object.freeze({
-      lock: Object.freeze({ min: 1, max: 1, order: 'ordered', expectedKinds: [repositoryLockKind] }),
-      picks: Object.freeze({ min: 1, max: 'many', order: 'set', expectedKinds: [repositoryPickKind], identity: { kind: 'fact', name: 'id', normalize: 'string' } }),
+      lock: Object.freeze({ min: 1, max: 1, ordering: 'ordered', expectedKinds: [repositoryLockKind] }),
+      picks: Object.freeze({ min: 1, max: 'many', ordering: 'set', expectedKinds: [repositoryPickKind], identity: { kind: 'fact', name: 'id', normalize: 'string' } }),
     }),
     unknownPorts: 'reject',
   }),
   materialized: Object.freeze({
     ports: Object.freeze({
-      manifest: Object.freeze({ min: 1, max: 1, order: 'ordered', expectedKinds: [repositoryManifestKind] }),
-      archive: Object.freeze({ min: 1, max: 1, order: 'ordered', expectedKinds: [repositoryArtifactKind] }),
-      components: Object.freeze({ min: 0, max: 'many', order: 'set', identity: { kind: 'fact', name: 'id', normalize: 'string' } }),
+      manifest: Object.freeze({ min: 1, max: 1, ordering: 'ordered', expectedKinds: [repositoryManifestKind] }),
+      archive: Object.freeze({ min: 1, max: 1, ordering: 'ordered', expectedKinds: [repositoryArtifactKind] }),
+      components: Object.freeze({ min: 0, max: 'many', ordering: 'set', identity: { kind: 'fact', name: 'id', normalize: 'string' } }),
     }),
     unknownPorts: 'reject',
   }),

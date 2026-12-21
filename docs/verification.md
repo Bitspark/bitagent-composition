@@ -76,6 +76,22 @@ materializer cannot impose an operating-system firewall on a later consumer, so
 the consumer remains responsible for enforcing that boundary. The runtime
 archive and result record this platform binding and the selected output roots.
 
+The two ZIP surfaces have independent format identities. A generic declaration
+archive has `bundle-archive.json.form = bitspark.bundle-archive/1` and stores the
+canonical declaration plus files below `bundle/`. A repository composition
+archive has a root `manifest.json` whose form is
+`bitagent.composition.bundle/1`, beside the composition lock and selected
+runtime or source files. A reader must select the parser from these identities,
+not infer it from a file name alone.
+
+Composition applies bounded resource policy before materialization. A single
+Git blob is limited to 256 MiB, each source pick to 65,535 tracked files and
+512 MiB of committed bytes. ZIP input size is checked from file metadata before
+archive bytes are loaded, and input/output entry and ZIP32 limits are checked
+again while parsing or writing. These limits are deliberate
+ZIP32 and in-memory bounds. Larger bundles require a future streaming or ZIP64
+contract rather than silently bypassing the limits.
+
 Recursive bundle declarations use the generic registry contract. The registry
 resolves every named slot before calling its registered kind
 implementation. It passes the implementation the validated `[name, value]` fact

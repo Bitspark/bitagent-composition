@@ -24,28 +24,42 @@ type DataPackContext<T> = {
   newContext(segment: string): DataPackContext<T>;
 };
 
+type BundleNodeMetadata = {
+  readonly operation: 'compose' | 'decompose';
+  readonly path: readonly (string | number)[];
+  readonly signal: AbortSignal;
+};
+
 type DataPackKind<C = BundleOutput, D = BundleInput> = {
   compose(
     pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<MaterializedPack> },
     context: DataPackContext<C>,
+    metadata: BundleNodeMetadata,
   ): MaterializedPack | Promise<MaterializedPack>;
   decompose?(
     pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<LogicalPack> },
     context: DataPackContext<D>,
+    metadata: BundleNodeMetadata,
   ): LogicalPack | Promise<LogicalPack>;
 };
 ```
 
 `MaterializedPack` is recursive and serializable. A returned `BundleHandle`
 adds the registry-owned physical root directory for callers that need to keep
-using the materialized result. Handles do not enter declarations or the
-serializable materialized tree.
+using the materialized result. `BundleHandle.materialized` retains the complete
+materialized pack, including transformed child ports. Handles do not enter
+declarations or the serializable materialized tree.
 
 The registry recursively composes every child in each named port before it
 invokes the parent composer. It recursively decomposes child handles before it
 invokes the parent decomposer. Child order within each port is preserved. Kind
 schemas may canonicalize set-like ports and enforce cardinality before child
 composition begins.
+
+`registry.decompose(handle)` is the inverse for a registry-owned handle.
+`registry.decomposePack(pack)` performs the same traversal for a path-free
+materialized pack. Both return a path-free logical pack and invoke only the
+registered kind decomposers.
 
 The registry owns one operation scope for each public `compose` or `decompose`
 call. Context factories receive scoped capabilities and may register cleanup

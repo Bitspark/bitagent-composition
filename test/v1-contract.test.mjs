@@ -20,10 +20,10 @@ function schemaFor(kind) {
         plugins: {
           min: 0,
           max: 'many',
-          order: 'set',
+          ordering: 'set',
           identity: { kind: 'fact', name: 'id' },
         },
-        steps: { min: 0, max: 'many', order: 'ordered' },
+        steps: { min: 0, max: 'many', ordering: 'ordered' },
       },
       unknownPorts: 'reject',
     };
@@ -201,8 +201,8 @@ test('v1 registry validates kind slot schemas before side effects', async () => 
     },
   }, undefined, {
     ports: {
-      required: { min: 1, max: 1, order: 'ordered' },
-      optional: { min: 0, max: 'many', order: 'ordered' },
+      required: { min: 1, max: 1, ordering: 'ordered' },
+      optional: { min: 0, max: 'many', ordering: 'ordered' },
     },
     unknownPorts: 'reject',
   });
@@ -272,7 +272,7 @@ test('v1 generic archives persist the registry-canonical declaration', async () 
       return { kind: pack.kind, facts: pack.facts, slots: pack.slots };
     },
   }, undefined, {
-    ports: { plugins: { min: 0, max: 'many', order: 'ordered' } },
+    ports: { plugins: { min: 0, max: 'many', ordering: 'ordered' } },
     unknownPorts: 'reject',
   });
   const logical = declaration('v1.archive-schema/1', [['value', 'archive']]);

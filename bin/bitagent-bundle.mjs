@@ -105,11 +105,11 @@ function runPlan(options) {
   process.stdout.write(`${JSON.stringify({ ok: true, form: bundleRequestForm, lockDigest: digestLock(request.lock), plan })}\n`);
 }
 
-function runCompose(options) {
+async function runCompose(options) {
   const request = validateBundleRequest(readJson(requireOption(options, 'options')));
   const sources = readJson(requireOption(options, 'sources'));
   try {
-    const composed = composeBundle({ request, sources, outDirectory: requireOption(options, 'out') });
+    const composed = await composeBundle({ request, sources, outDirectory: requireOption(options, 'out') });
     process.stdout.write(`${JSON.stringify(composed.result)}\n`);
   } catch (error) {
     if (!error?.bundleResult) throw error;
@@ -177,7 +177,7 @@ try {
     const [command, subcommand] = positionals;
     if (command === 'lock' && subcommand === 'verify') runLockVerify(options);
     else if (command === 'plan') runPlan(options);
-    else if (command === 'compose') runCompose(options);
+    else if (command === 'compose') await runCompose(options);
     else if (command === 'verify') runVerify(options);
     else if (command === 'inspect') runInspect(options);
     else if (command === 'audit') runAudit(options);

@@ -192,6 +192,7 @@ test('per-kind graph composes, decomposes, and extracts as a deterministic archi
       archivePath: composed.archivePath,
       into: path.join(directory, 'decomposed'),
       registry,
+      verifyAgainstRegistry: true,
       expectedBundleDigest: composed.bundleDigest,
       expectedRecipeHash: composed.recipeHash,
     });

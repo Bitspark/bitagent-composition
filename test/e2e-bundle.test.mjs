@@ -82,6 +82,7 @@ test('end-to-end recursive materialization and declaration archive are determini
 
     const entries = parseZip(readFileSync(first.archivePath));
     assert.deepEqual(entries.map((entry) => entry.name), [
+      'bundle-archive.json',
       'bundle-declaration.json',
       'bundle/bundle-manifest.json',
       'bundle/notice/NOTICE.txt',
@@ -104,6 +105,7 @@ test('end-to-end recursive materialization and declaration archive are determini
       archivePath: first.archivePath,
       into: path.join(directory, 'decomposed'),
       registry: firstRegistry,
+      verifyAgainstRegistry: true,
       expectedBundleDigest: first.bundleDigest,
       expectedRecipeHash: first.recipeHash,
     });

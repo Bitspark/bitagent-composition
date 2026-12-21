@@ -18,7 +18,7 @@ function lockWithPicks(picks) {
   });
 }
 
-test('v1 rejects an untagged Git SHA-256 commit instead of treating it as SHA-1', () => {
+test('v1 rejects an untagged Git SHA-256 commit instead of treating it as SHA-1', async () => {
   const pick = {
     id: 'source',
     role: 'source',
@@ -41,7 +41,7 @@ test('v1 rejects an untagged Git SHA-256 commit instead of treating it as SHA-1'
   );
 });
 
-test('source hand-off rejects two pick IDs that resolve to one directory', () => {
+test('source hand-off rejects two pick IDs that resolve to one directory', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-reproducibility-roots-'));
   try {
     const lock = lockWithPicks([
@@ -76,7 +76,7 @@ test('source hand-off rejects two pick IDs that resolve to one directory', () =>
       lockDigest: digestLock(lock),
       sources: [{ pickId: 'first', root: directory }, { pickId: 'second', root: directory }],
     };
-    assert.throws(
+    await assert.rejects(
       () => composeBundle({ request, sources, outDirectory: directory }),
       (error) => error?.code === 'source_selection_invalid' && /canonical|same directory|reuse/i.test(error.message),
     );

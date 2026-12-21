@@ -43,10 +43,12 @@ const plan = planComposition(lock);
 const request = validateBundleRequest(requestObject);
 ```
 
-`src/index.mjs` is the generic composition surface. Provider lifecycle helpers
-belong to `bitagent-provider-runtime` and are intentionally not a dependency of
-this package. The old permissive lock and per-case result forms are not
-accepted as the new bundle forms.
+`src/index.mjs` is the generic composition surface. The repository provider
+adapter exported by this package defines only a capability boundary. Git,
+workspace, command, archive, and artifact implementations remain supplied by
+the caller. Provider runtime policy is intentionally not a dependency of this
+package. The old permissive lock and per-case result forms are not accepted as
+the new bundle forms.
 
 ## CLI
 
@@ -113,9 +115,10 @@ beside the selected source files. ZIP external attributes preserve executable
 bits, and safe symbolic links whose targets stay inside the selected output are
 preserved as symbolic links. Links with unresolved or outside targets are
 refused. The archive contains `runtime-platform.json` with the build machine
-facts. Consumers must execute the unpacked runtime with network disabled. The
-composition tool records that boundary and cannot enforce arbitrary operating
-system network controls for a later consumer process.
+facts. The composer can request npm's offline mode, but it does not provide an
+operating system network sandbox and cannot enforce network policy for a later
+consumer process. The manifest records that limitation. Consumers that require
+network isolation must enforce it at their execution boundary.
 
 `includeEvidence` and `includeTestReports` are currently refused because the
 bundle manifest has no defined archive placement or report representation for
@@ -173,6 +176,8 @@ export type BundleHandle = {
   readonly path: string;
   readonly facts: readonly BundleFact[];
   readonly slots: SlotMap<BundleHandle>;
+  /** Registry-owned materialized pack, including transformed child slots. */
+  readonly materialized?: MaterializedPack;
 };
 
 export type BundleOutput = {
@@ -206,10 +211,12 @@ export type DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput> = {
   compose(
     pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<MaterializedPack> },
     context: DataPackContext<TCompose>,
+    metadata: BundleNodeMetadata,
   ): MaterializedPack | Promise<MaterializedPack>;
   decompose?(
     pack: { kind: string; facts: readonly BundleFact[]; slots: SlotMap<LogicalPack> },
     context: DataPackContext<TDecompose>,
+    metadata: BundleNodeMetadata,
   ): LogicalPack | Promise<LogicalPack>;
 };
 
@@ -247,9 +254,14 @@ const archive = await composeBundleDeclaration({
 });
 ```
 
-The archive contains `bundle-declaration.json` and the materialized files below
-`bundle/`. The bridge does not add kinds or package-manager behavior. Those
-remain independently registered composers.
+The archive contains a versioned `bundle-archive.json` manifest, the canonical
+`bundle-declaration.json`, and materialized files below `bundle/`. The manifest
+uses the `zip` format with stored entries and a deterministic source-date policy.
+It records a size and SHA-256 digest for the declaration and every payload file,
+including file type and executable mode, then requires the reader to verify the
+listed set exactly. The recipe hash binds the declaration to the materialized
+tree. The bridge does not add kinds or package-manager behavior. Those remain
+independently registered composers.
 
 Inverse operations use the read-only `BundleInput` capability. `createBundleInput`
 validates paths and rejects symbolic links. `decomposeBundleAssembly` reads the
@@ -263,11 +275,15 @@ and returns a path-free logical pack. A kind that supports the inverse operation
 must register a `decompose(pack, context, metadata)` implementation. One-way
 kinds may omit it and the registry reports `implementation_invalid` if callers
 try to decompose one.
+`registry.decomposePack(pack)` performs the same inverse traversal when the
+caller has a path-free materialized pack. `BundleHandle.materialized` preserves
+the complete returned materialized pack when a kind intentionally transforms its
+child slots.
 
 Generic declaration archives have separate extraction and verification semantics.
 `extractBundleArchive` validates the canonical declaration and writes entries
 below the `bundle/` root. `decomposeBundleArchive` is a compatibility bridge for
-archive workflows. It extracts the archive and, when given a registry,
+archive workflows. It extracts the archive and, only when `verifyAgainstRegistry: true` and a registry surface are supplied,
 recomposes the declaration and compares file bytes and executable bits. It does
 not invoke a kind's `decompose` method. Use `registry.decompose` for the true
 recursive inverse, and treat archive extraction as an I/O operation rather than
@@ -279,7 +295,14 @@ Failures are `BundleOperationError` or `BundleRegistryError` values with a stabl
 indexes, and the original `cause` when one exists. Archive failures use the same
 shape with archive entry paths where applicable.
 
-The registry owns recipe addresses, in-flight reuse, cycle rejection, symmetric compose/decompose traversal, operation scopes, and session-local output directories. Decomposition recursively transforms materialized child packs into logical child packs before invoking the parent decomposer. A recipe address is derived from the kind, canonical facts, and normalized slot lists with their child recipe addresses. New bundle meanings such as repositories, single files, directories, npm packages, or pip packages are independent registered kinds. Their facts and composers own the corresponding domain rules. The registry fills `result.path` with the session-local directory, while `result.facts` describes the materialized output. Neither the path nor the returned facts participate in the recipe address. Call `registry.close()` after consumers finish with returned handles.
+The registry owns recipe addresses, in-flight reuse, cycle rejection, symmetric compose/decompose traversal, operation scopes, and session-local output directories. Decomposition recursively transforms materialized child packs into logical child packs before invoking the parent decomposer. A recipe address is derived from the kind, canonical facts, and normalized slot lists with their child recipe addresses. New bundle meanings such as repositories, single files, directories, npm packages, or pip packages are independent registered kinds. Their facts and composers own the corresponding domain rules. The registry fills `result.path` with the session-local directory, while `result.materialized` and `result.facts` describe the materialized output. Neither the path nor the returned facts participate in the recipe address. Call `registry.close()` after consumers finish with returned handles.
+
+For asynchronous external commands, the package exports `runCommand`. It is a
+capability implementation that accepts an `AbortSignal`, timeout, bounded output
+limits, and process-group cleanup. The built-in repository materializer remains
+a synchronous facade around its existing Git/archive operations. A provider that
+needs cancellable build execution should acquire `runCommand` through its
+operation-scoped command capability.
 
 ## Validation
 
