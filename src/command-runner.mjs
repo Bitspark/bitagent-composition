@@ -23,8 +23,8 @@ function integerLimit(value, name) {
 }
 
 function validateCommand(command) {
-  if (!Array.isArray(command) || command.length === 0 || command.some((part) => typeof part !== 'string' || part.length === 0)) {
-    fail('command_invalid', 'command must be a non-empty array of non-empty strings');
+  if (!Array.isArray(command) || command.length === 0 || typeof command[0] !== 'string' || command[0].length === 0 || command.some((part) => typeof part !== 'string')) {
+    fail('command_invalid', 'command must be a non-empty array whose executable is a non-empty string');
   }
   return Object.freeze([...command]);
 }
@@ -73,7 +73,7 @@ export function runCommand(commandValue, options = {}) {
   const forceKillDelayMs = options.forceKillDelayMs ?? DEFAULT_FORCE_KILL_DELAY;
   if (!Number.isSafeInteger(forceKillDelayMs) || forceKillDelayMs < 0) fail('command_options_invalid', 'forceKillDelayMs must be a non-negative safe integer');
   const signal = options.signal;
-  if (signal !== undefined && (typeof signal !== 'object' || typeof signal.addEventListener !== 'function')) fail('command_options_invalid', 'signal must be an AbortSignal');
+  if (signal !== undefined && (typeof signal !== 'object' || typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function')) fail('command_options_invalid', 'signal must be an AbortSignal');
   const env = options.env === undefined ? process.env : { ...process.env, ...options.env };
   const startedAt = Date.now();
   const file = command[0];
