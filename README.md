@@ -138,19 +138,42 @@ is `bitspark.bundle-declaration/v1`.
 
 Each registered kind supplies the domain implementation. The registry validates
 and hashes the declaration, materializes child slots first, and then passes the
-kind's facts and resolved slot directories to its implementation.
+kind's facts, resolved slot bundles, and scoped output context to its
+implementation.
 
 ```ts
+export type Bundle = {
+  path: string;
+  facts: readonly BundleFact[];
+};
+
+export type BundleMaterialization = {
+  path?: string;
+  facts: readonly BundleFact[];
+};
+
+export type BundleContext = {
+  output: {
+    mkdir(relativePath?: string): Promise<void>;
+    writeFile(relativePath: string, bytes: Uint8Array): Promise<void>;
+    readFile(relativePath: string): Promise<Uint8Array>;
+    setExecutable(relativePath: string, executable: boolean): Promise<void>;
+    copy(bundle: Bundle, relativePath?: string): Promise<void>;
+    newContext(relativePath?: string): BundleContext['output'];
+  };
+};
+
 export type BundleMaterializer = {
   materialize(
     facts: readonly BundleFact[],
-    slots: Readonly<Record<string, string>>,
-  ): string | Promise<string>;
+    slots: Readonly<Record<string, Bundle>>,
+    context: BundleContext,
+  ): BundleMaterialization | Promise<BundleMaterialization>;
 };
 
 const registry = new BundleRegistry();
 registry.register('bitspark.node-package/1', nodePackageMaterializer);
-const directory = await registry.bundle(declaration);
+const result = await registry.bundle(declaration);
 ```
 
 The registry owns recipe addresses, in-flight reuse, cycle rejection, and
@@ -158,10 +181,13 @@ session-local output directories. A recipe address is derived from the kind,
 canonical facts, and slot names with their child recipe addresses. New bundle
 meanings such as repositories, single files, directories, npm packages, or pip
 packages are independent registered kinds. Their facts and materializers own
-the corresponding domain rules. Call `registry.close()` after consumers finish
-with the returned directory. The convenience `materializeBundleDeclaration`
-function also requires a caller-owned registry so its session lifetime remains
-explicit.
+the corresponding domain rules. The registry fills `result.path` with the
+session-local directory, while `result.facts` describes the materialized
+output. Neither the path nor the returned facts participate in the recipe
+address. Call `registry.close()` after
+consumers finish with the returned handle. The convenience
+`materializeBundleDeclaration` function also requires a caller-owned registry
+so its session lifetime remains explicit.
 
 ## Validation
 

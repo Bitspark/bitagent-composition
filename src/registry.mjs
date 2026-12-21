@@ -1,7 +1,7 @@
-import { cpSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { cpSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { digestBundleDeclaration, validateBundleDeclaration } from './phase1.mjs';
+import { canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration } from './phase1.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -58,6 +58,88 @@ function absoluteDirectory(value) {
   if (typeof value !== 'string' || !path.isAbsolute(value)) fail('materialization_invalid', 'implementation must return an absolute bundle directory');
   if (!existsSync(value) || !statSync(value).isDirectory() || lstatSync(value).isSymbolicLink()) fail('materialization_invalid', `implementation returned no bundle directory: ${value}`);
   return path.resolve(value);
+}
+
+function safeRelativePath(root, relative, allowRoot = false) {
+  if (typeof relative !== 'string' || relative.includes('\0') || /^[A-Za-z]:[\\/]/u.test(relative) || relative.startsWith('/') || relative.startsWith('\\')) fail('context_path_invalid', 'context paths must be relative', { path: relative });
+  const normalized = relative.replaceAll('\\', '/');
+  if (!allowRoot && (normalized === '' || normalized === '.')) fail('context_path_invalid', 'context file paths must name a file', { path: relative });
+  const parts = normalized.split('/');
+  if (parts.some((part) => part === '' || part === '..' || (part === '.' && normalized !== '.'))) fail('context_path_invalid', 'context paths must not traverse or contain dot segments', { path: relative });
+  const candidate = path.resolve(root, ...parts.filter((part) => part !== '.'));
+  if (!isWithin(root, candidate)) fail('context_path_invalid', 'context path escapes its scope', { path: relative });
+  return candidate;
+}
+
+function ensureDirectoryChain(root, directory) {
+  let current = root;
+  const relative = path.relative(root, directory);
+  for (const part of relative === '' ? [] : relative.split(path.sep)) {
+    current = path.join(current, part);
+    if (existsSync(current)) {
+      const entry = lstatSync(current);
+      if (entry.isSymbolicLink() || !entry.isDirectory()) fail('context_path_invalid', `context directory is not a directory: ${current}`);
+    } else mkdirSync(current);
+  }
+}
+
+function createBundleOutput(root, registryRoot) {
+  const mkdir = async (relative = '.') => {
+    const directory = safeRelativePath(root, relative, true);
+    ensureDirectoryChain(root, directory);
+  };
+  const writeFile = async (relative, bytes) => {
+    const file = safeRelativePath(root, relative);
+    ensureDirectoryChain(root, path.dirname(file));
+    if (existsSync(file)) {
+      const entry = lstatSync(file);
+      if (entry.isSymbolicLink() || !entry.isFile()) fail('context_path_invalid', `context file is not a regular file: ${relative}`);
+    }
+    writeFileSync(file, Buffer.from(bytes));
+  };
+  const readFile = async (relative) => {
+    const file = safeRelativePath(root, relative);
+    const entry = lstatSync(file);
+    if (entry.isSymbolicLink() || !entry.isFile()) fail('context_path_invalid', `context file is not a regular file: ${relative}`);
+    return readFileSync(file);
+  };
+  const setExecutable = async (relative, executable) => {
+    const file = safeRelativePath(root, relative);
+    const entry = lstatSync(file);
+    if (entry.isSymbolicLink() || !entry.isFile()) fail('context_path_invalid', `context file is not a regular file: ${relative}`);
+    chmodSync(file, executable === true ? entry.mode | 0o111 : entry.mode & ~0o111);
+  };
+  const copy = async (bundle, relative = '.') => {
+    if (!isRecord(bundle) || typeof bundle.path !== 'string') fail('context_bundle_invalid', 'context.copy requires a materialized bundle');
+    const source = absoluteDirectory(bundle.path);
+    if (!isWithin(registryRoot, source)) fail('context_bundle_invalid', 'context.copy source is outside the registry session');
+    const destination = safeRelativePath(root, relative, true);
+    if (isWithin(source, destination) || isWithin(destination, source)) fail('context_bundle_invalid', 'context.copy source overlaps its destination');
+    ensureDirectoryChain(root, destination);
+    copyTree(source, destination);
+  };
+  const newContext = (relative = '.') => {
+    const directory = safeRelativePath(root, relative, true);
+    ensureDirectoryChain(root, directory);
+    return createBundleOutput(directory, registryRoot);
+  };
+  return Object.freeze({ mkdir, writeFile, readFile, setExecutable, copy, newContext });
+}
+
+function createBundleContext(root, registryRoot) {
+  return Object.freeze({ output: createBundleOutput(root, registryRoot) });
+}
+
+function materializedBundle(value, expectedPath) {
+  if (!isRecord(value) || !Object.prototype.hasOwnProperty.call(value, 'facts')) fail('materialization_invalid', 'implementation must return { facts }');
+  if (Object.prototype.hasOwnProperty.call(value, 'path') && (typeof value.path !== 'string' || path.resolve(value.path) !== path.resolve(expectedPath))) fail('materialization_invalid', 'implementation result path must be its context output directory');
+  let facts;
+  try {
+    facts = canonicalizeBundleFacts(value.facts);
+  } catch (error) {
+    fail('materialization_invalid', `implementation returned invalid materialized facts: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return facts;
 }
 
 export class BundleRegistry {
@@ -131,32 +213,36 @@ export class BundleRegistry {
   async #build(prepared, ancestors) {
     const resolved = await Promise.all(Object.entries(prepared.slots).map(async ([slot, child]) => [slot, await this.#materialize(child, [...ancestors, { hash: prepared.hash, slot }])]));
     const slots = Object.freeze(Object.fromEntries(resolved));
-    let output;
+    const outputDirectory = mkdtempSync(path.join(this.#stagingDirectory, `${prepared.hash.slice(7, 19)}-output-`));
     try {
-      output = await prepared.implementation.materialize(prepared.declaration.facts, slots);
-    } catch (error) {
-      if (error instanceof BundleRegistryError) throw error;
-      fail('materialization_failed', `bundle kind ${prepared.declaration.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { kind: prepared.declaration.kind, recipeHash: prepared.hash, cause: error });
-    }
-    const source = absoluteDirectory(output);
-    ensureSafeTree(source);
-    const destination = path.join(this.#recipeDirectory, prepared.hash.slice('sha256:'.length));
-    if (path.resolve(source) !== path.resolve(destination)) {
-      if (isWithin(source, destination) || isWithin(destination, source)) fail('materialization_invalid', 'implementation output overlaps the registry destination', { source, destination });
+      let output;
+      try {
+        output = await prepared.implementation.materialize(prepared.declaration.facts, slots, createBundleContext(outputDirectory, this.sessionDirectory));
+      } catch (error) {
+        if (error instanceof BundleRegistryError) throw error;
+        fail('materialization_failed', `bundle kind ${prepared.declaration.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { kind: prepared.declaration.kind, recipeHash: prepared.hash, cause: error });
+      }
+      const facts = materializedBundle(output, outputDirectory);
+      ensureSafeTree(outputDirectory);
+      const destination = path.join(this.#recipeDirectory, prepared.hash.slice('sha256:'.length));
+      if (isWithin(outputDirectory, destination) || isWithin(destination, outputDirectory)) fail('materialization_invalid', 'implementation output overlaps the registry destination', { source: outputDirectory, destination });
       const staging = mkdtempSync(path.join(this.#stagingDirectory, `${prepared.hash.slice(7, 19)}-`));
       try {
-        copyTree(source, staging);
+        copyTree(outputDirectory, staging);
         if (existsSync(destination)) rmSync(destination, { recursive: true, force: true });
         renameSync(staging, destination);
       } catch (error) {
         rmSync(staging, { recursive: true, force: true });
         throw error;
       }
+      ensureSafeTree(destination);
+      const finalPath = realpathSync(destination);
+      const result = Object.freeze({ path: finalPath, facts: freezeTree(facts) });
+      this.#completed.set(prepared.hash, result);
+      return result;
+    } finally {
+      rmSync(outputDirectory, { recursive: true, force: true });
     }
-    ensureSafeTree(destination);
-    const finalPath = realpathSync(destination);
-    this.#completed.set(prepared.hash, finalPath);
-    return finalPath;
   }
 
   close() {

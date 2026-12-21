@@ -144,6 +144,24 @@ function validateBundleFactValue(value, path, active = new Set()) {
   fail('schema_invalid', 'must contain JSON values', path);
 }
 
+function canonicalizeBundleFactsInternal(value, path) {
+  const facts = array(value, path);
+  const factNames = new Set();
+  return facts.map((factValue, index) => {
+    const fact = record(factValue, `${path}[${index}]`);
+    unknown(fact, new Set(['name', 'value']), `${path}[${index}]`);
+    text(fact.name, `${path}[${index}].name`);
+    if (!hasOwn(fact, 'value')) fail('schema_invalid', 'must declare value', `${path}[${index}].value`);
+    if (factNames.has(fact.name)) fail('duplicate_entry', `duplicate fact ${fact.name}`, `${path}[${index}].name`);
+    factNames.add(fact.name);
+    return { name: fact.name, value: validateBundleFactValue(fact.value, `${path}[${index}].value`) };
+  }).sort((left, right) => compareCodeUnits(left.name, right.name));
+}
+
+export function canonicalizeBundleFacts(value) {
+  return canonicalizeBundleFactsInternal(value, 'bundleFacts');
+}
+
 function validateBundleDeclarationInternal(value, path, active) {
   const declaration = record(value, path);
   unknown(declaration, new Set(['form', 'kind', 'facts', 'slots']), path);
@@ -151,17 +169,7 @@ function validateBundleDeclarationInternal(value, path, active) {
   text(declaration.kind, `${path}.kind`);
   if (active.has(declaration)) fail('bundle_cycle', `bundle declaration cycle at ${path}`, path);
   active.add(declaration);
-  const facts = array(declaration.facts, `${path}.facts`);
-  const factNames = new Set();
-  const normalizedFacts = facts.map((factValue, index) => {
-    const fact = record(factValue, `${path}.facts[${index}]`);
-    unknown(fact, new Set(['name', 'value']), `${path}.facts[${index}]`);
-    text(fact.name, `${path}.facts[${index}].name`);
-    if (!hasOwn(fact, 'value')) fail('schema_invalid', 'must declare value', `${path}.facts[${index}].value`);
-    if (factNames.has(fact.name)) fail('duplicate_entry', `duplicate fact ${fact.name}`, `${path}.facts[${index}].name`);
-    factNames.add(fact.name);
-    return { name: fact.name, value: validateBundleFactValue(fact.value, `${path}.facts[${index}].value`) };
-  }).sort((left, right) => compareCodeUnits(left.name, right.name));
+  const normalizedFacts = canonicalizeBundleFactsInternal(declaration.facts, `${path}.facts`);
   const slots = record(declaration.slots, `${path}.slots`);
   const normalizedSlots = {};
   for (const [slot, child] of Object.entries(slots).sort(([left], [right]) => compareCodeUnits(left, right))) {

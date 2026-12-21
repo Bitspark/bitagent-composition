@@ -84,6 +84,7 @@ export function validateMachineFactValues(value: unknown): MachineFactValues;
 export function validateVerifiedBundle(value: unknown): VerifiedBundleContract;
 export function validateBundleDeclaration(value: unknown): BundleDeclaration;
 export function canonicalizeBundleDeclaration(value: unknown): BundleDeclaration;
+export function canonicalizeBundleFacts(value: unknown): readonly BundleFact[];
 export function digestBundleDeclaration(declaration: BundleDeclaration): Sha256;
 export function createBundleDeclaration(input: Omit<BundleDeclaration, 'form'> & Partial<Pick<BundleDeclaration, 'form'>>): BundleDeclaration;
 export function planComposition(lock: CompositionLock): { order: string[]; layers: string[][]; picks: CompositionPick[]; profile?: string; policy: LockPolicy };

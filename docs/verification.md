@@ -79,15 +79,18 @@ archive and result record this platform binding and the selected output roots.
 Recursive bundle declarations use the generic registry contract described by
 `bitspark.bundle-declaration/v1`. The registry resolves every named slot before
 calling its registered kind implementation. It passes the implementation the
-validated fact statements and a map of session-local child directories. Recipe
-addresses include the kind, canonical facts, and child recipe addresses, so the
-same implementation handles a leaf or an arbitrarily deep parent.
+validated fact statements and a map of session-local child handles. Each handle
+contains a `path` and materialization `facts`. Recipe addresses include the
+kind, canonical declaration facts, and child recipe addresses, so the same
+implementation handles a leaf or an arbitrarily deep parent. A returned path or
+materialization fact cannot silently change the recipe address.
 
 The registry rejects declaration cycles, unknown kinds, unsafe output trees, and
-materializers that return anything other than an absolute directory. It copies
-each successful output into its recipe directory and reuses completed or
-in-flight recipes for the lifetime of the registry. The registry session owns
-those directories and must remain open while a caller consumes a returned path.
+invalid materialization facts. Implementations write through the scoped output
+capability supplied in `BundleContext`. The registry copies each successful
+output into its recipe directory and reuses completed or in-flight recipes for
+the lifetime of the registry. The registry session owns those directories and
+must remain open while a caller consumes a returned bundle.
 
 Lock inputs, Git subdirectory selections, and source-only declaration exemptions
 remain refused explicitly until their contract meaning is implemented. A refusal
