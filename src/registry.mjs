@@ -244,6 +244,7 @@ export class BundleRegistry {
   #ownsSession;
   #recipeDirectory;
   #stagingDirectory;
+  #operations = new Set();
   #materializedForHandle = new WeakMap();
   #handleForMaterialized = new WeakMap();
 
@@ -297,6 +298,7 @@ export class BundleRegistry {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
     if (typeof callback !== 'function') fail('operation_invalid', 'withOperation requires a callback');
     const operationScope = createOperationScope();
+    this.#operations.add(operationScope);
     const operation = Object.freeze({
       ...operationScope,
       compose: (declaration) => this.#composeInOperation(declaration, operationScope),
@@ -314,6 +316,8 @@ export class BundleRegistry {
         }
       }
       throw error;
+    } finally {
+      this.#operations.delete(operationScope);
     }
   }
 
@@ -443,7 +447,7 @@ export class BundleRegistry {
 
   close() {
     if (this.#closed) return;
-    if (this.#inFlight.size > 0) fail('registry_busy', 'cannot close a registry with materializations in flight');
+    if (this.#inFlight.size > 0 || this.#operations.size > 0) fail('registry_busy', 'cannot close a registry with bundle operations in flight');
     this.#closed = true;
     if (this.#ownsSession) rmSync(this.sessionDirectory, { recursive: true, force: true });
   }
