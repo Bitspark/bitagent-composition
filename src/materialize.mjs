@@ -186,6 +186,8 @@ export async function composeBundleDeclaration({ declaration: declarationValue, 
   const archivePath = path.join(destinationDirectory, archiveName);
   const bundle = await registry.compose(declaration);
   const recipeHash = await (registry.recipeHash ?? registry.hash).call(registry, declaration);
+  if (bundle === null || typeof bundle !== 'object' || typeof bundle.path !== 'string') fail('registry_invalid', 'registry compose must return a bundle with a path');
+  if (!SHA256.test(recipeHash)) fail('registry_invalid', 'registry recipeHash must be a sha256 digest');
   const declarationEntry = { name: 'bundle-declaration.json', bytes: bytesOf(declaration), executable: false };
   const bundleEntries = collectBundleArchiveEntries(bundle.path);
   const archiveManifest = genericArchiveManifest({ declarationEntry, bundleEntries, recipeHash, sourceDateEpoch });
