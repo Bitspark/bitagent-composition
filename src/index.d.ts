@@ -90,7 +90,7 @@ export const bundleAssemblyKind: 'bitspark.bundle-assembly/1';
 export const bundleAssemblyManifestForm: 'bitspark.bundle-assembly-manifest/v2';
 export const bundleAssemblyComposer: DataPackKind;
 export function registerBundleAssembly(registry: Pick<BundleRegistry, 'register'>): BundleRegistry;
-export class BundleInputError extends Error { code: string; details?: unknown }
+export class BundleInputError extends Error { code: string; details?: BundleErrorDetails }
 export interface BundleInputEntry { path: string; type: 'file' | 'directory'; executable: boolean }
 export interface BundleInput { readonly bundle: Pick<BundleHandle, 'path' | 'facts'>; readFile(relativePath: string): Promise<Uint8Array>; list(relativePath?: string): Promise<readonly BundleInputEntry[]>; child(relativePath: string, facts?: readonly import('./phase1.d.ts').BundleFact[]): BundleInput }
 export interface BundleDecomposition { readonly facts: readonly import('./phase1.d.ts').BundleFact[]; readonly slots: import('./phase1.d.ts').SlotMap<BundleInput>; readonly manifest?: unknown }
