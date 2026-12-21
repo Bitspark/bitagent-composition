@@ -89,8 +89,8 @@ test('registry supports arbitrarily deep recursive declarations', async () => {
         const { facts, slots } = pack;
         const depth = facts.find(([name]) => name === 'depth')?.[1] ?? 'leaf';
         await context.context().writeFile('bundle.txt', Buffer.from(String(depth)));
-        if (slots.child?.[0] !== undefined) await context.context().copy(slots.child[0], 'child');
-        return { kind: pack.kind, facts, slots };
+        if (pack.slots.child?.[0] !== undefined) await context.context().copy(pack.slots.child[0], 'child');
+        return { kind: pack.kind, facts: pack.facts, slots: pack.slots };
       },
     });
     let nested = declaration('fixture.deep/1', [['depth', 0]]);
