@@ -56,8 +56,8 @@ export interface RepositoryBundleDecomposeInput {
 }
 export interface RepositoryBundleComposeResult {
   readonly facts: readonly BundleFact[];
-  readonly manifest?: MaterializedPack;
-  readonly archive?: RepositoryArtifactReference;
+  readonly manifest: MaterializedPack;
+  readonly archive: RepositoryArtifactReference;
   readonly components?: readonly MaterializedPack[];
 }
 export interface RepositoryBundleDecomposeResult {
