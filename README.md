@@ -256,12 +256,28 @@ validates paths and rejects symbolic links. `decomposeBundleAssembly` reads the
 assembly manifest and returns its materialized child inputs. It does not infer
 child declaration kinds because the assembly manifest does not record them.
 
-Generic declaration archives can be extracted with `extractBundleArchive`. The
-function validates the canonical declaration and keeps every entry below the
-`bundle/` root. `decomposeBundleArchive` can also receive a caller-owned
-registry. It rematerializes the declaration and compares file bytes and
-executable bits before extracting, which gives end-to-end archive verification
-without coupling the generic archive to lock-specific manifests.
+The registry is the symmetric codec entry point. `registry.compose(declaration)`
+materializes a declaration and returns a `BundleHandle`. `registry.decompose(handle)`
+recursively reads that handle, invokes each registered kind's `decompose` method,
+and returns a path-free logical pack. A kind that supports the inverse operation
+must register a `decompose(pack, context, metadata)` implementation. One-way
+kinds may omit it and the registry reports `implementation_invalid` if callers
+try to decompose one.
+
+Generic declaration archives have separate extraction and verification semantics.
+`extractBundleArchive` validates the canonical declaration and writes entries
+below the `bundle/` root. `decomposeBundleArchive` is a compatibility bridge for
+archive workflows. It extracts the archive and, when given a registry,
+recomposes the declaration and compares file bytes and executable bits. It does
+not invoke a kind's `decompose` method. Use `registry.decompose` for the true
+recursive inverse, and treat archive extraction as an I/O operation rather than
+logical decomposition.
+
+Failures are `BundleOperationError` or `BundleRegistryError` values with a stable
+`code` and structured `details`. Recursive registry failures include an
+`operation` (`compose` or `decompose`), a node `path` made from slot names and
+indexes, and the original `cause` when one exists. Archive failures use the same
+shape with archive entry paths where applicable.
 
 The registry owns recipe addresses, in-flight reuse, cycle rejection, symmetric compose/decompose traversal, operation scopes, and session-local output directories. Decomposition recursively transforms materialized child packs into logical child packs before invoking the parent decomposer. A recipe address is derived from the kind, canonical facts, and normalized slot lists with their child recipe addresses. New bundle meanings such as repositories, single files, directories, npm packages, or pip packages are independent registered kinds. Their facts and composers own the corresponding domain rules. The registry fills `result.path` with the session-local directory, while `result.facts` describes the materialized output. Neither the path nor the returned facts participate in the recipe address. Call `registry.close()` after consumers finish with returned handles.
 

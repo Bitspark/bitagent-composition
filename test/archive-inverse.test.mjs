@@ -70,6 +70,40 @@ test('decompose optionally rematerializes and proves the archive tree before ext
   }
 });
 
+test('archive decompose bridge verifies by compose, while registry decompose invokes the codec inverse', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-archive-symmetry-'));
+  const registry = new BundleRegistry();
+  let decomposeCalls = 0;
+  try {
+    registry.register('fixture.archive-symmetry/1', {
+      async compose({ kind, facts, slots }, context) {
+        await context.context().writeFile('value.txt', Buffer.from('symmetric\n'));
+        return { kind, facts, slots };
+      },
+      decompose({ kind, facts }) {
+        decomposeCalls += 1;
+        return { kind, facts, slots: {} };
+      },
+    });
+    const declarationValue = declaration('fixture.archive-symmetry/1', [['value', 'symmetric']]);
+    const composed = await composeBundleDeclaration({ declaration: declarationValue, registry, outDirectory: directory });
+    await decomposeBundleArchive({
+      archivePath: composed.archivePath,
+      into: path.join(directory, 'extracted'),
+      registry,
+      expectedBundleDigest: composed.bundleDigest,
+      expectedRecipeHash: composed.recipeHash,
+    });
+    assert.equal(decomposeCalls, 0, 'archive verification should not invoke a codec decompose method');
+    const logical = await registry.decompose(composed.bundle);
+    assert.deepEqual(logical, { kind: declarationValue.kind, facts: declarationValue.facts, slots: {} });
+    assert.equal(decomposeCalls, 1);
+  } finally {
+    registry.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('decompose rejects a tampered file when a registry is supplied', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-archive-tamper-'));
   const registry = makeRegistry();
