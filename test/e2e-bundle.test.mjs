@@ -150,9 +150,10 @@ test('end-to-end context and archive path boundaries reject unsafe output', asyn
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-e2e-safety-'));
   const registry = new BundleRegistry();
   registry.register('e2e.unsafe/1', {
-    async compose({ facts, slots }, context) {
+    async compose(pack, context) {
+        const { facts, slots } = pack;
       await context.context().writeFile('../escape.txt', Buffer.from('blocked'));
-      return { facts };
+      return { kind: pack.kind, facts, slots };
     },
   });
   try {

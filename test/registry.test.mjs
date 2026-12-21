@@ -11,20 +11,22 @@ test('recursive registry resolves named slots and returns a bundle directory', a
   try {
     const calls = [];
     registry.register('fixture.leaf/1', {
-      compose: async ({ facts, slots }, context) => {
+      compose: async (pack, context) => {
+        const { facts, slots } = pack;
         calls.push(['leaf', facts, slots]);
         await context.context().writeFile('bundle.txt', Buffer.from(facts.find(([name]) => name === 'value')[1]));
-        return { facts };
+        return { kind: pack.kind, facts, slots };
       },
     });
     registry.register('fixture.parent/1', {
-      compose: async ({ facts, slots }, context) => {
+      compose: async (pack, context) => {
+        const { facts, slots } = pack;
         calls.push(['parent', facts, slots]);
         assert.deepEqual(Object.keys(slots), ['leaf']);
         await context.context().writeFile('bundle.txt', Buffer.from(facts.find(([name]) => name === 'value')[1]));
         await context.context().copy(slots.leaf[0], 'child');
         await context.context().newContext('nested').writeFile('marker.txt', Buffer.from('scoped'));
-        return { facts: [['produced', 'parent']] };
+        return { kind: pack.kind, facts: [['produced', 'parent']], slots: pack.slots };
       },
     });
     const rootDeclaration = declaration('fixture.parent/1', [['value', 'parent']], { leaf: [declaration('fixture.leaf/1', [['value', 'leaf']])] });
@@ -58,11 +60,12 @@ test('registry reuses a completed recipe and rejects recursive declaration cycle
   try {
     let calls = 0;
     registry.register('fixture.leaf/1', {
-      async compose({ facts, slots }, context) {
+      async compose(pack, context) {
+        const { facts, slots } = pack;
         calls += 1;
         await new Promise((resolve) => setTimeout(resolve, 5));
         await context.context().writeFile('bundle.txt', Buffer.from('leaf'));
-        return { facts: [['value', 'same']] };
+        return { kind: pack.kind, facts: [['value', 'same']], slots: pack.slots };
       },
     });
     const leafDeclaration = declaration('fixture.leaf/1', [['value', 'same']]);
@@ -82,11 +85,12 @@ test('registry supports arbitrarily deep recursive declarations', async () => {
   const registry = new BundleRegistry();
   try {
     registry.register('fixture.deep/1', {
-      compose: async ({ facts, slots }, context) => {
+      compose: async (pack, context) => {
+        const { facts, slots } = pack;
         const depth = facts.find(([name]) => name === 'depth')?.[1] ?? 'leaf';
         await context.context().writeFile('bundle.txt', Buffer.from(String(depth)));
         if (slots.child?.[0] !== undefined) await context.context().copy(slots.child[0], 'child');
-        return { facts };
+        return { kind: pack.kind, facts, slots };
       },
     });
     let nested = declaration('fixture.deep/1', [['depth', 0]]);
@@ -113,9 +117,10 @@ test('registry scopes materializer side effects to the bundle output', async () 
   const registry = new BundleRegistry();
   try {
     registry.register('fixture.scoped/1', {
-      async compose({ facts, slots }, context) {
+      async compose(pack, context) {
+        const { facts, slots } = pack;
         await context.context().writeFile('../escape.txt', Buffer.from('blocked'));
-        return { facts };
+        return { kind: pack.kind, facts, slots };
       },
     });
     await assert.rejects(() => registry.compose(declaration('fixture.scoped/1')), (error) => error.code === 'context_path_invalid');
