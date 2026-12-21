@@ -53,6 +53,28 @@ test('phase contracts validate logical and materialized packs independently', as
   }
 });
 
+test('identity-free multisets canonicalize by child content while preserving multiplicity', () => {
+  const registry = new BundleRegistry();
+  registry.register('phase.multiset/1', {
+    compose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
+  }, {
+    ports: { items: { min: 0, max: 'many', ordering: 'multiset' } },
+    unknownPorts: 'reject',
+  });
+  try {
+    const first = declaration('phase.multiset/1', [], {
+      items: [declaration('phase.item/1', [['value', 'b']]), declaration('phase.item/1', [['value', 'a']]), declaration('phase.item/1', [['value', 'a']])],
+    });
+    const second = declaration('phase.multiset/1', [], {
+      items: [declaration('phase.item/1', [['value', 'a']]), declaration('phase.item/1', [['value', 'b']]), declaration('phase.item/1', [['value', 'a']])],
+    });
+    assert.equal(registry.recipeHash(first), registry.recipeHash(second));
+    assert.equal(registry.canonicalize(first).slots.items.length, 3);
+  } finally {
+    registry.close();
+  }
+});
+
 test('node metadata carries operation and recursive path to factories and codecs', async () => {
   const registry = new BundleRegistry();
   const seen = [];
@@ -181,7 +203,7 @@ test('registry waits for sibling codecs before deferred cleanup after failure', 
       compose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
     });
     await assert.rejects(() => registry.compose(declaration('phase.sibling-root/1', [], {
-      children: [declaration('phase.fail-sibling/1'), declaration('phase.slow-sibling/1')],
+      children: [declaration('phase.slow-sibling/1'), declaration('phase.fail-sibling/1')],
     })), (error) => error?.code === 'materialization_failed');
     assert.equal(slowFinished, true);
     assert.equal(cleanupObserved, true);

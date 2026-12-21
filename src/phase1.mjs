@@ -188,7 +188,7 @@ function validateSlotRule(value, path) {
       fail('schema_invalid', 'digest identity cannot declare name or normalize', `${path}.identity`);
     }
   }
-  if ((rule.ordering === 'set' || rule.ordering === 'multiset') && !hasOwn(rule, 'identity')) fail('schema_invalid', 'set and multiset ports require an identity rule', path);
+  if (rule.ordering === 'set' && !hasOwn(rule, 'identity')) fail('schema_invalid', 'set ports require an identity rule', path);
   let expectedKinds;
   if (hasOwn(rule, 'expectedKinds')) {
     expectedKinds = array(rule.expectedKinds, `${path}.expectedKinds`).map((kind, index) => text(kind, `${path}.expectedKinds[${index}]`));
