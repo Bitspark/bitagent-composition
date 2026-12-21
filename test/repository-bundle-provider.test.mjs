@@ -7,7 +7,9 @@ import {
   repositoryArtifactKind,
   repositoryBundleKind,
   repositoryBundleContract,
+  repositoryLockKind,
   repositoryManifestKind,
+  repositoryPickKind,
 } from '../src/repository-bundle-provider.mjs';
 import { validateDataPackContract } from '../src/phase1.mjs';
 import { BundleRegistry } from '../src/registry.mjs';
@@ -39,7 +41,7 @@ test('repository provider codec returns a recursive materialized pack with an ar
     },
   });
   const codec = createRepositoryBundleCodec(provider);
-  const logical = pack(repositoryBundleKind, [['compositionId', 'example']], { lock: [pack('bitspark.lock/1')], picks: [pack('bitspark.pick/1', [['id', 'compiler']])] });
+  const logical = pack(repositoryBundleKind, [['compositionId', 'example']], { lock: [pack(repositoryLockKind)], picks: [pack(repositoryPickKind, [['id', 'compiler']])] });
   const materialized = await codec.compose(logical, { context: () => ({}) }, { operation: 'compose', path: ['root'], signal: new AbortController().signal });
   assert.equal(materialized.kind, repositoryBundleKind);
   assert.deepEqual(materialized.facts, [['status', 'succeeded']]);
@@ -126,16 +128,16 @@ test('repository provider codec composes through the registry with transformed s
   const registry = new BundleRegistry();
   try {
     const leaf = { compose: async (node) => node };
-    registry.register('bitspark.lock/1', leaf);
-    registry.register('bitspark.pick/1', leaf);
+    registry.register(repositoryLockKind, leaf);
+    registry.register(repositoryPickKind, leaf);
     registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
     const result = await registry.compose(pack(repositoryBundleKind, [], {
-      lock: [pack('bitspark.lock/1')],
-      picks: [pack('bitspark.pick/1', [['id', 'compiler']])],
+      lock: [pack(repositoryLockKind)],
+      picks: [pack(repositoryPickKind, [['id', 'compiler']])],
     }));
     assert.equal(result.kind, repositoryBundleKind);
     assert.equal(seenNode.slots.lock.length, 1);
-    assert.equal(seenNode.slots.picks[0].kind, 'bitspark.pick/1');
+    assert.equal(seenNode.slots.picks[0].kind, repositoryPickKind);
     assert.equal(result.facts[0][1], 'succeeded');
   } finally {
     registry.close();

@@ -7,6 +7,8 @@
  */
 
 export const repositoryBundleKind = 'bitspark.repository.bundle/1';
+export const repositoryLockKind = 'bitspark.lock/1';
+export const repositoryPickKind = 'bitspark.pick/1';
 export const repositoryArtifactKind = 'bitspark.artifact.ref/1';
 export const repositoryManifestKind = 'bitspark.repository.manifest/1';
 export const repositoryComponentKind = 'bitspark.repository.component/1';
@@ -135,8 +137,8 @@ export const repositoryBundleContract = Object.freeze({
   materializedSlots: 'transform',
   logical: Object.freeze({
     ports: Object.freeze({
-      lock: Object.freeze({ min: 1, max: 1, order: 'ordered' }),
-      picks: Object.freeze({ min: 1, max: 'many', order: 'set', identity: { kind: 'fact', name: 'id', normalize: 'string' } }),
+      lock: Object.freeze({ min: 1, max: 1, order: 'ordered', expectedKinds: [repositoryLockKind] }),
+      picks: Object.freeze({ min: 1, max: 'many', order: 'set', expectedKinds: [repositoryPickKind], identity: { kind: 'fact', name: 'id', normalize: 'string' } }),
     }),
     unknownPorts: 'reject',
   }),

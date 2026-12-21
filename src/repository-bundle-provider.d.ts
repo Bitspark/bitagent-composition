@@ -2,6 +2,8 @@ import type { BundleFact, DataPackContract, LogicalPack, MaterializedPack, SlotM
 import type { DataPackContext, DataPackKind } from './index.d.ts';
 
 export const repositoryBundleKind: 'bitspark.repository.bundle/1';
+export const repositoryLockKind: 'bitspark.lock/1';
+export const repositoryPickKind: 'bitspark.pick/1';
 export const repositoryArtifactKind: 'bitspark.artifact.ref/1';
 export const repositoryManifestKind: 'bitspark.repository.manifest/1';
 export const repositoryComponentKind: 'bitspark.repository.component/1';
