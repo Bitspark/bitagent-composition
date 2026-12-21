@@ -212,13 +212,13 @@ function createOperationScope() {
   return Object.freeze(scope);
 }
 
-function materializedBundle(value, expectedKind, schemaResolver, defaultSlots = {}) {
-  if (!isRecord(value) || !Object.prototype.hasOwnProperty.call(value, 'facts')) fail('materialization_invalid', 'implementation must return { facts }');
-  if (Object.prototype.hasOwnProperty.call(value, 'kind') && value.kind !== expectedKind) fail('materialization_invalid', `implementation result kind must be ${expectedKind}`);
+function materializedBundle(value, expectedKind, schemaResolver) {
+  if (!isRecord(value) || !Object.prototype.hasOwnProperty.call(value, 'kind') || !Object.prototype.hasOwnProperty.call(value, 'facts') || !Object.prototype.hasOwnProperty.call(value, 'slots')) fail('materialization_invalid', 'implementation must return a recursive { kind, facts, slots } materialized pack');
+  if (value.kind !== expectedKind) fail('materialization_invalid', `implementation result kind must be ${expectedKind}`);
   const candidate = {
-    kind: expectedKind,
+    kind: value.kind,
     facts: value.facts,
-    slots: Object.prototype.hasOwnProperty.call(value, 'slots') ? value.slots : defaultSlots,
+    slots: value.slots,
   };
   try {
     return validateBundleDeclaration(candidate, schemaResolver);
@@ -407,7 +407,7 @@ export class BundleRegistry {
         if (error instanceof BundleRegistryError) throw error;
         fail('materialization_failed', `bundle kind ${prepared.declaration.kind} failed: ${error instanceof Error ? error.message : String(error)}`, { kind: prepared.declaration.kind, recipeHash: prepared.hash, cause: error });
       }
-      const materialized = materializedBundle(output, prepared.declaration.kind, (kind) => this.#implementations.get(kind)?.schema, slots);
+      const materialized = materializedBundle(output, prepared.declaration.kind, (kind) => this.#implementations.get(kind)?.schema);
       const facts = materialized.facts;
       ensureSafeTree(outputDirectory);
       const destination = path.join(this.#recipeDirectory, prepared.hash.slice('sha256:'.length));
