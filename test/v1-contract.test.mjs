@@ -189,6 +189,48 @@ test('v1 operation scopes run failure cleanup and abort their signal', async () 
   }
 });
 
+test('v1 registry validates kind slot schemas before side effects', async () => {
+  const registry = new BundleRegistry();
+  let composeCalls = 0;
+  registry.register('v1.schema/1', {
+    async compose(pack) {
+      composeCalls += 1;
+      assert.deepEqual(pack.slots.optional, []);
+      assert.equal(pack.slots.required.length, 1);
+      return { kind: pack.kind, facts: pack.facts, slots: pack.slots };
+    },
+  }, undefined, {
+    ports: {
+      required: { min: 1, max: 1, order: 'ordered' },
+      optional: { min: 0, max: 'many', order: 'ordered' },
+    },
+    unknownPorts: 'reject',
+  });
+  registry.register('v1.schema-child/1', {
+    async compose(pack) {
+      return { kind: pack.kind, facts: pack.facts, slots: {} };
+    },
+  });
+  try {
+    await assert.rejects(
+      () => registry.compose(declaration('v1.schema/1', [], { required: [] })),
+      (error) => error?.code === 'schema_invalid',
+    );
+    await assert.rejects(
+      () => registry.compose(declaration('v1.schema/1', [], { required: [declaration('v1.schema-child/1')], extra: [] })),
+      (error) => error?.code === 'unknown_field',
+    );
+    assert.equal(composeCalls, 0);
+
+    await registry.compose(declaration('v1.schema/1', [], {
+      required: [declaration('v1.schema-child/1')],
+    }));
+    assert.equal(composeCalls, 1);
+  } finally {
+    registry.close();
+  }
+});
+
 test('v1 recursive bundles survive archive round-trip with ordered child lists', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-v1-archive-'));
   const registry = new BundleRegistry();
