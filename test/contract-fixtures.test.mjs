@@ -12,6 +12,7 @@ import {
   validateBundleRequest,
   validateBundleResult,
   validateCompositionSources,
+  validateDataPackContract,
   validateLock,
   validateMachineFactValues,
   validateMachineFacts,
@@ -38,6 +39,7 @@ function validateByForm(value) {
     case 'bitspark.repository-targets/v1': return validateRepositoryTargets(value);
     case 'bitspark.machine-facts/v1': return validateMachineFacts(value);
     case 'bitspark.machine-fact-values/v1': return validateMachineFactValues(value);
+    case 'bitspark.bundle-kind-contract/1': return validateDataPackContract(value);
     default: throw new Error(`no reader for ${value.form ?? value.schema}`);
   }
 }
