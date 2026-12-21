@@ -262,3 +262,35 @@ test('v1 recursive bundles survive archive round-trip with ordered child lists',
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('v1 generic archives persist the registry-canonical declaration', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-v1-schema-archive-'));
+  const registry = new BundleRegistry();
+  registry.register('v1.archive-schema/1', {
+    async compose(pack, context) {
+      await context.context().writeFile('value.txt', Buffer.from('archive'));
+      return { kind: pack.kind, facts: pack.facts, slots: pack.slots };
+    },
+  }, undefined, {
+    ports: { plugins: { min: 0, max: 'many', order: 'ordered' } },
+    unknownPorts: 'reject',
+  });
+  const logical = declaration('v1.archive-schema/1', [['value', 'archive']]);
+  try {
+    const composed = await composeBundleDeclaration({
+      declaration: logical,
+      registry,
+      outDirectory: path.join(root, 'composed'),
+    });
+    const extracted = extractBundleArchive({
+      archivePath: composed.archivePath,
+      into: path.join(root, 'extracted'),
+      expectedBundleDigest: composed.bundleDigest,
+      expectedRecipeHash: composed.recipeHash,
+    });
+    assert.deepEqual(extracted.declaration.slots, { plugins: [] });
+  } finally {
+    registry.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
