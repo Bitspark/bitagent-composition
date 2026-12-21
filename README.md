@@ -62,6 +62,11 @@ to stderr. `compose` performs source-only materialization with network off,
 writes a deterministic stored ZIP and result, reopens the temporary archive,
 and only then publishes the requested archive path. `verify --archive` checks
 the ZIP, lock, manifest, file hashes, and extraction paths before unpacking.
+The verified-bundle proof deliberately contains identity digests only. Consumers
+read component folder, repository, and commit identities from the extracted
+root `manifest.json`, whose canonical digest is the proof's `manifestDigest`.
+This binds component identity to the verified manifest without duplicating a
+second component catalogue in the proof form.
 
 ## Ownership
 
