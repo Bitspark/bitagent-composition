@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  parseJson,
+  planComposition,
+  validateAuditReport,
+  validateBundleManifest,
+  validateBundleRequest,
+  validateBundleResult,
+  validateCompositionSources,
+  validateLock,
+  validateMachineFactValues,
+  validateMachineFacts,
+  validateRepositoryRole,
+  validateRepositoryTargets,
+  validateVerifiedBundle,
+  targetRequirementsSatisfied,
+} from '../src/phase1.mjs';
+
+const fixtureRoot = path.dirname(path.dirname(fileURLToPath(import.meta.resolve('@bitspark/bitagent-composition-interface/fixtures/valid/valid-lock.json'))));
+const read = (file) => readFileSync(path.join(fixtureRoot, file), 'utf8');
+
+function validateByForm(value) {
+  switch (value.form ?? value.schema) {
+    case 'bitagent.composition.lock/1': return validateLock(value);
+    case 'bitagent.composition.bundle-request/1': return validateBundleRequest(value);
+    case 'bitagent.composition.bundle/1': return validateBundleManifest(value);
+    case 'bitagent.composition.bundle-result/1': return validateBundleResult(value);
+    case 'bitagent.composition.audit-report/1': return validateAuditReport(value);
+    case 'bitagent.composition.sources/1': return validateCompositionSources(value);
+    case 'bitagent.composition.verified-bundle/1': return validateVerifiedBundle(value);
+    case 'bitspark.repository-role/v1': return validateRepositoryRole(value);
+    case 'bitspark.repository-targets/v1': return validateRepositoryTargets(value);
+    case 'bitspark.machine-facts/v1': return validateMachineFacts(value);
+    case 'bitspark.machine-fact-values/v1': return validateMachineFactValues(value);
+    default: throw new Error(`no reader for ${value.form ?? value.schema}`);
+  }
+}
+
+test('all shared valid fixtures pass their contract reader', () => {
+  for (const file of readdirSync(path.join(fixtureRoot, 'valid')).filter((name) => name.endsWith('.json'))) {
+    const value = parseJson(read(`valid/${file}`), file);
+    assert.doesNotThrow(() => validateByForm(value), file);
+    if (value.form === 'bitagent.composition.lock/1') assert.doesNotThrow(() => planComposition(value), file);
+  }
+});
+
+test('all shared invalid fixtures produce their declared refusal', () => {
+  const expected = JSON.parse(read('expect.json'));
+  for (const [file, refusal] of Object.entries(expected)) {
+    assert.throws(() => {
+      const value = parseJson(read(file), file);
+      if (file.endsWith('dependency-cycle.json') || file.endsWith('missing-dependency.json')) {
+        planComposition(value);
+      } else {
+        validateByForm(value);
+      }
+    }, (error) => error?.code === refusal.code, file);
+  }
+});
+
+test('runner target requirements compare declared machine facts', () => {
+  const targets = JSON.parse(read('valid/valid-repository-targets.json'));
+  const target = targets.targets.test;
+  assert.equal(targetRequirementsSatisfied(target, { node: '24.21.0' }), true);
+  assert.equal(targetRequirementsSatisfied(target, { node: '23.9.0' }), false);
+  assert.equal(targetRequirementsSatisfied({ purpose: 'test', commands: { any: ['node'] }, requires: { facts: [{ name: 'executor', equals: 'local' }] } }, { executor: 'remote' }), false);
+});

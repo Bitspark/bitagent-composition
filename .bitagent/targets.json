@@ -21,6 +21,11 @@
     "test-only": {
       "purpose": "test",
       "commands": { "any": ["npm", "test"] }
+    },
+    "contract-fixtures": {
+      "purpose": "test",
+      "description": "Validate every shared contract fixture through the generic contract readers.",
+      "commands": { "any": ["node", "--test", "test/contract-fixtures.test.mjs"] }
     }
   }
 }

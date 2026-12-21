@@ -16,7 +16,10 @@ supplies the schemas and fixtures at one pinned commit.
 
 Locks select immutable Git commits or artifact digests. Picks declare roles, kinds (including `runtime` for lifecycle providers), interface claims, dependencies, build profiles, and outputs. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
 
-The pure library validates every Phase 1 form, plans an acyclic dependency graph, checks selected interface claims, and constructs validated records. It does not fetch repositories, execute package scripts, write archives, or run candidate code. Those effects belong to later adapters behind explicit interfaces.
+The library validates every shared form, plans an acyclic dependency graph,
+checks selected interface claims, and constructs validated records. Its source
+materializer accepts folders handed over by a runner. It does not fetch,
+install dependencies, or run candidate tests.
 
 ## Library
 
@@ -35,11 +38,10 @@ const plan = planComposition(lock);
 const request = validateBundleRequest(requestObject);
 ```
 
-`src/index.mjs` is the pure composition surface. Provider lifecycle helpers
+`src/index.mjs` is the generic composition surface. Provider lifecycle helpers
 belong to `bitagent-provider-runtime` and are intentionally not a dependency of
 this package. The old permissive lock and per-case result forms are not
-accepted as the new bundle forms. Main runs still use their existing forms.
-Migration to these versioned forms is a later integration step.
+accepted as the new bundle forms.
 
 ## CLI
 
@@ -48,12 +50,18 @@ The pure Phase 1 CLI is `bitagent-bundle`.
 ```text
 node bin/bitagent-bundle.mjs lock verify --file lock.json
 node bin/bitagent-bundle.mjs plan --options request.json
+node bin/bitagent-bundle.mjs compose --options request.json --sources sources.json --out out
+node bin/bitagent-bundle.mjs verify --archive out/bundle.zip --into unpacked
 node bin/bitagent-bundle.mjs verify --manifest manifest.json --result result.json --request request.json
 node bin/bitagent-bundle.mjs inspect --manifest manifest.json
 node bin/bitagent-bundle.mjs audit --config audit.json
 ```
 
-Each successful command writes machine-readable JSON to stdout. Diagnostics go to stderr. `compose` is recognized but deliberately reports that operational materialization is a later phase. It does not claim to create an archive.
+Each successful command writes machine-readable JSON to stdout. Diagnostics go
+to stderr. `compose` performs source-only materialization with network off,
+writes a deterministic stored ZIP and result, reopens the temporary archive,
+and only then publishes the requested archive path. `verify --archive` checks
+the ZIP, lock, manifest, file hashes, and extraction paths before unpacking.
 
 ## Ownership
 
@@ -71,4 +79,7 @@ npm test
 npm run typecheck
 ```
 
-Phase 1 tests are fixture-based and cover duplicate-key rejection, canonical digesting, dependency order and cycles, interface claims, strict schemas, and CLI-compatible records. Git checkout, package installation, deterministic ZIP creation, sandboxing, caching, runner integration, and family adapters remain later phases.
+Tests cover duplicate-key rejection, canonical digesting, dependency order and
+cycles, interface claims, repository-target validation, deterministic ZIP
+creation, archive reopening, and strict shared schemas. A runner remains
+responsible for handing compose the declared source folders and machine facts.

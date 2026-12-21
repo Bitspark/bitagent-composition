@@ -20,6 +20,7 @@ import {
   createBundleManifest,
   createBundleResult,
   createAuditReport,
+  validateRepositoryRole,
 } from '../src/phase1.mjs';
 
 const readFixture = (name) => parseJson(readFileSync(contractFixturePath(name), 'utf8'), name);
@@ -50,6 +51,12 @@ test('runtime picks are accepted as a distinct non-interface kind', () => {
   const lock = validLock();
   lock.picks[2].kind = 'runtime';
   assert.doesNotThrow(() => validateLock(lock));
+});
+
+test('repository roles accept domain-owned lower-kebab names', () => {
+  const role = validateRepositoryRole({ schema: 'bitspark.repository-role/v1', role: 'contract-one-interface', serves: ['triple-store-one'], uses: [] });
+  assert.equal(role.role, 'contract-one-interface');
+  assert.throws(() => validateRepositoryRole({ schema: 'bitspark.repository-role/v1', role: 'ContractOne', serves: [], uses: [] }), /lower-kebab/i);
 });
 
 test('set-like ordering does not alter the lock digest', () => {

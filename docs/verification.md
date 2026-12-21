@@ -1,5 +1,6 @@
-# Composition verification is deliberately a pure Phase 1 package. It does not
-# fetch sources, install dependencies, execute provider code, or write archives.
+# Composition verification has a pure Phase 1 package and a source-only materializer.
+# The materializer consumes handed-over clean Git checkouts and writes a verified
+# source archive without installing dependencies or executing provider code.
 
 The pure operations validate the versioned lock, bundle-request, bundle-manifest,
 bundle-result, and audit-report forms from `bitagent-composition-interface`.
@@ -38,7 +39,14 @@ The declared typecheck runs TypeScript over `src/index.d.ts` and
 modules. This keeps the public declaration files syntactically and
 structurally valid while the implementation remains JavaScript.
 
-Materialization, archive creation, sandboxing, and provider-runtime bundle
-opening are later phases. The CLI reports `compose` as unavailable instead of
-claiming to have produced a bundle. Main runs retain their current forms until
-a later migration.
+Source materialization is intentionally bounded. It requires `mode: "source"`,
+network `off`, `installDependencies: false`, and `runTests: false`. It checks each
+source at the lock commit, reads committed Git blobs, sorts archive entries by
+UTF-16 path order, writes the lock and manifest, reopens the archive, and writes
+a bundle result. Runtime bundles, dependency installation, provider execution,
+and test reports remain later phases.
+
+```text
+node bin/bitagent-bundle.mjs compose --options request.json --sources sources.json --out out
+node bin/bitagent-bundle.mjs verify --archive out/bundle.zip --into unpacked
+```

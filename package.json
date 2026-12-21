@@ -23,13 +23,13 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/phase1.mjs && node --check bin/bitagent-bundle.mjs"
+    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/phase1.mjs && node --check src/materialize.mjs && node --check bin/bitagent-bundle.mjs"
   },
   "devDependencies": {
     "typescript": "7.0.2"
   },
   "license": "MIT",
   "dependencies": {
-    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#6dcee3c22fd172c6d62de686a39ba2e14d2cac52"
+    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#be7ba0f1617b7af3ec6d6f069077f7a54219607c"
   }
 }

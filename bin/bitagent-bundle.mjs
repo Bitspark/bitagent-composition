@@ -17,6 +17,7 @@ import {
   validateBundleResult,
   validateLock,
 } from '../src/phase1.mjs';
+import { composeBundle, verifyArchiveFile } from '../src/materialize.mjs';
 
 const EXIT = Object.freeze({
   ok: 0,
@@ -32,7 +33,8 @@ const EXIT = Object.freeze({
 const usage = `Usage:
   bitagent-bundle lock verify --file lock.json
   bitagent-bundle plan --options options.json
-  bitagent-bundle compose --options options.json
+  bitagent-bundle compose --options options.json --sources sources.json --out directory
+  bitagent-bundle verify --archive bundle.zip --into directory [--result result.json] [--request request.json]
   bitagent-bundle verify --manifest manifest.json [--result result.json] [--request request.json]
   bitagent-bundle inspect --manifest manifest.json
   bitagent-bundle audit --config audit.json`;
@@ -73,7 +75,7 @@ function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
   if (code.includes('lock_digest')) return 'schema';
   if (code.includes('identity')) return 'identity_mismatch';
-  if (code.includes('dependency') || code.includes('cycle') || code.includes('interface') || code.includes('role') || code.includes('source') || code.includes('commit')) return 'graph';
+  if (code.includes('dependency') || code.includes('cycle') || code.includes('interface') || code.includes('role') || code.includes('source') || code.includes('commit') || code.includes('declaration')) return 'graph';
   if (code.includes('archive')) return 'archive';
   if (code.includes('policy') || code.includes('execution')) return 'policy';
   if (code.includes('output')) return 'output';
@@ -101,12 +103,29 @@ function runPlan(options) {
 
 function runCompose(options) {
   const request = validateBundleRequest(readJson(requireOption(options, 'options')));
-  fail('policy', 'compose is not available in Phase 1. Pure planning is available through plan.', { form: bundleRequestForm, compositionId: request.lock.compositionId, lockDigest: digestLock(request.lock) });
+  const sources = readJson(requireOption(options, 'sources'));
+  const composed = composeBundle({ request, sources, outDirectory: requireOption(options, 'out') });
+  process.stdout.write(`${JSON.stringify({ ok: true, form: bundleManifestForm, archivePath: composed.archivePath, resultPath: composed.resultPath, bundleId: composed.manifest.bundleId, lockDigest: composed.lockDigest, requestDigest: composed.requestDigest })}\n`);
 }
 
 function runVerify(options) {
   if (options.archive !== undefined) {
-    fail('policy', 'archive verification is not available in Phase 1. Use --manifest and --result for pure validation.');
+    const verified = verifyArchiveFile({
+      archivePath: requireOption(options, 'archive'),
+      into: requireOption(options, 'into'),
+      expectedBundleDigest: options['expect-bundle-digest'],
+      expectedLockDigest: options['expect-lock-digest'],
+      expectedManifestDigest: options['expect-manifest-digest'],
+      maxArchiveBytes: options['max-archive-bytes'] === undefined ? undefined : Number(options['max-archive-bytes']),
+    });
+    const result = options.result === undefined ? undefined : validateBundleResult(readJson(options.result));
+    const request = options.request === undefined ? undefined : validateBundleRequest(readJson(options.request));
+    if (request !== undefined && digestLock(request.lock) !== verified.proof.lockDigest) throw Object.assign(new Error('bundle request lockDigest does not match archive lockDigest'), { code: 'identity_mismatch' });
+    if (result !== undefined) {
+      if (result.lockDigest !== verified.proof.lockDigest) throw Object.assign(new Error('bundle result lockDigest does not match archive lockDigest'), { code: 'identity_mismatch' });
+      if (result.archive?.sha256 !== verified.proof.bundleDigest) throw Object.assign(new Error('bundle result archive digest does not match archive'), { code: 'identity_mismatch' });
+    }
+    process.stdout.write(`${JSON.stringify({ ok: true, ...verified.proof, into: verified.into, bytes: verified.bytes })}\n`);
     return;
   }
   const manifest = validateBundleManifest(readJson(requireOption(options, 'manifest')));

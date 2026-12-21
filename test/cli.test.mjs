@@ -27,12 +27,12 @@ test('plan is pure and returns deterministic dependency layers', () => {
   assert.deepEqual(output.plan.layers, [['fixture-interface'], ['fixture-implementation'], ['fixture-harness']]);
 });
 
-test('compose is explicit about the Phase 1 boundary', () => {
+test('compose requires handed-over sources', () => {
   const result = run('compose', '--options', fixture('valid-request.json'));
-  assert.equal(result.status, 6);
+  assert.equal(result.status, 2);
   const output = JSON.parse(result.stdout);
   assert.equal(output.ok, false);
-  assert.equal(output.code, 'policy');
+  assert.equal(output.code, 'schema');
 });
 
 test('verify binds a result requestDigest when a request is supplied', () => {

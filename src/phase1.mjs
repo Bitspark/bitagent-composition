@@ -5,7 +5,13 @@ export const bundleRequestForm = 'bitagent.composition.bundle-request/1';
 export const bundleManifestForm = 'bitagent.composition.bundle/1';
 export const bundleResultForm = 'bitagent.composition.bundle-result/1';
 export const auditReportForm = 'bitagent.composition.audit-report/1';
-export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm });
+export const sourcesForm = 'bitagent.composition.sources/1';
+export const verifiedBundleForm = 'bitagent.composition.verified-bundle/1';
+export const repositoryRoleForm = 'bitspark.repository-role/v1';
+export const repositoryTargetsForm = 'bitspark.repository-targets/v1';
+export const machineFactsForm = 'bitspark.machine-facts/v1';
+export const machineFactValuesForm = 'bitspark.machine-fact-values/v1';
+export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm, sourcesForm, verifiedBundleForm, repositoryRoleForm, repositoryTargetsForm, machineFactsForm, machineFactValuesForm });
 
 const SHA1 = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -243,7 +249,18 @@ export function validateBundleRequest(value) {
   const request = record(value, 'request'); unknown(request, new Set(['form', 'lock', 'expectedLockDigest', 'profile', 'output', 'build', 'verification', 'execution']), 'request'); if (request.form !== bundleRequestForm) fail('schema_invalid', `must be ${bundleRequestForm}`, 'request.form'); const checkedLock = validateLock(request.lock); const lockDigest = digestLock(checkedLock); if (hasOwn(request, 'expectedLockDigest')) digest(request.expectedLockDigest, 'request.expectedLockDigest'); if (request.expectedLockDigest && request.expectedLockDigest !== lockDigest) fail('lock_digest_mismatch', 'does not match the canonical lock digest', 'request.expectedLockDigest'); if (hasOwn(request, 'profile')) text(request.profile, 'request.profile'); validateBundleOutput(request.output, 'request.output'); if (hasOwn(request, 'build')) validateBuild(request.build, 'request.build'); if (hasOwn(request, 'verification')) validateVerification(request.verification, 'request.verification'); const execution = hasOwn(request, 'execution') ? validateExecution(request.execution, 'request.execution') : undefined; validateNetworkCompatibility(checkedLock.policy, execution); return { ...request, lock: checkedLock, ...(execution === undefined ? {} : { execution }) };
 }
 
-export function digestBundleRequest(request) { const checked = validateBundleRequest(request); return `sha256:${createHash('sha256').update(canonicalJson(checked), 'utf8').digest('hex')}`; }
+export function requestIdentity(request) {
+  const checked = validateBundleRequest(request);
+  const identity = JSON.parse(JSON.stringify(checked));
+  delete identity.output.archivePath;
+  if (identity.execution !== undefined) {
+    delete identity.execution.workDirectory;
+    delete identity.execution.environment;
+    if (Object.keys(identity.execution).length === 0) delete identity.execution;
+  }
+  return identity;
+}
+export function digestBundleRequest(request) { return `sha256:${createHash('sha256').update(canonicalJson(requestIdentity(request)), 'utf8').digest('hex')}`; }
 export function createBundleRequest(input = {}) { return validateBundleRequest({ ...input, form: input.form ?? bundleRequestForm }); }
 
 function validateTool(value, path) { const tool = record(value, path); unknown(tool, new Set(['repository', 'commit', 'version']), path); text(tool.repository, `${path}.repository`); sha1(tool.commit, `${path}.commit`); text(tool.version, `${path}.version`); return tool; }
@@ -324,7 +341,155 @@ export function validateBundleResult(value) {
     array(item.outputs, `result.components[${index}].outputs`).forEach((output, outputIndex) => { const entry = record(output, `result.components[${index}].outputs[${outputIndex}]`); unknown(entry, new Set(['name', 'path', 'sha256', 'bytes', 'present']), `result.components[${index}].outputs[${outputIndex}]`); text(entry.name, `result.components[${index}].outputs[${outputIndex}].name`); safePath(entry.path, `result.components[${index}].outputs[${outputIndex}].path`); if (hasOwn(entry, 'sha256')) digest(entry.sha256, `result.components[${index}].outputs[${outputIndex}].sha256`); if (hasOwn(entry, 'bytes')) integer(entry.bytes, `result.components[${index}].outputs[${outputIndex}].bytes`); if (typeof entry.present !== 'boolean') fail('schema_invalid', 'must be boolean', `result.components[${index}].outputs[${outputIndex}].present`); });
   });
   array(result.diagnostics, 'result.diagnostics').forEach((value, index) => { const item = record(value, `result.diagnostics[${index}]`); unknown(item, new Set(['code', 'message', 'pickId', 'path', 'details']), `result.diagnostics[${index}]`); text(item.code, `result.diagnostics[${index}].code`); text(item.message, `result.diagnostics[${index}].message`); if (hasOwn(item, 'pickId')) text(item.pickId, `result.diagnostics[${index}].pickId`); if (hasOwn(item, 'path')) safePath(item.path, `result.diagnostics[${index}].path`); if (hasOwn(item, 'details')) record(item.details, `result.diagnostics[${index}].details`); });
-  const environment = record(result.environment, 'result.environment'); unknown(environment, new Set(['os', 'architecture', 'nodeVersion', 'packageManagers', 'containerImageDigest', 'runnerKind', 'machineId']), 'result.environment'); text(environment.os, 'result.environment.os'); text(environment.architecture, 'result.environment.architecture'); const managers = record(environment.packageManagers, 'result.environment.packageManagers'); for (const [key, value] of Object.entries(managers)) text(value, `result.environment.packageManagers.${key}`); for (const key of ['nodeVersion', 'runnerKind', 'machineId']) if (hasOwn(environment, key)) text(environment[key], `result.environment.${key}`); if (hasOwn(environment, 'containerImageDigest')) digest(environment.containerImageDigest, 'result.environment.containerImageDigest');
+  const environment = record(result.environment, 'result.environment'); unknown(environment, new Set(['form', 'facts']), 'result.environment'); if (environment.form !== machineFactValuesForm) fail('schema_invalid', `must be ${machineFactValuesForm}`, 'result.environment.form'); const facts = record(environment.facts, 'result.environment.facts'); if (Object.keys(facts).length === 0) fail('schema_invalid', 'must contain at least one fact', 'result.environment.facts'); for (const [key, value] of Object.entries(facts)) { text(key, `result.environment.facts.${key}`); text(value, `result.environment.facts.${key}`); }
   array(result.limitations, 'result.limitations').forEach((item, index) => text(item, `result.limitations[${index}]`)); return result;
 }
 export function createBundleResult(input = {}) { return validateBundleResult({ ...input, form: input.form ?? bundleResultForm }); }
+
+// Repository roles are domain-owned names. The composition layer validates their stable lower-kebab token shape and
+// leaves the meaning to the declaring repository. Lock roles identify composition slots and may therefore differ.
+const REPOSITORY_ROLE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const FACT_READ_AS = new Set(['text', 'dot-separated numeric version']);
+const MACHINE_FACT_NAMES = new Set(['os', 'architecture', 'node', 'npm', 'git', 'executor', 'machine']);
+
+const absolutePath = (value, path) => {
+  text(value, path);
+  if (!(/^(?:[A-Za-z]:[\\/]|\/)/.test(value))) fail('source_invalid', 'must be an absolute path', path);
+  return value;
+};
+
+export function validateRepositoryRole(value) {
+  const role = record(value, 'repositoryRole');
+  unknown(role, new Set(['schema', 'role', 'serves', 'uses']), 'repositoryRole');
+  if (role.schema !== repositoryRoleForm) fail('schema_invalid', `must be ${repositoryRoleForm}`, 'repositoryRole.schema');
+  if (typeof role.role !== 'string' || !REPOSITORY_ROLE.test(role.role)) fail('schema_invalid', 'must be a lower-kebab repository role', 'repositoryRole.role');
+  for (const key of ['serves', 'uses']) { array(role[key], `repositoryRole.${key}`); uniqueStrings(role[key], `repositoryRole.${key}`); }
+  return role;
+}
+
+function validateFactRequirement(value, path) {
+  const requirement = record(value, path);
+  unknown(requirement, new Set(['name', 'atLeast', 'equals']), path);
+  text(requirement.name, `${path}.name`);
+  const hasAtLeast = hasOwn(requirement, 'atLeast');
+  const hasEquals = hasOwn(requirement, 'equals');
+  if (hasAtLeast === hasEquals) fail('schema_invalid', 'requires exactly one of atLeast or equals', path);
+  if (hasAtLeast) { text(requirement.atLeast, `${path}.atLeast`); if (!/^\d+(?:\.\d+)*$/.test(requirement.atLeast)) fail('schema_invalid', 'atLeast must be dot-separated numbers', `${path}.atLeast`); }
+  if (hasEquals) text(requirement.equals, `${path}.equals`);
+  return requirement;
+}
+
+function compareNumericVersion(actual, required) {
+  const left = actual.split('.').map(Number);
+  const right = required.split('.').map(Number);
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) { const difference = (left[index] ?? 0) - (right[index] ?? 0); if (difference !== 0) return difference; }
+  return 0;
+}
+
+function validateTarget(value, path) {
+  const target = record(value, path);
+  unknown(target, new Set(['purpose', 'description', 'children', 'commands', 'requires']), path);
+  text(target.purpose, `${path}.purpose`);
+  if (hasOwn(target, 'description')) text(target.description, `${path}.description`);
+  const hasChildren = hasOwn(target, 'children');
+  const hasCommands = hasOwn(target, 'commands');
+  if (!hasChildren && !hasCommands) fail('schema_invalid', 'must declare commands or children', path);
+  if (hasChildren) { array(target.children, `${path}.children`); uniqueStrings(target.children, `${path}.children`); }
+  if (hasCommands) {
+    const commands = record(target.commands, `${path}.commands`);
+    if (Object.keys(commands).length === 0) fail('schema_invalid', 'must declare at least one command form', `${path}.commands`);
+    for (const [name, command] of Object.entries(commands)) { array(command, `${path}.commands.${name}`); if (command.length === 0) fail('schema_invalid', 'command must not be empty', `${path}.commands.${name}`); command.forEach((arg, index) => text(arg, `${path}.commands.${name}[${index}]`)); }
+  }
+  if (hasOwn(target, 'requires')) {
+    const requires = record(target.requires, `${path}.requires`); unknown(requires, new Set(['facts']), `${path}.requires`);
+    if (hasOwn(requires, 'facts')) { array(requires.facts, `${path}.requires.facts`); const seen = new Set(); requires.facts.forEach((item, index) => { const requirement = validateFactRequirement(item, `${path}.requires.facts[${index}]`); if (seen.has(requirement.name)) fail('duplicate_entry', `duplicate fact ${requirement.name}`, `${path}.requires.facts[${index}]`); seen.add(requirement.name); }); }
+  }
+  return target;
+}
+
+function validateRepositoryTargetSource(value, path) {
+  const source = record(value, path);
+  unknown(source, new Set(['id', 'repository', 'role', 'pathVariable']), path);
+  text(source.id, `${path}.id`);
+  text(source.repository, `${path}.repository`);
+  if (typeof source.role !== 'string' || !REPOSITORY_ROLE.test(source.role)) fail('schema_invalid', 'must be a lower-kebab repository role', `${path}.role`);
+  text(source.pathVariable, `${path}.pathVariable`);
+  if (!/^[A-Z][A-Z0-9_]*$/.test(source.pathVariable)) fail('schema_invalid', 'pathVariable must be an environment variable name', `${path}.pathVariable`);
+  return source;
+}
+
+export function validateRepositoryTargets(value) {
+  const targets = record(value, 'repositoryTargets');
+  unknown(targets, new Set(['form', 'sources', 'targets']), 'repositoryTargets');
+  if (targets.form !== repositoryTargetsForm) fail('schema_invalid', `must be ${repositoryTargetsForm}`, 'repositoryTargets.form');
+  array(targets.sources, 'repositoryTargets.sources');
+  const sourceIds = new Set();
+  const pathVariables = new Set();
+  targets.sources.forEach((source, index) => {
+    const checked = validateRepositoryTargetSource(source, `repositoryTargets.sources[${index}]`);
+    if (sourceIds.has(checked.id)) fail('duplicate_entry', `duplicate source ${checked.id}`, `repositoryTargets.sources[${index}].id`);
+    if (pathVariables.has(checked.pathVariable)) fail('duplicate_entry', `duplicate path variable ${checked.pathVariable}`, `repositoryTargets.sources[${index}].pathVariable`);
+    sourceIds.add(checked.id);
+    pathVariables.add(checked.pathVariable);
+  });
+  const entries = record(targets.targets, 'repositoryTargets.targets');
+  if (Object.keys(entries).length === 0) fail('schema_invalid', 'must declare at least one target', 'repositoryTargets.targets');
+  for (const [name, target] of Object.entries(entries)) { text(name, `repositoryTargets.targets.${name}`); validateTarget(target, `repositoryTargets.targets.${name}`); }
+  return targets;
+}
+
+export function targetRequirementsSatisfied(targetValue, factsValue) {
+  const target = validateTarget(targetValue, 'target');
+  const facts = record(factsValue, 'machineFacts.values');
+  const requirements = target.requires?.facts ?? [];
+  return requirements.every((requirementValue) => {
+    const requirement = validateFactRequirement(requirementValue, 'target.requires.facts');
+    const actual = facts[requirement.name];
+    if (typeof actual !== 'string') return false;
+    return hasOwn(requirement, 'equals') ? actual === requirement.equals : /^\d+(?:\.\d+)*$/.test(actual) && compareNumericVersion(actual, requirement.atLeast) >= 0;
+  });
+}
+
+export function validateCompositionSources(value) {
+  const sources = record(value, 'sources');
+  unknown(sources, new Set(['form', 'lockDigest', 'sources']), 'sources');
+  if (sources.form !== sourcesForm) fail('schema_invalid', `must be ${sourcesForm}`, 'sources.form');
+  digest(sources.lockDigest, 'sources.lockDigest');
+  array(sources.sources, 'sources.sources');
+  if (sources.sources.length === 0) fail('schema_invalid', 'must declare at least one source', 'sources.sources');
+  const seen = new Set();
+  sources.sources.forEach((item, index) => { const source = record(item, `sources.sources[${index}]`); unknown(source, new Set(['pickId', 'root']), `sources.sources[${index}]`); text(source.pickId, `sources.sources[${index}].pickId`); if (seen.has(source.pickId)) fail('duplicate_entry', `duplicate source ${source.pickId}`, `sources.sources[${index}].pickId`); seen.add(source.pickId); absolutePath(source.root, `sources.sources[${index}].root`); });
+  return sources;
+}
+
+export function validateMachineFacts(value) {
+  const facts = record(value, 'machineFacts');
+  unknown(facts, new Set(['form', 'facts']), 'machineFacts');
+  if (facts.form !== machineFactsForm) fail('schema_invalid', `must be ${machineFactsForm}`, 'machineFacts.form');
+  array(facts.facts, 'machineFacts.facts');
+  const seen = new Set();
+  facts.facts.forEach((item, index) => { const fact = record(item, `machineFacts.facts[${index}]`); unknown(fact, new Set(['name', 'meaning', 'readAs']), `machineFacts.facts[${index}]`); text(fact.name, `machineFacts.facts[${index}].name`); text(fact.meaning, `machineFacts.facts[${index}].meaning`); if (!FACT_READ_AS.has(fact.readAs)) fail('schema_invalid', 'unknown fact value form', `machineFacts.facts[${index}].readAs`); if (seen.has(fact.name)) fail('duplicate_entry', `duplicate fact ${fact.name}`, `machineFacts.facts[${index}].name`); seen.add(fact.name); });
+  return facts;
+}
+
+export function validateMachineFactValues(value) {
+  const values = record(value, 'machineFactValues');
+  unknown(values, new Set(['form', 'facts']), 'machineFactValues');
+  if (values.form !== machineFactValuesForm) fail('schema_invalid', `must be ${machineFactValuesForm}`, 'machineFactValues.form');
+  const facts = record(values.facts, 'machineFactValues.facts');
+  if (Object.keys(facts).length === 0) fail('schema_invalid', 'must contain at least one fact', 'machineFactValues.facts');
+  for (const [name, valueText] of Object.entries(facts)) { text(name, `machineFactValues.facts.${name}`); text(valueText, `machineFactValues.facts.${name}`); if (MACHINE_FACT_NAMES.size && !MACHINE_FACT_NAMES.has(name)) fail('schema_invalid', `unknown machine fact ${name}`, `machineFactValues.facts.${name}`); }
+  return values;
+}
+
+export function validateVerifiedBundle(value) {
+  const proof = record(value, 'verifiedBundle');
+  unknown(proof, new Set(['form', 'bundleId', 'bundleDigest', 'lockDigest', 'manifestDigest', 'entrypoints']), 'verifiedBundle');
+  if (proof.form !== verifiedBundleForm) fail('schema_invalid', `must be ${verifiedBundleForm}`, 'verifiedBundle.form');
+  text(proof.bundleId, 'verifiedBundle.bundleId'); digest(proof.bundleDigest, 'verifiedBundle.bundleDigest'); digest(proof.lockDigest, 'verifiedBundle.lockDigest'); digest(proof.manifestDigest, 'verifiedBundle.manifestDigest');
+  array(proof.entrypoints, 'verifiedBundle.entrypoints');
+  const names = new Set();
+  proof.entrypoints.forEach((value, index) => { const item = record(value, `verifiedBundle.entrypoints[${index}]`); unknown(item, new Set(['name', 'path', 'component']), `verifiedBundle.entrypoints[${index}]`); text(item.name, `verifiedBundle.entrypoints[${index}].name`); safePath(item.path, `verifiedBundle.entrypoints[${index}].path`); text(item.component, `verifiedBundle.entrypoints[${index}].component`); if (names.has(item.name)) fail('duplicate_entry', `duplicate entrypoint ${item.name}`, `verifiedBundle.entrypoints[${index}].name`); names.add(item.name); });
+  return proof;
+}
