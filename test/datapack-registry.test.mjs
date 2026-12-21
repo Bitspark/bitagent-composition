@@ -88,6 +88,33 @@ test('DataPackRegistry creates per-node contexts and caches concurrent recipes i
   registry.close();
 });
 
+test('DataPackRegistry rejects ancestor cycles but accepts shared siblings in both phases', { timeout: 3000 }, async () => {
+  const registry = new DataPackRegistry();
+  const kind = 'test.datapack.recursive/1';
+  let calls = 0;
+  const identity = (node) => { calls += 1; return node; };
+  registry.register(kind, {
+    createComposeContext: () => undefined,
+    compose: identity,
+    createDecomposeContext: () => undefined,
+    decompose: identity,
+  }, contract(kind, { children: { min: 0, max: 'many', ordering: 'ordered' } }));
+  const root = declaration(kind);
+  root.slots.children = [declaration(kind, [], { children: [root] })];
+  const leaf = declaration(kind, [], { children: [] });
+  const shared = declaration(kind, [], { children: [leaf, leaf] });
+  await registry.withOperation(async (operation) => {
+    for (const phase of ['compose', 'decompose']) {
+      calls = 0;
+      await assert.rejects(operation[phase](root), { code: 'bundle_cycle' });
+      assert.equal(calls, 0);
+      assert.deepEqual(await operation[phase](shared), shared);
+      assert.equal(calls, 2);
+    }
+  });
+  registry.close();
+});
+
 test('DataPackRegistry rejects an unknown child kind during decompose', async () => {
   const registry = new DataPackRegistry();
   const parentKind = 'test.datapack.unknown-parent/1';
