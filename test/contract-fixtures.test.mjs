@@ -8,6 +8,7 @@ import {
   planComposition,
   validateAuditReport,
   validateBundleManifest,
+  validateBundleDeclaration,
   validateBundleRequest,
   validateBundleResult,
   validateCompositionSources,
@@ -36,6 +37,7 @@ function validateByForm(value) {
     case 'bitspark.repository-targets/v1': return validateRepositoryTargets(value);
     case 'bitspark.machine-facts/v1': return validateMachineFacts(value);
     case 'bitspark.machine-fact-values/v1': return validateMachineFactValues(value);
+    case 'bitspark.bundle-declaration/v1': return validateBundleDeclaration(value);
     default: throw new Error(`no reader for ${value.form ?? value.schema}`);
   }
 }

@@ -76,9 +76,19 @@ materializer cannot impose an operating-system firewall on a later consumer, so
 the consumer remains responsible for enforcing that boundary. The runtime
 archive and result record this platform binding and the selected output roots.
 
-Composition artifact picks are materialized as nested bundles. The child archive
-is verified against the lock's child identity, copied under the parent component,
-and exposed through the manifest's `children` record and entrypoint aliases.
+Recursive bundle declarations use the generic registry contract described by
+`bitspark.bundle-declaration/v1`. The registry resolves every named slot before
+calling its registered kind implementation. It passes the implementation the
+validated fact statements and a map of session-local child directories. Recipe
+addresses include the kind, canonical facts, and child recipe addresses, so the
+same implementation handles a leaf or an arbitrarily deep parent.
+
+The registry rejects declaration cycles, unknown kinds, unsafe output trees, and
+materializers that return anything other than an absolute directory. It copies
+each successful output into its recipe directory and reuses completed or
+in-flight recipes for the lifetime of the registry. The registry session owns
+those directories and must remain open while a caller consumes a returned path.
+
 Lock inputs, Git subdirectory selections, and source-only declaration exemptions
 remain refused explicitly until their contract meaning is implemented. A refusal
 is written as a failed bundle result and no archive is published.

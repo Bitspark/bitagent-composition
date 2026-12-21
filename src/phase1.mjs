@@ -7,15 +7,16 @@ export const bundleResultForm = 'bitagent.composition.bundle-result/1';
 export const auditReportForm = 'bitagent.composition.audit-report/1';
 export const sourcesForm = 'bitagent.composition.sources/1';
 export const verifiedBundleForm = 'bitagent.composition.verified-bundle/1';
+export const bundleDeclarationForm = 'bitspark.bundle-declaration/v1';
 export const repositoryRoleForm = 'bitspark.repository-role/v1';
 export const repositoryTargetsForm = 'bitspark.repository-targets/v1';
 export const machineFactsForm = 'bitspark.machine-facts/v1';
 export const machineFactValuesForm = 'bitspark.machine-fact-values/v1';
-export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm, sourcesForm, verifiedBundleForm, repositoryRoleForm, repositoryTargetsForm, machineFactsForm, machineFactValuesForm });
+export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm, sourcesForm, verifiedBundleForm, bundleDeclarationForm, repositoryRoleForm, repositoryTargetsForm, machineFactsForm, machineFactValuesForm });
 
 const SHA1 = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const KINDS = new Set(['interface', 'implementation', 'harness', 'declaration', 'runner', 'runtime', 'tool', 'data', 'artifact', 'composition']);
+const KINDS = new Set(['interface', 'implementation', 'harness', 'declaration', 'runner', 'runtime', 'tool', 'data', 'artifact']);
 const OUTPUT_KINDS = new Set(['runtime', 'source', 'metadata', 'evidence']);
 const MODES = new Set(['runtime', 'source', 'runtime-and-source']);
 const RESULT_STATUSES = new Set(['succeeded', 'failed']);
@@ -127,6 +128,71 @@ export function canonicalJson(value) {
   fail('schema_invalid', `canonical values cannot contain ${typeof value}`);
 }
 
+function validateBundleFactValue(value, path, active = new Set()) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') { if (!Number.isFinite(value)) fail('schema_invalid', 'must be a finite number', path); return value; }
+  if (Array.isArray(value)) {
+    if (active.has(value)) fail('schema_invalid', 'must not contain a cycle', path);
+    active.add(value); const result = value.map((item, index) => validateBundleFactValue(item, `${path}[${index}]`, active)); active.delete(value); return result;
+  }
+  if (isRecord(value)) {
+    if (active.has(value)) fail('schema_invalid', 'must not contain a cycle', path);
+    active.add(value); const result = {};
+    for (const [key, item] of Object.entries(value)) { if (item === undefined) fail('schema_invalid', 'must not contain undefined', `${path}.${key}`); result[key] = validateBundleFactValue(item, `${path}.${key}`, active); }
+    active.delete(value); return result;
+  }
+  fail('schema_invalid', 'must contain JSON values', path);
+}
+
+function validateBundleDeclarationInternal(value, path, active) {
+  const declaration = record(value, path);
+  unknown(declaration, new Set(['form', 'kind', 'facts', 'slots']), path);
+  if (declaration.form !== bundleDeclarationForm) fail('schema_invalid', `must be ${bundleDeclarationForm}`, `${path}.form`);
+  text(declaration.kind, `${path}.kind`);
+  if (active.has(declaration)) fail('bundle_cycle', `bundle declaration cycle at ${path}`, path);
+  active.add(declaration);
+  const facts = array(declaration.facts, `${path}.facts`);
+  const factNames = new Set();
+  const normalizedFacts = facts.map((factValue, index) => {
+    const fact = record(factValue, `${path}.facts[${index}]`);
+    unknown(fact, new Set(['name', 'value']), `${path}.facts[${index}]`);
+    text(fact.name, `${path}.facts[${index}].name`);
+    if (!hasOwn(fact, 'value')) fail('schema_invalid', 'must declare value', `${path}.facts[${index}].value`);
+    if (factNames.has(fact.name)) fail('duplicate_entry', `duplicate fact ${fact.name}`, `${path}.facts[${index}].name`);
+    factNames.add(fact.name);
+    return { name: fact.name, value: validateBundleFactValue(fact.value, `${path}.facts[${index}].value`) };
+  }).sort((left, right) => compareCodeUnits(left.name, right.name));
+  const slots = record(declaration.slots, `${path}.slots`);
+  const normalizedSlots = {};
+  for (const [slot, child] of Object.entries(slots).sort(([left], [right]) => compareCodeUnits(left, right))) {
+    text(slot, `${path}.slots.${slot}`);
+    normalizedSlots[slot] = validateBundleDeclarationInternal(child, `${path}.slots.${slot}`, active);
+  }
+  active.delete(declaration);
+  return { form: declaration.form, kind: declaration.kind, facts: normalizedFacts, slots: normalizedSlots };
+}
+
+export function validateBundleDeclaration(value) {
+  return validateBundleDeclarationInternal(value, 'bundleDeclaration', new Set());
+}
+
+export function canonicalizeBundleDeclaration(value) {
+  return validateBundleDeclaration(value);
+}
+
+export function digestBundleDeclaration(declaration) {
+  const checked = validateBundleDeclaration(declaration);
+  const visit = (value) => {
+    const slots = Object.fromEntries(Object.entries(value.slots).map(([name, child]) => [name, visit(child)]));
+    return `sha256:${createHash('sha256').update(canonicalJson({ kind: value.kind, facts: value.facts, slots }), 'utf8').digest('hex')}`;
+  };
+  return visit(checked);
+}
+
+export function createBundleDeclaration(input = {}) {
+  return validateBundleDeclaration({ ...input, form: input.form ?? bundleDeclarationForm });
+}
+
 function validateSource(value, path) {
   const source = record(value, path);
   if (source.type === 'git') {
@@ -160,31 +226,11 @@ function validateRequirement(value, path) {
   return result;
 }
 
-function validateChild(value, path, withRoot = false) {
-  const child = record(value, path);
-  const allowed = new Set(['compositionId', 'bundleId', 'bundleDigest', 'lockDigest', 'manifestDigest', 'entrypoint', ...(withRoot ? ['pickId', 'root'] : [])]);
-  unknown(child, allowed, path);
-  if (withRoot) { text(child.pickId, `${path}.pickId`); safePath(child.root, `${path}.root`); }
-  text(child.compositionId, `${path}.compositionId`);
-  text(child.bundleId, `${path}.bundleId`);
-  digest(child.bundleDigest, `${path}.bundleDigest`);
-  digest(child.lockDigest, `${path}.lockDigest`);
-  digest(child.manifestDigest, `${path}.manifestDigest`);
-  text(child.entrypoint, `${path}.entrypoint`);
-  return child;
-}
-
 function validatePick(value, path) {
   const pick = record(value, path);
-  unknown(pick, new Set(['id', 'role', 'kind', 'version', 'exclusive', 'source', 'child', 'fulfils', 'dependsOn', 'buildProfile', 'outputs']), path);
+  unknown(pick, new Set(['id', 'role', 'kind', 'version', 'exclusive', 'source', 'fulfils', 'dependsOn', 'buildProfile', 'outputs']), path);
   text(pick.id, `${path}.id`); text(pick.role, `${path}.role`); if (!KINDS.has(pick.kind)) fail('schema_invalid', 'unknown pick kind', `${path}.kind`); if (pick.kind === 'interface' || hasOwn(pick, 'version')) text(pick.version, `${path}.version`); if (typeof pick.exclusive !== 'boolean') fail('schema_invalid', 'must be a boolean', `${path}.exclusive`); const source = validateSource(pick.source, `${path}.source`);
-  const child = hasOwn(pick, 'child') ? validateChild(pick.child, `${path}.child`) : undefined;
-  if (pick.kind === 'composition' && child === undefined) fail('schema_invalid', 'composition picks require a child reference', `${path}.child`);
-  if (child !== undefined && pick.kind !== 'composition') fail('schema_invalid', 'child references are only valid on composition picks', `${path}.kind`);
-  if (pick.kind === 'composition' && source.type !== 'artifact') fail('schema_invalid', 'composition picks require an artifact source', `${path}.source`);
-  if (child !== undefined && source.type === 'artifact' && source.digest !== child.bundleDigest) fail('identity_mismatch', 'artifact digest must equal child.bundleDigest', `${path}.source.digest`);
   const result = { ...pick, source };
-  if (child !== undefined) result.child = child;
   if (hasOwn(pick, 'fulfils')) { const fulfils = array(pick.fulfils, `${path}.fulfils`).map((value, index) => validateRequirement(value, `${path}.fulfils[${index}]`)); result.fulfils = sortSet(fulfils); }
   if (hasOwn(pick, 'dependsOn')) { array(pick.dependsOn, `${path}.dependsOn`); uniqueStrings(pick.dependsOn, `${path}.dependsOn`); result.dependsOn = sortSet(pick.dependsOn); }
   if (hasOwn(pick, 'buildProfile')) text(pick.buildProfile, `${path}.buildProfile`);
@@ -312,7 +358,7 @@ export function planComposition(lock) {
 
 export function validateBundleManifest(value) {
   const manifest = record(value, 'manifest');
-  unknown(manifest, new Set(['form', 'bundleId', 'compositionId', 'family', 'product', 'lockDigest', 'tool', 'mode', 'components', 'files', 'entrypoints', 'children', 'reproducibility']), 'manifest');
+  unknown(manifest, new Set(['form', 'bundleId', 'compositionId', 'family', 'product', 'lockDigest', 'tool', 'mode', 'components', 'files', 'entrypoints', 'reproducibility']), 'manifest');
   if (manifest.form !== bundleManifestForm) fail('schema_invalid', `must be ${bundleManifestForm}`, 'manifest.form');
   for (const key of ['bundleId', 'compositionId', 'family', 'product']) text(manifest[key], `manifest.${key}`);
   digest(manifest.lockDigest, 'manifest.lockDigest'); validateTool(manifest.tool, 'manifest.tool');
@@ -337,15 +383,6 @@ export function validateBundleManifest(value) {
     if (hasOwn(item, 'component')) { text(item.component, `manifest.files[${index}].component`); if (!componentIds.has(item.component)) fail('manifest_invalid', 'file references unknown component', `manifest.files[${index}].component`); }
   });
   array(manifest.entrypoints, 'manifest.entrypoints').forEach((value, index) => { const item = record(value, `manifest.entrypoints[${index}]`); unknown(item, new Set(['name', 'path', 'component']), `manifest.entrypoints[${index}]`); text(item.name, `manifest.entrypoints[${index}].name`); safePath(item.path, `manifest.entrypoints[${index}].path`); text(item.component, `manifest.entrypoints[${index}].component`); if (!componentIds.has(item.component)) fail('manifest_invalid', 'entrypoint references unknown component', `manifest.entrypoints[${index}].component`); });
-  if (hasOwn(manifest, 'children')) {
-    const childIds = new Set();
-    array(manifest.children, 'manifest.children').forEach((value, index) => {
-      const child = validateChild(value, `manifest.children[${index}]`, true);
-      if (!componentIds.has(child.pickId)) fail('manifest_invalid', 'child references unknown component', `manifest.children[${index}].pickId`);
-      if (childIds.has(child.pickId)) fail('duplicate_entry', `duplicate child ${child.pickId}`, `manifest.children[${index}].pickId`);
-      childIds.add(child.pickId);
-    });
-  }
   const reproducibility = record(manifest.reproducibility, 'manifest.reproducibility'); unknown(reproducibility, new Set(['deterministicArchive', 'sourceDateEpoch', 'environmentPinned', 'limitations']), 'manifest.reproducibility');
   if (typeof reproducibility.deterministicArchive !== 'boolean' || typeof reproducibility.environmentPinned !== 'boolean') fail('schema_invalid', 'reproducibility flags must be boolean', 'manifest.reproducibility'); integer(reproducibility.sourceDateEpoch, 'manifest.reproducibility.sourceDateEpoch'); array(reproducibility.limitations, 'manifest.reproducibility.limitations').forEach((item, index) => text(item, `manifest.reproducibility.limitations[${index}]`));
   return manifest;
@@ -364,9 +401,8 @@ export function validateBundleResult(value) {
   dateTime(result.startedAt, 'result.startedAt'); dateTime(result.finishedAt, 'result.finishedAt'); text(result.compositionId, 'result.compositionId'); digest(result.lockDigest, 'result.lockDigest'); digest(result.requestDigest, 'result.requestDigest'); validateTool(result.tool, 'result.tool');
   if (hasOwn(result, 'archive')) { const archive = record(result.archive, 'result.archive'); unknown(archive, new Set(['path', 'sha256', 'bytes', 'manifestDigest']), 'result.archive'); text(archive.path, 'result.archive.path'); digest(archive.sha256, 'result.archive.sha256'); integer(archive.bytes, 'result.archive.bytes'); digest(archive.manifestDigest, 'result.archive.manifestDigest'); }
   array(result.components, 'result.components').forEach((value, index) => {
-    const item = record(value, `result.components[${index}]`); unknown(item, new Set(['pickId', 'role', 'source', 'child', 'status', 'build', 'tests', 'outputs']), `result.components[${index}]`); text(item.pickId, `result.components[${index}].pickId`); text(item.role, `result.components[${index}].role`);
+    const item = record(value, `result.components[${index}]`); unknown(item, new Set(['pickId', 'role', 'source', 'status', 'build', 'tests', 'outputs']), `result.components[${index}]`); text(item.pickId, `result.components[${index}].pickId`); text(item.role, `result.components[${index}].role`);
     const source = record(item.source, `result.components[${index}].source`); unknown(source, new Set(['repository', 'commit', 'treeDigest', 'artifactDigest']), `result.components[${index}].source`); if (hasOwn(source, 'repository')) text(source.repository, `result.components[${index}].source.repository`); if (hasOwn(source, 'commit')) sha1(source.commit, `result.components[${index}].source.commit`); for (const key of ['treeDigest', 'artifactDigest']) if (hasOwn(source, key)) digest(source[key], `result.components[${index}].source.${key}`);
-    if (hasOwn(item, 'child')) validateChild(item.child, `result.components[${index}].child`);
     if (!['succeeded', 'failed', 'skipped'].includes(item.status)) fail('schema_invalid', 'invalid component status', `result.components[${index}].status`); if (hasOwn(item, 'build')) validateStep(item.build, `result.components[${index}].build`); if (hasOwn(item, 'tests')) validateStep(item.tests, `result.components[${index}].tests`);
     array(item.outputs, `result.components[${index}].outputs`).forEach((output, outputIndex) => { const entry = record(output, `result.components[${index}].outputs[${outputIndex}]`); unknown(entry, new Set(['name', 'path', 'sha256', 'bytes', 'present']), `result.components[${index}].outputs[${outputIndex}]`); text(entry.name, `result.components[${index}].outputs[${outputIndex}].name`); safePath(entry.path, `result.components[${index}].outputs[${outputIndex}].path`); if (hasOwn(entry, 'sha256')) digest(entry.sha256, `result.components[${index}].outputs[${outputIndex}].sha256`); if (hasOwn(entry, 'bytes')) integer(entry.bytes, `result.components[${index}].outputs[${outputIndex}].bytes`); if (typeof entry.present !== 'boolean') fail('schema_invalid', 'must be boolean', `result.components[${index}].outputs[${outputIndex}].present`); });
   });
@@ -546,19 +582,11 @@ export function validateMachineFactValues(value) {
 
 export function validateVerifiedBundle(value) {
   const proof = record(value, 'verifiedBundle');
-  unknown(proof, new Set(['form', 'bundleId', 'bundleDigest', 'lockDigest', 'manifestDigest', 'entrypoints', 'children']), 'verifiedBundle');
+  unknown(proof, new Set(['form', 'bundleId', 'bundleDigest', 'lockDigest', 'manifestDigest', 'entrypoints']), 'verifiedBundle');
   if (proof.form !== verifiedBundleForm) fail('schema_invalid', `must be ${verifiedBundleForm}`, 'verifiedBundle.form');
   text(proof.bundleId, 'verifiedBundle.bundleId'); digest(proof.bundleDigest, 'verifiedBundle.bundleDigest'); digest(proof.lockDigest, 'verifiedBundle.lockDigest'); digest(proof.manifestDigest, 'verifiedBundle.manifestDigest');
   array(proof.entrypoints, 'verifiedBundle.entrypoints');
   const names = new Set();
   proof.entrypoints.forEach((value, index) => { const item = record(value, `verifiedBundle.entrypoints[${index}]`); unknown(item, new Set(['name', 'path', 'component']), `verifiedBundle.entrypoints[${index}]`); text(item.name, `verifiedBundle.entrypoints[${index}].name`); safePath(item.path, `verifiedBundle.entrypoints[${index}].path`); text(item.component, `verifiedBundle.entrypoints[${index}].component`); if (names.has(item.name)) fail('duplicate_entry', `duplicate entrypoint ${item.name}`, `verifiedBundle.entrypoints[${index}].name`); names.add(item.name); });
-  if (hasOwn(proof, 'children')) {
-    const childIds = new Set();
-    array(proof.children, 'verifiedBundle.children').forEach((value, index) => {
-      const child = validateChild(value, `verifiedBundle.children[${index}]`, true);
-      if (childIds.has(child.pickId)) fail('duplicate_entry', `duplicate child ${child.pickId}`, `verifiedBundle.children[${index}].pickId`);
-      childIds.add(child.pickId);
-    });
-  }
   return proof;
 }

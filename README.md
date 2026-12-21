@@ -14,7 +14,10 @@ supplies the schemas and fixtures at one pinned commit.
 - `bitagent.composition.bundle-result/1`
 - `bitagent.composition.audit-report/1`
 
-Locks select immutable Git commits or artifact digests. Picks declare roles, kinds (including `runtime` for lifecycle providers and `composition` for a nested child), interface claims, dependencies, build profiles, and outputs. A composition pick carries a child identity and entrypoint, and its artifact digest must equal the child bundle digest. The canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and unknown contract fields are rejected.
+Locks select immutable Git commits or artifact digests. Picks declare roles,
+kinds, interface claims, dependencies, build profiles, and outputs. The
+canonical lock identity is a `sha256:` digest. Duplicate JSON object keys and
+unknown contract fields are rejected.
 
 The library validates every shared form, plans an acyclic dependency graph,
 checks selected interface claims, and constructs validated records. Its
@@ -112,53 +115,53 @@ facts. Consumers must execute the unpacked runtime with network disabled. The
 composition tool records that boundary and cannot enforce arbitrary operating
 system network controls for a later consumer process.
 
-## Nested composition contract
+## Recursive bundle declarations
 
-The lock is the parent-to-child selection boundary.
+The generic bundle registry is the recursion boundary. The interface contract
+is `bitspark.bundle-declaration/v1`.
 
 ```json
 {
-  "id": "child",
-  "kind": "composition",
-  "role": "child-composition",
-  "exclusive": true,
-  "source": { "type": "artifact", "uri": "file:///child.zip", "digest": "sha256:<child-archive>", "mediaType": "application/zip" },
-  "child": {
-    "compositionId": "child-composition",
-    "bundleId": "child-bundle",
-    "bundleDigest": "sha256:<child-archive>",
-    "lockDigest": "sha256:<child-lock>",
-    "manifestDigest": "sha256:<child-manifest>",
-    "entrypoint": "provider"
+  "form": "bitspark.bundle-declaration/v1",
+  "kind": "bitspark.application/1",
+  "facts": [{ "name": "repository", "value": "Bitspark/example" }],
+  "slots": {
+    "runtime": {
+      "form": "bitspark.bundle-declaration/v1",
+      "kind": "bitspark.node-package/1",
+      "facts": [{ "name": "profile", "value": "production" }],
+      "slots": {}
+    }
   }
 }
 ```
 
-`composeBundle` verifies the child archive, copies its sealed entries below the
-parent component, and adds a `children` record plus aliases such as
-`child/provider` to the parent manifest. The composition materializer exports
-`verifyMaterializedBundle({ root, request, bundleDigest })` for a verifier that
-already has the parent archive proof. The provider runtime consumes that verifier
-through this SPI.
+Each registered kind supplies the domain implementation. The registry validates
+and hashes the declaration, materializes child slots first, and then passes the
+kind's facts and resolved slot directories to its implementation.
 
 ```ts
-export type BundleOpenRequest = {
-  entrypoint: string;
-  child?: string;
-  expected?: Partial<BundleIdentity>;
+export type BundleMaterializer = {
+  materialize(
+    facts: readonly BundleFact[],
+    slots: Readonly<Record<string, string>>,
+  ): string | Promise<string>;
 };
 
-export function openNestedBundle<TAccount = unknown>(
-  source: BundleSource,
-  verify: BundleVerifier,
-  request: BundleOpenRequest & { child: string },
-): Promise<Opened<TAccount>>;
+const registry = new BundleRegistry();
+registry.register('bitspark.node-package/1', nodePackageMaterializer);
+const directory = await registry.bundle(declaration);
 ```
 
-The composition verifier supplies child identity and entrypoint paths. The
-provider runtime validates them, loads the child module, and owns its `open` and
-`end` lifecycle. A family harness supplies the verifier and adapts the opened
-value to its own contract.
+The registry owns recipe addresses, in-flight reuse, cycle rejection, and
+session-local output directories. A recipe address is derived from the kind,
+canonical facts, and slot names with their child recipe addresses. New bundle
+meanings such as repositories, single files, directories, npm packages, or pip
+packages are independent registered kinds. Their facts and materializers own
+the corresponding domain rules. Call `registry.close()` after consumers finish
+with the returned directory. The convenience `materializeBundleDeclaration`
+function also requires a caller-owned registry so its session lifetime remains
+explicit.
 
 ## Validation
 
@@ -167,8 +170,9 @@ npm test
 npm run typecheck
 ```
 
-Tests cover duplicate-key rejection, canonical digesting, dependency order and
-cycles, interface claims, repository-target validation, runtime installation
-and test execution, executable ZIP entries, deterministic ZIP creation, archive
-reopening, and strict shared schemas. A runner remains responsible for handing
-compose the declared source folders and machine facts.
+Tests cover duplicate-key rejection, canonical digesting, recursive bundle
+materialization and reuse, dependency order and cycles, interface claims,
+repository-target validation, runtime installation and test execution,
+executable ZIP entries, deterministic ZIP creation, archive reopening, and
+strict shared schemas. A runner remains responsible for handing compose the
+declared source folders and machine facts.
