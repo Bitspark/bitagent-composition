@@ -13,6 +13,7 @@ import {
 } from '../src/codecs/repository-bundle-provider.mjs';
 import { validateDataPackContract } from '../src/data/model.mjs';
 import { BundleRegistry } from '../src/providers/bundle-registry.mjs';
+import { DataPackRegistry } from '../src/impl/registry.mjs';
 
 const pack = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
 const services = () => ({
@@ -175,4 +176,30 @@ test('repository provider codec composes through the registry with transformed s
   } finally {
     registry.close();
   }
+});
+
+test('repository provider codec also satisfies the data-only registry SPI', async () => {
+  const provider = createRepositoryBundleProvider(services(), {
+    compose: async () => ({
+      facts: [['status', 'succeeded']],
+      manifest: pack(repositoryManifestKind),
+      archive: artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 }),
+    }),
+    decompose: async () => ({ facts: [], slots: { lock: [pack(repositoryLockKind)], picks: [pack(repositoryPickKind, [['id', 'compiler']])] } }),
+  });
+  const registry = new DataPackRegistry();
+  const leafContract = (kind) => ({ form: 'bitspark.bundle-kind-contract/1', kind, logical: { ports: {}, unknownPorts: 'reject' }, materialized: { ports: {}, unknownPorts: 'reject' } });
+  const leaf = {
+    createComposeContext: () => undefined,
+    compose: async (node) => node,
+    createDecomposeContext: () => undefined,
+    decompose: async (node) => node,
+  };
+  for (const kind of [repositoryLockKind, repositoryPickKind, repositoryManifestKind, repositoryArtifactKind]) registry.register(kind, leaf, leafContract(kind));
+  registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
+  const logical = pack(repositoryBundleKind, [], { lock: [pack(repositoryLockKind)], picks: [pack(repositoryPickKind, [['id', 'compiler']])] });
+  const materialized = await registry.compose(logical);
+  assert.equal(materialized.slots.archive[0].kind, repositoryArtifactKind);
+  assert.deepEqual(await registry.decompose(materialized), logical);
+  registry.close();
 });
