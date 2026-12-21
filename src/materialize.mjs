@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import {
   canonicalJson,
   bundleManifestForm,
+  CompositionValidationError,
   digestBundleRequest,
   digestLock,
   lockForm,
@@ -43,6 +44,7 @@ const ZIP_LOCAL = 0x04034b50;
 const ZIP_CENTRAL = 0x02014b50;
 const ZIP_END = 0x06054b50;
 const SHA1 = /^[0-9a-f]{40}$/;
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 
 /** Materializes a recursive declaration through the generic bundle registry. */
 export async function materializeBundleDeclaration({ declaration, registry } = {}) {
@@ -74,7 +76,7 @@ function safeArchivePath(value) {
 
 function git(root, args, encoding = 'utf8') {
   try {
-    return execFileSync('git', ['-C', root, ...args], { encoding, stdio: ['ignore', 'pipe', 'pipe'] });
+    return execFileSync('git', ['-C', root, ...args], { encoding, maxBuffer: GIT_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
     const message = error?.stderr?.toString?.().trim() || error?.message || String(error);
     fail('source_invalid', message);
@@ -102,7 +104,7 @@ function gitHead(root) {
 
 function gitBlob(root, relative) {
   try {
-    return execFileSync('git', ['-C', root, 'cat-file', 'blob', `HEAD:${relative}`], { encoding: 'buffer', stdio: ['ignore', 'pipe', 'pipe'] });
+    return execFileSync('git', ['-C', root, 'cat-file', 'blob', `HEAD:${relative}`], { encoding: 'buffer', maxBuffer: GIT_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
     const message = error?.stderr?.toString?.().trim() || error?.message || String(error);
     fail('source_invalid', `cannot read tracked file ${relative}: ${message}`);
@@ -134,8 +136,17 @@ function validateDeclarations(root, pick) {
   const targetsFile = path.join(root, '.bitagent', 'targets.json');
   if (!existsSync(roleFile)) fail('declaration_invalid', `pick ${pick.id} has no repository-role.json`, { pickId: pick.id });
   if (!existsSync(targetsFile)) fail('declaration_invalid', `pick ${pick.id} has no .bitagent/targets.json`, { pickId: pick.id });
-  const role = validateRepositoryRole(readJsonFile(roleFile));
-  const targets = validateRepositoryTargets(readJsonFile(targetsFile));
+  const validate = (label, file, reader) => {
+    try {
+      return reader(readJsonFile(file));
+    } catch (error) {
+      const code = error?.code ?? (error instanceof CompositionValidationError ? error.code : 'declaration_invalid');
+      const pathDetail = error?.path ? ` at ${error.path}` : '';
+      fail(code, `pick ${pick.id} ${label} is invalid${pathDetail}: ${error?.message ?? String(error)}`, { pickId: pick.id, path: error?.path });
+    }
+  };
+  const role = validate('repository-role.json', roleFile, validateRepositoryRole);
+  const targets = validate('.bitagent/targets.json', targetsFile, validateRepositoryTargets);
   // The repository declaration owns a domain role. The lock role is the composition's slot identity, so equal text is
   // neither required nor meaningful for compatibility.
   return { role, targets };
@@ -163,6 +174,19 @@ function trackedFiles(root, pickId) {
     files.push({ relative, bytes, executable: mode === '100755' });
   }
   return files;
+}
+
+function hasDirtyWorktree(root) {
+  const diff = git(root, ['diff', '--raw', '-z', '--no-renames', 'HEAD', '--'], 'buffer').toString('utf8');
+  for (const record of diff.split('\0')) {
+    if (!record) continue;
+    const separator = record.indexOf('\t');
+    const header = separator < 0 ? record : record.slice(0, separator);
+    const fields = header.slice(1).trim().split(/\s+/u);
+    if (fields.length < 5) return true;
+    if (fields[2] !== fields[3]) return true;
+  }
+  return git(root, ['ls-files', '--others', '--exclude-standard']).trim() !== '';
 }
 
 function collectTrackedFiles(root, pickId, rootDirectory, componentRoot = undefined) {
@@ -688,7 +712,7 @@ export function composeBundle({ request: requestValue, sources: sourcesValue, ou
       if (pick.source.subdirectory !== undefined) fail('not-available-yet', `Git subdirectory picks are not materialized yet: ${pick.id}`);
       const actualCommit = gitHead(root);
       if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
-      if (request.build?.cleanCheckout !== false && git(root, ['status', '--porcelain', '--untracked-files=all']).trim() !== '') fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
+      if (request.build?.cleanCheckout !== false && hasDirtyWorktree(root)) fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
       const declarations = validateDeclarations(root, pick);
       const sourceFiles = collectTrackedFiles(root, pick.id, request.output.rootDirectory, `${rootDirectory}/components/${pick.id}/source`);
       if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(sourceFiles) !== pick.source.treeDigest) fail('source_tree_mismatch', `pick ${pick.id} tree digest differs from the lock`);
