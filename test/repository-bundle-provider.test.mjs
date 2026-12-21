@@ -10,6 +10,7 @@ import {
   repositoryManifestKind,
 } from '../src/repository-bundle-provider.mjs';
 import { validateDataPackContract } from '../src/phase1.mjs';
+import { BundleRegistry } from '../src/registry.mjs';
 
 const pack = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
 const services = () => ({
@@ -107,4 +108,36 @@ test('repository provider contract declares transformed materialized slots', () 
   assert.equal(contract.materializedSlots, 'transform');
   assert.equal(contract.logical.ports.lock.max, 1);
   assert.equal(contract.materialized.ports.archive.max, 1);
+});
+
+test('repository provider codec composes through the registry with transformed slots', async () => {
+  let seenNode;
+  const provider = createRepositoryBundleProvider(services(), {
+    compose: async ({ node }) => {
+      seenNode = node;
+      return {
+        facts: [['status', 'succeeded']],
+        manifest: pack(repositoryManifestKind),
+        archive: artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 }),
+      };
+    },
+    decompose: async () => ({ facts: [], slots: {} }),
+  });
+  const registry = new BundleRegistry();
+  try {
+    const leaf = { compose: async (node) => node };
+    registry.register('bitspark.lock/1', leaf);
+    registry.register('bitspark.pick/1', leaf);
+    registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
+    const result = await registry.compose(pack(repositoryBundleKind, [], {
+      lock: [pack('bitspark.lock/1')],
+      picks: [pack('bitspark.pick/1', [['id', 'compiler']])],
+    }));
+    assert.equal(result.kind, repositoryBundleKind);
+    assert.equal(seenNode.slots.lock.length, 1);
+    assert.equal(seenNode.slots.picks[0].kind, 'bitspark.pick/1');
+    assert.equal(result.facts[0][1], 'succeeded');
+  } finally {
+    registry.close();
+  }
 });
