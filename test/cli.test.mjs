@@ -119,7 +119,7 @@ test('verify maps expected lock and manifest mismatches to archive refusal exit 
     const rejectedManifest = run('verify', '--archive', path.join(output, 'bundle.zip'), '--into', path.join(directory, 'manifest-out'), '--expect-manifest-digest', `sha256:${'0'.repeat(64)}`);
     assert.equal(rejectedManifest.status, 7, rejectedManifest.stderr);
     assert.equal(JSON.parse(rejectedManifest.stdout).code, 'archive');
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('compose maps a committed symbolic link to output refusal exit 5', () => {
