@@ -96,8 +96,8 @@ function registerContextGraph(registry, seen) {
       const capability = context.context();
       assert.equal(capability.kind, 'parent');
       await capability.writeFile('parent.txt', Buffer.from('parent\n'));
-      await capability.copy(slots.leaf, 'leaf');
-      await capability.copy(slots.counter, 'counter');
+      await capability.copy(slots.leaf[0], 'leaf');
+      await capability.copy(slots.counter[0], 'counter');
 
       // The parent receives a different capability from each child kind.
       const nested = context.newContext('isolated');
@@ -126,8 +126,8 @@ function registerContextGraph(registry, seen) {
 
 function graphDeclaration() {
   return declaration('e2e.context-parent/1', [], {
-    leaf: declaration('e2e.context-leaf/1'),
-    counter: declaration('e2e.context-counter/1'),
+    leaf: [declaration('e2e.context-leaf/1')],
+    counter: [declaration('e2e.context-counter/1')],
   });
 }
 

@@ -99,7 +99,7 @@ test('declaration compose materializes through a registry and writes a determini
     registry.register('fixture.archive/1', {
       async compose({ facts, slots }, context) {
         await context.context().writeFile('root.txt', Buffer.from(String(facts.find((fact) => fact[0] === 'value')[1])));
-        await context.context().copy(slots.child, 'child');
+        await context.context().copy(slots.child[0], 'child');
         return { facts: [['produced', true]] };
       },
     });
@@ -112,7 +112,7 @@ test('declaration compose materializes through a registry and writes a determini
     const declaration = {
       kind: 'fixture.archive/1',
       facts: [['value', 'root']],
-      slots: { child: { kind: 'fixture.archive-leaf/1', facts: [['value', 'leaf']], slots: {} } },
+      slots: { child: [{ kind: 'fixture.archive-leaf/1', facts: [['value', 'leaf']], slots: {} }] },
     };
     const first = await composeBundleDeclaration({ declaration, registry, outDirectory: path.join(directory, 'first') });
     const second = await composeBundleDeclaration({ declaration: structuredClone(declaration), registry, outDirectory: path.join(directory, 'second') });
