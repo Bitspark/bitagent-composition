@@ -138,7 +138,7 @@ test('compose maps a committed symbolic link to output refusal exit 5', () => {
     const result = run('compose', '--options', requestFile, '--sources', sourcesFile, '--out', path.join(directory, 'out'));
     assert.equal(result.status, 5, result.stderr);
     assert.equal(JSON.parse(result.stdout).diagnostics[0].code, 'source_symlink');
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('verify binds a result requestDigest when a request is supplied', () => {
