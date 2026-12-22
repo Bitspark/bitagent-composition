@@ -161,11 +161,19 @@ test('compose builds a self-contained offline runtime and preserves executable m
     assert.equal(composed.result.components[0].tests.status, 'passed');
     assert.equal(composed.manifest.mode, 'runtime');
     assert.ok(composed.manifest.files.some((file) => file.path.endsWith('/runtime-platform.json')));
+    assert.ok(composed.manifest.files.every((file) => typeof file.executable === 'boolean'));
+    assert.equal(composed.manifest.files.find((file) => file.path.endsWith('/runtime-platform.json')).executable, false);
     assert.deepEqual(composed.manifest.commands[0].argv, ['node', 'launch.mjs']);
     assert.equal(composed.manifest.commands[0].cwd, 'fixture-runtime/components/runtime');
     assert.deepEqual(composed.manifest.requirements.needs, [{ program: 'node' }, { program: 'postgres' }]);
     assert.ok(composed.manifest.reproducibility.limitations.includes('tests run in the isolated build workspace; archive reopening does not rerun them'));
-    assert.equal(parseZip(readFileSync(composed.archivePath)).find((entry) => entry.name.endsWith('/components/runtime/launch.mjs')).executable, true);
+    const archiveEntries = parseZip(readFileSync(composed.archivePath));
+    const archiveByPath = new Map(archiveEntries.map((entry) => [entry.name, entry]));
+    for (const file of composed.manifest.files) assert.equal(file.executable, archiveByPath.get(file.path)?.executable, `manifest executable bit for ${file.path}`);
+    assert.equal(composed.manifest.files.find((file) => file.path.endsWith('/components/runtime/launch.mjs')).executable, true);
+    assert.equal(composed.manifest.files.find((file) => file.path.endsWith('/lock.json')).executable, false);
+    assert.equal(composed.manifest.files.find((file) => file.path.endsWith('/runtime-platform.json')).executable, false);
+    assert.equal(archiveByPath.get('fixture-runtime/components/runtime/launch.mjs').executable, true);
     const unpacked = path.join(directory, 'unpacked');
     const verified = verifyArchiveFile({ archivePath: composed.archivePath, into: unpacked, expectedBundleDigest: composed.result.archive.sha256 });
     assert.equal(verified.manifest.entrypoints.length, 0);
@@ -557,6 +565,10 @@ test('verify rejects missing and extra archive files and unsafe paths', async ()
     const extra = path.join(directory, 'extra.zip');
     writeFileSync(extra, writeZip([...entries, { name: 'fixture-compose/components/implementation/extra.txt', bytes: Buffer.from('extra'), executable: false }]));
     assert.throws(() => verifyArchiveFile({ archivePath: extra, into: path.join(directory, 'extra-out') }), /undeclared/i);
+    const modeTampered = path.join(directory, 'mode-tampered.zip');
+    const sourceEntry = entries.find((entry) => entry.name.endsWith('/components/implementation/src.txt'));
+    writeFileSync(modeTampered, writeZip(entries.map((entry) => entry === sourceEntry ? { ...entry, executable: !entry.executable } : entry)));
+    assert.throws(() => verifyArchiveFile({ archivePath: modeTampered, into: path.join(directory, 'mode-tampered-out') }), /does not match manifest/i);
     assert.throws(() => writeZip([...entries, { name: '../escape.txt', bytes: Buffer.from('escape'), executable: false }]), /unsafe archive path/i);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

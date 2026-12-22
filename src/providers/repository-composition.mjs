@@ -667,9 +667,9 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const platformName = `${rootDirectory}/runtime-platform.json`;
     const platformEntry = request.output.mode === 'source' ? undefined : { name: platformName, bytes: bytesOf(buildFacts), executable: false, kind: 'metadata' };
     const manifestFiles = [
-      { path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), kind: 'metadata', type: 'file' },
-      ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), kind: 'metadata', type: 'file' }] : []),
-      ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), component: file.component, kind: file.kind, type: file.type ?? 'file', ...(file.type === 'symlink' ? { target: file.linkTarget } : {}) })),
+      { path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), executable: lockEntry.executable, kind: 'metadata', type: 'file' },
+      ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), executable: platformEntry.executable, kind: 'metadata', type: 'file' }] : []),
+      ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), executable: file.executable === true, component: file.component, kind: file.kind, type: file.type ?? 'file', ...(file.type === 'symlink' ? { target: file.linkTarget } : {}) })),
     ].sort((left, right) => compareUtf16(left.path, right.path));
     const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
     const runtimeLimitations = request.output.mode === 'source'

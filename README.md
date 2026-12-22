@@ -146,6 +146,10 @@ does not provide an operating-system network sandbox and cannot enforce network
 policy for a later consumer process. Consumers that require network isolation
 must enforce it at their execution boundary.
 
+Every entry in `manifest.files` carries a required boolean `executable` field.
+Archive verification compares that declaration with the ZIP entry mode, so a
+consumer can diagnose mode loss after extraction from the manifest itself.
+
 `includeEvidence` and `includeTestReports` are currently refused because the
 bundle manifest has no defined archive placement or report representation for
 them. Directory outputs do not by themselves define a consumer command, so

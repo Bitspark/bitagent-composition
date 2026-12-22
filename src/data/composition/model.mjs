@@ -204,8 +204,9 @@ export function validateBundleManifest(value) {
   });
   const files = array(manifest.files, 'manifest.files'); const paths = new Set();
   files.forEach((value, index) => {
-    const item = record(value, `manifest.files[${index}]`); unknown(item, new Set(['path', 'size', 'sha256', 'component', 'kind', 'type', 'target']), `manifest.files[${index}]`);
+    const item = record(value, `manifest.files[${index}]`); unknown(item, new Set(['path', 'size', 'sha256', 'executable', 'component', 'kind', 'type', 'target']), `manifest.files[${index}]`);
     safePath(item.path, `manifest.files[${index}].path`); integer(item.size, `manifest.files[${index}].size`); digest(item.sha256, `manifest.files[${index}].sha256`);
+    if (typeof item.executable !== 'boolean') fail('schema_invalid', 'must be boolean', `manifest.files[${index}].executable`);
     if (!(OUTPUT_KINDS.has(item.kind) || item.kind === 'manifest')) fail('schema_invalid', 'unknown file kind', `manifest.files[${index}].kind`);
     if (hasOwn(item, 'type') && item.type !== 'file' && item.type !== 'symlink') fail('schema_invalid', 'unknown file type', `manifest.files[${index}].type`);
     if ((item.type ?? 'file') === 'symlink') {

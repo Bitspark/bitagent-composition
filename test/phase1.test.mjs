@@ -126,6 +126,21 @@ test('versioned request, manifest, result, and audit fixtures validate', () => {
   assert.equal(validateAuditReport(audit).form, 'bitagent.composition.audit-report/1');
 });
 
+test('bundle manifest file entries require an executable boolean', () => {
+  const manifest = readFixture('valid-manifest.json');
+  manifest.components = [{ pickId: 'fixture-runtime', role: 'fixture-runtime', kind: 'runtime', outputRoots: ['fixture-runtime'] }];
+  manifest.files = [{ path: 'fixture-runtime/entry.mjs', size: 1, sha256: `sha256:${'0'.repeat(64)}`, kind: 'runtime', executable: true }];
+  assert.doesNotThrow(() => validateBundleManifest(manifest));
+
+  const missing = structuredClone(manifest);
+  delete missing.files[0].executable;
+  assert.throws(() => validateBundleManifest(missing), /executable/i);
+
+  const wrongType = structuredClone(manifest);
+  wrongType.files[0].executable = 'true';
+  assert.throws(() => validateBundleManifest(wrongType), /executable/i);
+});
+
 test('request identity is canonical and lock policy is the network upper bound', () => {
   const request = readFixture('valid-request.json');
   const first = digestBundleRequest(request);

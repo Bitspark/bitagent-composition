@@ -36,7 +36,7 @@ function verifyArchiveEntries(entries, expected = {}) {
     const file = declared.get(entry.name);
     if (!file) fail('archive_invalid', `archive contains an undeclared file ${entry.name}`);
     const fileType = file.type ?? 'file';
-    if (file.size !== entry.bytes.length || file.sha256 !== digestBytes(entry.bytes) || fileType !== entry.type || (fileType === 'symlink' && file.target !== entry.linkTarget)) fail('archive_invalid', `archive file does not match manifest ${entry.name}`);
+    if (file.size !== entry.bytes.length || file.sha256 !== digestBytes(entry.bytes) || fileType !== entry.type || file.executable !== entry.executable || (fileType === 'symlink' && file.target !== entry.linkTarget)) fail('archive_invalid', `archive file does not match manifest ${entry.name}`);
   }
   for (const file of manifest.files) if (!entries.some((entry) => entry.name === file.path)) fail('archive_invalid', `manifest file is missing from archive ${file.path}`);
   for (const entrypoint of manifest.entrypoints) if (!entries.some((entry) => entry.name === entrypoint.path)) fail('archive_invalid', `entrypoint is missing from archive ${entrypoint.path}`);
