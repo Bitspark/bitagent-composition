@@ -75,12 +75,13 @@ function copyTrackedTree(source, destination) {
   }
 }
 
-function targetSourceEnvironment(targets, request, sourceByPick, workspace) {
+function targetSourceEnvironment(targets, request, sourceByPick, handedInputs, workspace) {
   const environment = {};
   for (const source of targets?.sources ?? []) {
     const candidates = (request.lock?.picks ?? []).filter((pick) => pick.source?.repository === source.repository && (pick.role === source.role || pick.kind === source.role));
-    if (candidates.length !== 1) throw Object.assign(new Error(candidates.length === 0 ? `target source ${source.id} is not handed in` : `target source ${source.id} is ambiguous`), { code: candidates.length === 0 ? 'build_source_missing' : 'build_source_ambiguous' });
-    const root = sourceByPick.get(candidates[0].id);
+    const handed = (handedInputs ?? []).find((input) => input?.name === source.id);
+    if (candidates.length > 1 || (candidates.length === 0 && handed === undefined)) throw Object.assign(new Error(candidates.length > 1 ? `target source ${source.id} is ambiguous` : `target source ${source.id} is not handed in`), { code: candidates.length > 1 ? 'build_source_ambiguous' : 'build_source_missing' });
+    const root = handed?.root ?? sourceByPick.get(candidates[0].id);
     if (typeof root !== 'string') throw Object.assign(new Error(`target source ${source.id} has no handed-over checkout`), { code: 'build_source_missing' });
     const destination = path.join(workspace, '.bitagent', 'target-sources', source.id);
     copyTrackedTree(root, destination);
@@ -164,7 +165,7 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         const workspace = copyWorkspace(source, path.join(temporary, pick.id), sourceFiles);
         const targetsPath = path.join(workspace, '.bitagent', 'targets.json');
         const targets = (() => { try { return JSON.parse(readFileSync(targetsPath, 'utf8')); } catch { return undefined; } })();
-        const environment = targetSourceEnvironment(targets, request, sourceByPick, workspace);
+        const environment = targetSourceEnvironment(targets, request, sourceByPick, sources.inputs, workspace);
         const buildSteps = await runLifecycleTarget(targets, pick.buildProfile, workspace, signal, limits, environment);
         const testSteps = await runLifecycleTarget(targets, pick.runProfile, workspace, signal, limits, environment);
         const buildStepsScoped = buildSteps.map((step) => ({ ...step, name: `${pick.id}/build/${step.name}` }));
