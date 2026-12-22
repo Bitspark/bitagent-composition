@@ -180,6 +180,9 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
           commands.push({ name: step.name, pick: pick.id, target: step.target, phase: step.name.startsWith(`${pick.id}/test/`) ? 'test' : 'build', argv: step.command, status: step.status, commandStatus: step.commandStatus, exitCode: step.exitCode, durationMs: step.durationMs, stdoutDigest: step.stdoutDigest, stderrDigest: step.stderrDigest, limits: step.limits, requires });
         }
         const entries = filesInWorkspace(workspace, `components/${pick.id}`);
+        if (entries.length === 0) {
+          throw Object.assign(new Error(`pick ${pick.id} produced no output files`), { code: 'output_empty', details: { pickId: pick.id, path: `components/${pick.id}` } });
+        }
         const sourceFileSet = new Set(sourceFiles);
         const generatedOriginStep = buildStepsScoped.at(-1)?.name
           ?? pickSteps.at(-1)?.name
