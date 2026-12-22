@@ -70,8 +70,8 @@ test('v2 manifests record ordered registered steps and their kind identities', (
     ],
   });
   assert.deepEqual(manifest.steps, [
-    { name: 'install', kind: 'consumer.v2.install/2' },
-    { name: 'test', kind: 'consumer.v2.test/2' },
+    { name: 'install', kind: 'consumer.v2.install/2', evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } },
+    { name: 'test', kind: 'consumer.v2.test/2', evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } },
   ]);
   assert.deepEqual(manifest.kinds.map((kind) => kind.name), [
     'consumer.v2.file/2',
@@ -182,7 +182,7 @@ test('v2 archive is deterministic, runs a pre-archive refusal, and verifies with
     assert.equal(postRan, true);
     const checked = verifyBundleV2Archive({ archivePath: result.archivePath });
     assert.equal(checked.manifest.files[0].kind, 'consumer.v2.file/2');
-    assert.deepEqual(checked.manifest.steps, [{ name: 'verify', kind: 'consumer.v2.file/2' }]);
+    assert.deepEqual(checked.manifest.steps, [{ name: 'verify', kind: 'consumer.v2.file/2', evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } }]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
     registry.close();
