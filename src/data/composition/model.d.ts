@@ -19,7 +19,7 @@ export interface BundleVerificationOptions { verifyGitCommit: boolean; verifyTre
 export interface BundleExecutionOptions { workDirectory?: string; network: 'off' | 'allowlist' | 'required'; allowedHosts?: readonly string[]; timeoutMs?: number; environment?: Readonly<Record<string, string>> }
 export interface BundleRequest { form: 'bitagent.composition.bundle-request/1'; lock: CompositionLock; expectedLockDigest?: Sha256; profile?: string; output: BundleOutputOptions; build?: BundleBuildOptions; verification?: BundleVerificationOptions; execution?: BundleExecutionOptions }
 export interface BundleTool { repository: string; commit: Sha1; version: string }
-export interface BundledComponent { pickId: string; role: string; kind: string; repository?: string; commit?: Sha1; sourceDigest?: Sha256; artifactDigest?: Sha256; buildProfile?: string; outputRoots: readonly string[] }
+export interface BundledComponent { pickId: string; role: string; kind: string; repository?: string; commit?: Sha1; sourceDigest?: Sha256; artifactDigest?: Sha256; subdirectory?: string; buildProfile?: string; outputRoots: readonly string[] }
 export interface BundledFile { path: string; size: number; sha256: Sha256; executable: boolean; component?: string; kind: 'runtime' | 'source' | 'metadata' | 'evidence' | 'manifest'; type?: 'file' | 'symlink'; target?: string }
 export interface BundleEntrypoint { name: string; path: string; component: string }
 export interface FactRequirement { name: string; atLeast?: string; equals?: string }
