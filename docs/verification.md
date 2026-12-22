@@ -71,7 +71,11 @@ when it resolves inside that workspace, and the copied archive entry remains a
 regular file.
 
 Runtime archives contain `runtime-platform.json` with the machine facts used for
-the build. The unpacked runtime is intended for network-off execution. The
+the build. `verify --archive` reads it before extracting and compares the
+recorded operating system and CPU architecture with the machine running the
+verification command. A mismatch names the fact and both values, and no files
+are extracted. This catches a cross-platform runtime before a native program
+fails. The unpacked runtime is intended for network-off execution. The
 materializer cannot impose an operating-system firewall on a later consumer, so
 the consumer remains responsible for enforcing that boundary. The runtime
 archive and result record this platform binding and the selected output roots.
