@@ -21,7 +21,7 @@ export const directoryBundleComposer: DataPackKind;
 export function registerBasicComposers(registry: BundleRegistry): BundleRegistry;
 export * from './providers/command-runner.js';
 export {
-  repositoryBundleKind as repositoryProviderBundleKind,
+  repositoryProviderBundleKind,
   repositoryLockKind,
   repositoryPickKind,
   repositoryArtifactKind,

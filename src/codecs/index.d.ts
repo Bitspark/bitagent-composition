@@ -2,7 +2,7 @@ export * from './assembly.js';
 export * from './basic-materializers.js';
 export * from './repository-materializer.js';
 export {
-  repositoryBundleKind as repositoryProviderBundleKind,
+  repositoryProviderBundleKind,
   repositoryLockKind, repositoryPickKind, repositoryArtifactKind,
   repositoryManifestKind, repositoryComponentKind, artifactReference,
   createRepositoryBundleCodec, createRepositoryBundleProvider, repositoryBundleContract,

@@ -3,7 +3,7 @@ import type { BundleNodeMetadata, BundleOperationScope, CapabilityToken, DataPac
 import type { ComposeNode, DataPackCodec, DecomposeNode, NodeMetadata } from '../spi/codec.js';
 import type { ContextScope } from '../spi/scope.js';
 
-export const repositoryBundleKind: 'bitspark.repository.bundle/1';
+export const repositoryProviderBundleKind: 'bitspark.repository.bundle/1';
 export const repositoryLockKind: 'bitspark.lock/1';
 export const repositoryPickKind: 'bitspark.pick/1';
 export const repositoryArtifactKind: 'bitspark.artifact.ref/1';
@@ -91,4 +91,4 @@ export interface RepositoryBundleImplementation {
 export function artifactReference(input: { uri: string; digest: string; size: number; mediaType?: string; manifestDigest?: string }): RepositoryArtifactReference;
 export function createRepositoryBundleCodec(provider: RepositoryBundleProvider): RepositoryBundleCodec;
 export function createRepositoryBundleProvider(services: RepositoryBundleServices | RepositoryBundleServiceFactory, implementation: RepositoryBundleImplementation): RepositoryBundleProvider & { readonly services?: RepositoryBundleServices };
-export const repositoryBundleContract: DataPackContract & { readonly kind: typeof repositoryBundleKind; readonly materializedSlots: 'transform' };
+export const repositoryBundleContract: DataPackContract & { readonly kind: typeof repositoryProviderBundleKind; readonly materializedSlots: 'transform' };

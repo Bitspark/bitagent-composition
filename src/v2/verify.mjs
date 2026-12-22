@@ -15,6 +15,35 @@ const producerPath = (value) => {
   if (!Array.isArray(value) || value.length % 2 !== 0 || value.some((segment, index) => index % 2 === 0 ? typeof segment !== 'string' || segment.length === 0 : !Number.isInteger(segment) || segment < 0)) fail('manifest_invalid', 'file producer path must alternate slot and index');
   return value;
 };
+const packagePath = (value) => {
+  if (typeof value !== 'string' || value.length === 0 || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/u.test(value) || value.split('/').some((part) => part === '' || part === '.' || part === '..')) fail('manifest_invalid', `unsafe package file path ${value}`);
+  return value;
+};
+
+function verifyPackages(packages, descriptors) {
+  if (packages === undefined) return;
+  if (!Array.isArray(packages)) fail('manifest.packages must be an array');
+  const knownFiles = new Set(descriptors.keys());
+  const owned = new Map();
+  let previous;
+  for (const [index, packageInfo] of packages.entries()) {
+    if (packageInfo === null || typeof packageInfo !== 'object' || Array.isArray(packageInfo)) fail(`manifest.packages[${index}] is invalid`);
+    if (Object.keys(packageInfo).some((key) => !['address', 'name', 'version', 'integrity', 'files'].includes(key))) fail(`manifest.packages[${index}] has unknown fields`);
+    for (const field of ['address', 'name', 'version', 'integrity']) if (typeof packageInfo[field] !== 'string' || packageInfo[field].trim() === '') fail(`manifest.packages[${index}].${field} must be a non-empty string`);
+    if (previous !== undefined && packageInfo.address < previous) fail('manifest packages must be sorted by address');
+    previous = packageInfo.address;
+    if (!Array.isArray(packageInfo.files) || packageInfo.files.length === 0) fail(`manifest.packages[${index}].files must contain at least one path`);
+    let lastFile;
+    for (const [fileIndex, fileValue] of packageInfo.files.entries()) {
+      const file = packagePath(fileValue);
+      if (lastFile !== undefined && file <= lastFile) fail(`manifest.packages[${index}].files must be sorted and unique`);
+      lastFile = file;
+      if (!knownFiles.has(file)) fail(`manifest.packages[${index}] references unknown file ${file}`);
+      if (owned.has(file)) fail(`manifest file ${file} is assigned to multiple packages`);
+      owned.set(file, packageInfo.address);
+    }
+  }
+}
 
 function describeDifference(difference) {
   const { path, kind, expected, actual } = difference;
@@ -67,6 +96,7 @@ export function verifyBundleManifestV2(manifest, entries) {
   for (const [path, entry] of actual) {
     if (!descriptors.has(path)) differences.push({ kind: 'additional', path, actual: entry });
   }
+  verifyPackages(manifest.packages, descriptors);
   if (differences.length > 0) {
     fail(`manifest files differ: ${differences.map(describeDifference).join('; ')}`, { differences });
   }

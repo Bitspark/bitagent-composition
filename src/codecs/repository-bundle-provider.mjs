@@ -8,7 +8,7 @@
 
 import { validateRepositoryCapabilities } from '../providers/repository/capabilities.mjs';
 
-export const repositoryBundleKind = 'bitspark.repository.bundle/1';
+export const repositoryProviderBundleKind = 'bitspark.repository.bundle/1';
 export const repositoryLockKind = 'bitspark.lock/1';
 export const repositoryPickKind = 'bitspark.pick/1';
 export const repositoryArtifactKind = 'bitspark.artifact.ref/1';
@@ -146,7 +146,7 @@ export function createRepositoryBundleProvider(services, implementation) {
 /** Declarative phase contracts for the repository provider's pack shape. */
 export const repositoryBundleContract = Object.freeze({
   form: 'bitspark.bundle-kind-contract/1',
-  kind: repositoryBundleKind,
+  kind: repositoryProviderBundleKind,
   materializedSlots: 'transform',
   logical: Object.freeze({
     ports: Object.freeze({

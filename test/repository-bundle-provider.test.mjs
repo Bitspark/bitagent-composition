@@ -5,7 +5,7 @@ import {
   createRepositoryBundleCodec,
   createRepositoryBundleProvider,
   repositoryArtifactKind,
-  repositoryBundleKind,
+  repositoryProviderBundleKind,
   repositoryBundleContract,
   repositoryComponentKind,
   repositoryLockKind,
@@ -48,9 +48,9 @@ test('repository provider codec returns a recursive materialized pack with an ar
     },
   });
   const codec = createRepositoryBundleCodec(provider);
-  const logical = pack(repositoryBundleKind, [['compositionId', 'example']], { lock: [pack(repositoryLockKind)], picks: [pack(repositoryPickKind, [['id', 'compiler']])] });
+  const logical = pack(repositoryProviderBundleKind, [['compositionId', 'example']], { lock: [pack(repositoryLockKind)], picks: [pack(repositoryPickKind, [['id', 'compiler']])] });
   const materialized = await codec.compose(logical, { context: () => ({}) }, { operation: 'compose', path: ['root'], signal: new AbortController().signal });
-  assert.equal(materialized.kind, repositoryBundleKind);
+  assert.equal(materialized.kind, repositoryProviderBundleKind);
   assert.deepEqual(materialized.facts, [['status', 'succeeded']]);
   assert.equal(materialized.slots.archive[0].kind, repositoryArtifactKind);
   assert.equal(materialized.slots.manifest[0].kind, repositoryManifestKind);
@@ -71,7 +71,7 @@ test('repository provider adapter keeps capabilities replaceable and extracts ar
   });
   const codec = createRepositoryBundleCodec(provider);
   const archive = artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 });
-  const result = await codec.decompose(pack(repositoryBundleKind, [], { archive: [archive] }), { context: () => ({}) }, { operation: 'decompose', path: ['archive'], signal: new AbortController().signal });
+  const result = await codec.decompose(pack(repositoryProviderBundleKind, [], { archive: [archive] }), { context: () => ({}) }, { operation: 'decompose', path: ['archive'], signal: new AbortController().signal });
   assert.equal(seen.archive.kind, repositoryArtifactKind);
   assert.equal(seen.meta.operation, 'decompose');
   assert.deepEqual(result.facts, [['recovered', true]]);
@@ -97,8 +97,8 @@ test('repository provider service factories resolve per operation and can regist
     registry.register(repositoryLockKind, leaf);
     registry.register(repositoryPickKind, leaf);
     registerReferenceKinds(registry);
-    registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
-    await registry.compose(pack(repositoryBundleKind, [], {
+    registry.register(repositoryProviderBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
+    await registry.compose(pack(repositoryProviderBundleKind, [], {
       lock: [pack(repositoryLockKind)],
       picks: [pack(repositoryPickKind, [['id', 'compiler']])],
     }));
@@ -118,7 +118,7 @@ test('repository provider decompose requires one archive artifact', async () => 
     decompose: async () => ({ facts: [], slots: {} }),
   });
   const codec = createRepositoryBundleCodec(provider);
-  await assert.rejects(() => codec.decompose(pack(repositoryBundleKind), { context: () => ({}) }), /archive slot must contain exactly one artifact/);
+  await assert.rejects(() => codec.decompose(pack(repositoryProviderBundleKind), { context: () => ({}) }), /archive slot must contain exactly one artifact/);
 });
 
 test('repository provider requires explicit result facts and slots', async () => {
@@ -127,8 +127,8 @@ test('repository provider requires explicit result facts and slots', async () =>
     decompose: async () => ({ facts: [] }),
   });
   const codec = createRepositoryBundleCodec(provider);
-  await assert.rejects(() => codec.compose(pack(repositoryBundleKind), { context: () => ({}) }), /result requires facts/);
-  const valid = pack(repositoryBundleKind, [], { archive: [artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 })] });
+  await assert.rejects(() => codec.compose(pack(repositoryProviderBundleKind), { context: () => ({}) }), /result requires facts/);
+  const valid = pack(repositoryProviderBundleKind, [], { archive: [artifactReference({ uri: 'memory://bundle', digest: 'sha256:a', size: 1 })] });
   await assert.rejects(() => codec.decompose(valid, { context: () => ({}) }), /result requires slots/);
 });
 
@@ -144,7 +144,7 @@ test('artifact references validate their transport identity', () => {
 
 test('repository provider contract declares transformed materialized slots', () => {
   const contract = validateDataPackContract(repositoryBundleContract);
-  assert.equal(contract.kind, repositoryBundleKind);
+  assert.equal(contract.kind, repositoryProviderBundleKind);
   assert.equal(contract.materializedSlots, 'transform');
   assert.equal(contract.logical.ports.lock.max, 1);
   assert.equal(contract.materialized.ports.archive.max, 1);
@@ -170,12 +170,12 @@ test('repository provider codec composes through the registry with transformed s
     registry.register(repositoryLockKind, leaf);
     registry.register(repositoryPickKind, leaf);
     registerReferenceKinds(registry);
-    registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
-    const result = await registry.compose(pack(repositoryBundleKind, [], {
+    registry.register(repositoryProviderBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
+    const result = await registry.compose(pack(repositoryProviderBundleKind, [], {
       lock: [pack(repositoryLockKind)],
       picks: [pack(repositoryPickKind, [['id', 'compiler']])],
     }));
-    assert.equal(result.kind, repositoryBundleKind);
+    assert.equal(result.kind, repositoryProviderBundleKind);
     assert.equal(seenNode.slots.lock.length, 1);
     assert.equal(seenNode.slots.picks[0].kind, repositoryPickKind);
     assert.equal(result.facts[0][1], 'succeeded');
@@ -204,10 +204,11 @@ test('repository provider codec also satisfies the data-only registry SPI', asyn
     decompose: async (node) => node,
   };
   for (const kind of [repositoryLockKind, repositoryPickKind, repositoryManifestKind, repositoryArtifactKind]) registry.register(kind, leaf, leafContract(kind));
-  registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
-  const logical = pack(repositoryBundleKind, [], { lock: [pack(repositoryLockKind)], picks: [pack(repositoryPickKind, [['id', 'compiler']])] });
+  registry.register(repositoryProviderBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
+  const logical = pack(repositoryProviderBundleKind, [], { lock: [pack(repositoryLockKind)], picks: [pack(repositoryPickKind, [['id', 'compiler']])] });
   const materialized = await registry.compose(logical);
   assert.equal(materialized.slots.archive[0].kind, repositoryArtifactKind);
   assert.deepEqual(await registry.decompose(materialized), logical);
   registry.close();
 });
+

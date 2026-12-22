@@ -19,6 +19,38 @@ function text(value, field) {
   return value;
 }
 
+function manifestPath(value, field) {
+  const result = text(value, field);
+  if (result.includes('\\') || result.startsWith('/') || /^[A-Za-z]:/u.test(result) || result.split('/').some((part) => part === '' || part === '.' || part === '..')) fail('manifest_invalid', `${field} must be a relative archive path`);
+  return result;
+}
+
+function normalizePackages(values, files) {
+  if (!Array.isArray(values)) fail('manifest_invalid', 'packages must be an array');
+  const knownFiles = new Set(files.map((file) => file.path));
+  const owned = new Map();
+  const normalized = values.map((value, index) => {
+    if (!isRecord(value)) fail('manifest_invalid', `packages[${index}] must be an object`);
+    const allowed = new Set(['address', 'name', 'version', 'integrity', 'files']);
+    if (Object.keys(value).some((key) => !allowed.has(key))) fail('manifest_invalid', `packages[${index}] has unknown fields`);
+    const address = text(value.address, `packages[${index}].address`);
+    const name = text(value.name, `packages[${index}].name`);
+    const version = text(value.version, `packages[${index}].version`);
+    const integrity = text(value.integrity, `packages[${index}].integrity`);
+    if (!Array.isArray(value.files) || value.files.length === 0) fail('manifest_invalid', `packages[${index}].files must contain at least one path`);
+    const packageFiles = [...new Set(value.files.map((file, fileIndex) => manifestPath(file, `packages[${index}].files[${fileIndex}]`)))].sort(compareText);
+    if (packageFiles.length !== value.files.length) fail('manifest_invalid', `packages[${index}].files contains duplicate paths`);
+    for (const file of packageFiles) {
+      if (!knownFiles.has(file)) fail('manifest_invalid', `packages[${index}].files references an unknown file ${file}`);
+      const previous = owned.get(file);
+      if (previous !== undefined) fail('manifest_invalid', `file ${file} is assigned to packages ${previous} and ${address}`);
+      owned.set(file, address);
+    }
+    return { address, name, version, integrity, files: packageFiles };
+  }).sort((left, right) => compareText(left.address, right.address) || compareText(left.name, right.name) || compareText(left.version, right.version) || compareText(left.integrity, right.integrity));
+  return Object.freeze(normalized.map((value) => Object.freeze({ ...value, files: Object.freeze(value.files) })));
+}
+
 function sha256(value, field) {
   if (typeof value !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(value)) fail('schema_invalid', `${field} must be a sha256 digest`);
   return value;
@@ -185,7 +217,7 @@ export class RegisteredDataPackRegistry {
     return Object.freeze({ ...lock, digest: digest(lock) });
   }
 
-  createManifest({ root, lock, files = [], entrypoints = [], commands = [], steps = [], requirements = undefined, metadata = undefined } = {}) {
+  createManifest({ root, lock, files = [], packages = [], entrypoints = [], commands = [], steps = [], requirements = undefined, metadata = undefined } = {}) {
     const rootDigest = typeof root === 'string' ? sha256(root, 'root') : this.hash(root, 'materialized');
     const lockDigest = isRecord(lock) ? digest(Object.fromEntries(Object.entries(lock).filter(([name]) => name !== 'digest'))) : fail('manifest_invalid', 'manifest requires a v2 lock');
     const normalizedFiles = files.map((file, index) => {
@@ -195,6 +227,7 @@ export class RegisteredDataPackRegistry {
       if (isRecord(lock) && Array.isArray(lock.kinds) && !lock.kinds.some((kind) => kind?.name === producer.kind)) fail('manifest_invalid', `files[${index}].producer.kind is not in the lock`);
       return { path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: producer.kind, producer, type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
     }).sort((left, right) => compareText(left.path, right.path));
+    const normalizedPackages = normalizePackages(packages, normalizedFiles);
     const knownKinds = new Set(this.#registrations.keys());
     const normalizedSteps = normalizeBundleSteps(steps, { knownKinds });
     const rootKinds = isRecord(lock) && Array.isArray(lock.kinds) ? [...lock.kinds] : (typeof root === 'string' ? [] : sortedRegistrations([...collectKinds(stripForm(root, bundleMaterializedV2Form))].map((kind) => this.#registrations.get(kind))).map(registrationWire));
@@ -205,7 +238,7 @@ export class RegisteredDataPackRegistry {
       kindMap.set(step.kind, registrationWire(registration));
     }
     const kindIdentities = sortedRegistrations([...kindMap.values()]);
-    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: Object.freeze(kindIdentities), files: Object.freeze(normalizedFiles), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(normalizedSteps.length ? { steps: normalizedSteps } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
+    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: Object.freeze(kindIdentities), files: Object.freeze(normalizedFiles), ...(normalizedPackages.length ? { packages: normalizedPackages } : {}), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(normalizedSteps.length ? { steps: normalizedSteps } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
   }
 
   close() { if (this.#closed) return; this.#closed = true; this.#registry.close(); }
