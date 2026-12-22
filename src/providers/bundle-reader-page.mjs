@@ -27,6 +27,7 @@ export function renderBundleReaderPage(manifest, { rootDirectory = undefined } =
   output.push(line(`- Mode: ${manifest.mode}`));
   output.push(line(`- Lock digest: ${manifest.lockDigest}`));
   if (rootDirectory) output.push(line(`- Archive root: ${rootDirectory}/`));
+  if (rootDirectory) output.push(line(`- Reader page: ${rootDirectory}/README.md`));
   output.push(line(`- Tool: ${manifest.tool.repository} at ${manifest.tool.commit} (version ${manifest.tool.version})`));
   output.push(line());
 
