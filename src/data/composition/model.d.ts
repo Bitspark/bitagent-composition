@@ -20,7 +20,7 @@ export interface BundleExecutionOptions { workDirectory?: string; network: 'off'
 export interface BundleRequest { form: 'bitagent.composition.bundle-request/1'; lock: CompositionLock; expectedLockDigest?: Sha256; profile?: string; output: BundleOutputOptions; build?: BundleBuildOptions; verification?: BundleVerificationOptions; execution?: BundleExecutionOptions }
 export interface BundleTool { repository: string; commit: Sha1; version: string }
 export interface BundledComponent { pickId: string; role: string; kind: string; repository?: string; commit?: Sha1; sourceDigest?: Sha256; artifactDigest?: Sha256; buildProfile?: string; outputRoots: readonly string[] }
-export interface BundledFile { path: string; size: number; sha256: Sha256; executable: boolean; component?: string; kind: 'runtime' | 'source' | 'metadata' | 'evidence' | 'manifest'; type?: 'file' | 'symlink'; target?: string }
+export interface BundledFile { path: string; size: number; sha256: Sha256; executable: boolean; component?: string; kind: 'runtime' | 'source' | 'input' | 'metadata' | 'evidence' | 'manifest'; type?: 'file' | 'symlink'; target?: string }
 export interface BundleEntrypoint { name: string; path: string; component: string }
 export interface FactRequirement { name: string; atLeast?: string; equals?: string }
 export type TargetNeed = { program: string } | { repository: string; commit: Sha1 } | { address: string } | { secret: string }
@@ -37,7 +37,8 @@ export interface BundleResult { form: 'bitagent.composition.bundle-result/1'; re
 export interface AuditFinding { code: string; severity: 'error' | 'warning' | 'info'; message: string; subject?: string; details?: Readonly<Record<string, unknown>> }
 export interface AuditSource { kind: 'repository' | 'lock' | 'result' | 'deployment'; reference: string; digest?: Sha256 }
 export interface AuditReport { form: 'bitagent.composition.audit-report/1'; reportId: string; status: 'passed' | 'failed' | 'inconclusive'; startedAt: string; finishedAt: string; compositionId?: string; lockDigest?: Sha256; tool?: BundleTool; findings: readonly AuditFinding[]; sources: readonly AuditSource[]; limitations: readonly string[] }
-export interface CompositionSources { form: 'bitagent.composition.sources/1'; lockDigest: Sha256; sources: readonly { pickId: string; root: string }[] }
+export interface CompositionInputSource { name: string; root: string }
+export interface CompositionSources { form: 'bitagent.composition.sources/1'; lockDigest: Sha256; sources: readonly { pickId: string; root: string }[]; inputs?: readonly CompositionInputSource[] }
 export interface RepositoryRole { schema: 'bitspark.repository-role/v1'; role: string; serves: readonly string[]; uses: readonly string[] }
 export interface RepositoryTargetSource { id: string; repository: string; role: string; pathVariable: string }
 export interface RepositoryTargets { form: 'bitspark.repository-targets/v1'; sources: readonly RepositoryTargetSource[]; targets: Readonly<Record<string, unknown>> }

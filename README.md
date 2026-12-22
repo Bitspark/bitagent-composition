@@ -99,6 +99,12 @@ root `manifest.json`, whose canonical digest is the proof's `manifestDigest`.
 This binds component identity to the verified manifest without duplicating a
 second component catalogue in the proof form.
 
+`lock.inputs` declares external files by archive-relative `name`, SHA-256
+`digest`, and `mediaType`. The matching `sources.inputs` handoff supplies each
+file's local path. Compose verifies the bytes before placing them at the bundle
+root, records them as `kind: "input"` manifest files without component commit
+identity, and rejects missing, mismatched, overlapping, or colliding paths.
+
 ## Ownership
 
 - Interfaces own domain types, registries, profiles, and schemas.

@@ -90,6 +90,45 @@ function validateSourceRoots(request, sources) {
   return { byId, roots };
 }
 
+function archivePathsOverlap(left, right) {
+  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}
+
+function materializeLockInputs(request, sources, rootDirectory) {
+  const declarations = request.lock.inputs ?? [];
+  const handoffs = sources.inputs ?? [];
+  const byName = new Map(handoffs.map((input) => [input.name, input]));
+  const declaredNames = new Set(declarations.map((input) => input.name));
+  for (const handoff of handoffs) if (!declaredNames.has(handoff.name)) fail('input_selection_invalid', `sources names unknown lock input ${handoff.name}`);
+  const files = [];
+  for (const input of declarations) {
+    const handoff = byName.get(input.name);
+    if (handoff === undefined) fail('input_selection_invalid', `sources omit lock input ${input.name}`);
+    let stat;
+    try { stat = lstatSync(handoff.root); } catch (error) { fail('input_invalid', `cannot read input ${input.name}: ${error?.message ?? String(error)}`, { name: input.name, cause: error }); }
+    if (!stat.isFile() || stat.isSymbolicLink()) fail('input_invalid', `input ${input.name} is not a regular file`, { name: input.name });
+    let bytes;
+    try { bytes = readFileSync(handoff.root); } catch (error) { fail('input_invalid', `cannot read input ${input.name}: ${error?.message ?? String(error)}`, { name: input.name, cause: error }); }
+    const actualDigest = digestBytes(bytes);
+    if (actualDigest !== input.digest) fail('input_digest_mismatch', `input ${input.name} digest differs from the lock`, { name: input.name, expected: input.digest, actual: actualDigest });
+    const relative = asArchivePath(input.name);
+    safeArchivePath(relative);
+    files.push({ name: `${rootDirectory}/${relative}`, bytes, executable: false, kind: 'input', mediaType: input.mediaType, inputName: input.name });
+  }
+  return files;
+}
+
+function rejectInputPathOverlaps(inputFiles, reservedPaths) {
+  for (const input of inputFiles) {
+    for (const reserved of reservedPaths) {
+      if (archivePathsOverlap(input.name, reserved)) fail('input_path_collision', `input ${input.inputName} path overlaps ${reserved}`, { input: input.inputName, path: input.name, conflict: reserved });
+    }
+  }
+  for (let index = 0; index < inputFiles.length; index += 1) for (let other = index + 1; other < inputFiles.length; other += 1) {
+    if (archivePathsOverlap(inputFiles[index].name, inputFiles[other].name)) fail('input_path_collision', `input paths overlap: ${inputFiles[index].inputName} and ${inputFiles[other].inputName}`, { first: inputFiles[index].name, second: inputFiles[other].name });
+  }
+}
+
 function validateDeclarations(root, pick) {
   const roleFile = path.join(root, 'repository-role.json');
   const targetsFile = path.join(root, '.bitagent', 'targets.json');
@@ -595,9 +634,9 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     if (request.output.mode === 'source' && request.execution?.network && request.execution.network !== 'off') fail('not-available-yet', 'source mode requires network off');
     if (request.build?.cleanCheckout === false) fail('not-available-yet', 'compose requires cleanCheckout to remain enabled');
     if (request.verification?.verifyGitCommit === false) fail('not-available-yet', 'compose requires verifyGitCommit to remain enabled');
-    if (request.lock.inputs?.length) fail('not-available-yet', 'lock inputs are not materialized yet');
     planComposition(request.lock);
     const rootDirectory = asArchivePath(request.output.rootDirectory);
+    const inputFiles = materializeLockInputs(request, sources, rootDirectory);
     const buildFacts = machineFacts();
     const pickedFiles = new Map();
     const pickedLifecycle = new Map();
@@ -666,10 +705,14 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const lockEntry = { name: lockName, bytes: lockBytes, executable: false, kind: 'metadata' };
     const platformName = `${rootDirectory}/runtime-platform.json`;
     const platformEntry = request.output.mode === 'source' ? undefined : { name: platformName, bytes: bytesOf(buildFacts), executable: false, kind: 'metadata' };
+    const manifestName = `${rootDirectory}/manifest.json`;
+    rejectInputPathOverlaps(inputFiles, [lockName, manifestName, ...(platformEntry ? [platformName] : []), ...request.lock.picks.map((pick) => `${rootDirectory}/components/${pick.id}`), ...allSourceFiles.map((file) => file.name)]);
+    ensureUniqueArchiveEntries(inputFiles, 'input_path_collision');
     const manifestFiles = [
       { path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), executable: lockEntry.executable, kind: 'metadata', type: 'file' },
       ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), executable: platformEntry.executable, kind: 'metadata', type: 'file' }] : []),
       ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), executable: file.executable === true, component: file.component, kind: file.kind, type: file.type ?? 'file', ...(file.type === 'symlink' ? { target: file.linkTarget } : {}) })),
+      ...inputFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), executable: false, kind: 'input', type: 'file' })),
     ].sort((left, right) => compareUtf16(left.path, right.path));
     const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
     const runtimeLimitations = request.output.mode === 'source'
@@ -685,9 +728,9 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const uniqueRequirements = (values) => [...new Map(values.map((value) => [canonicalJson(value), value])).values()].sort((left, right) => compareUtf16(canonicalJson(left), canonicalJson(right)));
     const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands: commands.sort((left, right) => compareUtf16(left.name, right.name)), requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
     const manifestBytes = bytesOf(manifest);
-    const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
-    ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry]);
-    const zipBytes = archiveWriteZip([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0, { maxArchiveBytes: request.verification?.maxArchiveBytes });
+    const manifestEntry = { name: manifestName, bytes: manifestBytes, executable: false, kind: 'manifest' };
+    ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, ...inputFiles, manifestEntry]);
+    const zipBytes = archiveWriteZip([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, ...inputFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0, { maxArchiveBytes: request.verification?.maxArchiveBytes });
     mkdirSync(path.dirname(archivePath), { recursive: true });
     temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
     extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
