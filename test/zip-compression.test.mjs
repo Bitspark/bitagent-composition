@@ -28,6 +28,11 @@ test('parseZip remains backward-readable for stored entries', () => {
   assert.equal(parsed[0].bytes.toString('utf8'), 'legacy');
 });
 
+test('parseZip accepts an empty deflate entry', () => {
+  const parsed = parseZip(writeZip([{ name: 'empty.txt', bytes: Buffer.alloc(0) }]));
+  assert.equal(parsed[0].bytes.length, 0);
+});
+
 test('parseZip bounds deflate expansion by the declared entry size', () => {
   const bytes = writeZip([{ name: 'bomb.txt', bytes: Buffer.from('x'.repeat(100_000)) }]);
   // Keep the compressed payload and CRC intact, but claim a one-byte output.
