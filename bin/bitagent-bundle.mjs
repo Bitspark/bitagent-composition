@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -21,8 +21,9 @@ import {
 import { composeBundle, verifyArchiveFile } from '../src/providers/repository-composition.mjs';
 import { verifyMaterializedTree } from '../src/providers/repository/tree-verification.mjs';
 import { RegisteredDataPackRegistry } from '../src/v2/registry.mjs';
-import { composeBundleV2Archive } from '../src/v2/archive.mjs';
-import { digestBytes } from '../src/providers/zip-format.mjs';
+import { composeBundleV2Archive, verifyBundleV2Archive } from '../src/v2/archive.mjs';
+import { verifyMaterializedTreeV2 } from '../src/v2/verify.mjs';
+import { digestBytes, parseZip } from '../src/providers/zip-format.mjs';
 import { loadDataPackExtension, registerDataPackExtension } from '../src/cli/extension-loader.mjs';
 
 const EXIT = Object.freeze({
@@ -325,14 +326,34 @@ async function runV2Pack(operation, options) {
 function runVerify(options) {
   if (options.tree !== undefined) {
     if (options.archive !== undefined || options.manifest !== undefined) throw Object.assign(new Error('--tree cannot be combined with --archive or --manifest'), { code: 'tree_invalid' });
-    const checked = verifyMaterializedTree({ treePath: requireOption(options, 'tree') });
+    const treePath = path.resolve(requireOption(options, 'tree'));
+    if (existsSync(path.join(treePath, 'bundle-manifest.json'))) {
+      const checked = verifyMaterializedTreeV2({ treePath });
+      process.stdout.write(`${JSON.stringify({ ok: true, form: checked.form, files: checked.files, inputs: checked.inputs, root: checked.root })}\n`);
+      return;
+    }
+    const checked = verifyMaterializedTree({ treePath });
     process.stdout.write(`${JSON.stringify({ ok: true, form: bundleManifestForm, bundleId: checked.manifest.bundleId, lockDigest: checked.manifest.lockDigest, files: checked.files, rootDirectory: checked.rootDirectory })}\n`);
     return;
   }
   if (options.archive !== undefined) {
+    const archivePath = path.resolve(requireOption(options, 'archive'));
+    let v2Metadata = false;
+    try {
+      const entries = parseZip(readFileSync(archivePath));
+      const metadata = entries.find((entry) => entry.name === 'bundle-archive.json');
+      if (metadata !== undefined && JSON.parse(metadata.bytes.toString('utf8')).form === 'bitspark.bundle-archive/2') {
+        v2Metadata = true;
+        const verified = verifyBundleV2Archive({ archivePath, into: options.into === undefined ? undefined : requireOption(options, 'into'), expectedBundleDigest: options['expect-bundle-digest'] });
+        process.stdout.write(`${JSON.stringify({ ok: true, form: 'bitspark.bundle-archive/2', bundleDigest: verified.bundleDigest, files: verified.files.length, inputs: verified.inputs.length, ...(verified.into === undefined ? {} : { into: verified.into }) })}\n`);
+        return;
+      }
+    } catch (error) {
+      if (v2Metadata || error?.code === 'archive_invalid' || error?.code === 'tree_invalid') throw error;
+    }
     const request = options.request === undefined ? undefined : validateBundleRequest(readJson(options.request));
     const verified = verifyArchiveFile({
-      archivePath: requireOption(options, 'archive'),
+      archivePath,
       into: requireOption(options, 'into'),
       expectedBundleDigest: options['expect-bundle-digest'],
       expectedLockDigest: options['expect-lock-digest'],

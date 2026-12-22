@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import test from 'node:test';
 import { verifyBundleManifestV2 } from '../src/v2/verify.mjs';
+import { composeBundleV2Archive, verifyBundleV2Archive, bundleArchiveV2Form } from '../src/v2/archive.mjs';
+import { parseZip } from '../src/providers/zip-format.mjs';
+import { RegisteredDataPackRegistry } from '../src/v2/registry.mjs';
 
 const digest = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 const zeroDigest = `sha256:${'0'.repeat(64)}`;
@@ -41,5 +48,45 @@ test('v2 verification names every file difference and retains structured details
     assert.deepEqual(error.details.differences.map((difference) => difference.kind), ['size', 'digest', 'type', 'target', 'executable']);
     return true;
   });
+});
+
+test('v2 tree and archive verification are available through the command line', async () => {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const directory = mkdtempSync(path.join(root, 'test', '.issue9-need10-'));
+  try {
+    const kind = 'fixture.need10/1';
+    const contract = { form: 'bitspark.bundle-kind-contract/1', kind, logical: { ports: {}, unknownPorts: 'reject' }, materialized: { ports: {}, unknownPorts: 'reject' } };
+    const codec = { createComposeContext: () => undefined, compose: (node) => ({ kind: node.kind, facts: node.facts, slots: {} }), createDecomposeContext: () => undefined, decompose: (node) => ({ kind: node.kind, facts: node.facts, slots: {} }) };
+    const registry = new RegisteredDataPackRegistry();
+    registry.register({ form: 'bitspark.bundle-kind-registration/2', name: kind, version: '1.0.0', digest: zeroDigest, contract: { name: 'bitspark.bundle-kind-contract', version: '1.0.0' }, capabilities: [] }, codec, contract);
+    const declaration = { form: 'bitspark.bundle-declaration/2', kind, facts: [], slots: {} };
+    const archivePath = path.join(directory, 'bundle.zip');
+    const content = Buffer.from('#!/bin/sh\necho ok\n');
+    await composeBundleV2Archive({ declaration, registry, outDirectory: path.dirname(archivePath), archiveName: path.basename(archivePath), files: [{ path: 'run.sh', bytes: content, producer: [], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' }, executable: false }] });
+    const extracted = path.join(directory, 'tree');
+    const verified = verifyBundleV2Archive({ archivePath });
+    assert.equal(verified.manifest.form, 'bitspark.bundle-manifest/2');
+    mkdirSync(extracted, { recursive: true });
+    for (const entry of parseZip(readFileSync(archivePath))) {
+      const destination = path.join(extracted, ...entry.name.split('/'));
+      mkdirSync(path.dirname(destination), { recursive: true });
+      writeFileSync(destination, entry.bytes);
+      if (entry.executable) chmodSync(destination, 0o755);
+    }
+    const tree = spawnSync(process.execPath, [path.join(root, 'bin', 'bitagent-bundle.mjs'), 'verify', '--tree', extracted], { cwd: root, encoding: 'utf8' });
+    assert.equal(tree.status, 0, tree.stderr);
+    assert.equal(JSON.parse(tree.stdout).form, 'bitspark.bundle-manifest/2');
+    const archive = spawnSync(process.execPath, [path.join(root, 'bin', 'bitagent-bundle.mjs'), 'verify', '--archive', archivePath, '--into', path.join(directory, 'archive-tree')], { cwd: root, encoding: 'utf8' });
+    assert.equal(archive.status, 0, archive.stderr);
+    assert.equal(JSON.parse(archive.stdout).form, bundleArchiveV2Form);
+    writeFileSync(path.join(extracted, 'bundle', 'run.sh'), Buffer.from('tampered\n'));
+    const mismatch = spawnSync(process.execPath, [path.join(root, 'bin', 'bitagent-bundle.mjs'), 'verify', '--tree', extracted], { cwd: root, encoding: 'utf8' });
+    assert.notEqual(mismatch.status, 0);
+    assert.equal(JSON.parse(mismatch.stdout).code, 'tree');
+    assert.match(mismatch.stdout, /size differs/);
+    registry.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });
 
