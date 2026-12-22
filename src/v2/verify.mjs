@@ -28,6 +28,11 @@ const originRecord = (value, knownKinds, steps) => {
     if (Object.keys(value).some((key) => !['type', 'name', 'kind'].includes(key)) || typeof value.name !== 'string' || value.name.length === 0 || typeof value.kind !== 'string' || !knownKinds.has(value.kind) || !steps.some((step) => step.name === value.name && step.kind === value.kind)) fail('manifest step origin is invalid');
     return;
   }
+  if (value.type === 'handed') {
+    const allowed = ['type', 'name', 'digest', 'commit', 'blob'];
+    if (Object.keys(value).some((key) => !allowed.includes(key)) || typeof value.name !== 'string' || value.name.length === 0 || !/^sha256:[0-9a-f]{64}$/u.test(value.digest ?? '') || ((value.commit === undefined) !== (value.blob === undefined)) || (value.commit !== undefined && (typeof value.commit !== 'string' || value.commit.length === 0 || typeof value.blob !== 'string' || value.blob.length === 0))) fail('manifest handed origin is invalid');
+    return;
+  }
   fail('manifest file origin type is invalid');
 };
 const packagePath = (value) => {
