@@ -26,6 +26,7 @@ function sha256(value, field) {
 function stripForm(value, expectedForm, path = 'pack', active = new Set()) {
   if (!isRecord(value)) fail('schema_invalid', `${path} must be an object`);
   if (value.form !== expectedForm) fail('schema_invalid', `${path}.form must be ${expectedForm}`);
+  if (Object.keys(value).some((key) => !['form', 'kind', 'facts', 'slots'].includes(key))) fail('schema_invalid', `${path} has unknown fields`);
   if (active.has(value)) fail('bundle_cycle', `cycle in ${path}`);
   active.add(value);
   const kind = text(value.kind, `${path}.kind`);
@@ -46,6 +47,8 @@ function addForm(value, form) {
 
 function normalizeRegistration(value, field = 'registration') {
   if (!isRecord(value)) fail('registration_invalid', `${field} must be an object`);
+  if (Object.keys(value).some((key) => !['form', 'name', 'version', 'digest', 'contract', 'capabilities'].includes(key))) fail('registration_invalid', `${field} has unknown fields`);
+  if (value.form !== bundleKindRegistrationV2Form) fail('registration_invalid', `${field}.form must be ${bundleKindRegistrationV2Form}`);
   const name = text(value.name, `${field}.name`);
   const version = text(value.version, `${field}.version`);
   const implementationDigest = sha256(value.digest, `${field}.digest`);
