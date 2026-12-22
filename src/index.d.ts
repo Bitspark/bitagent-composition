@@ -61,3 +61,5 @@ export type {
 } from './spi/datapack.js';
 export * from './cli/index.js';
 export * from './v2/index.js';
+export { createRepositoryRegistryV2, repositoryV2Kinds, repositoryV2Registration } from './providers/repository/v2.js';
+export type { RepositoryV2Provider } from './providers/repository/v2.js';
