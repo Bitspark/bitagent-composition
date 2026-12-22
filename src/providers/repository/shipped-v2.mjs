@@ -33,17 +33,17 @@ const assertNoGitlinks = (root) => {
 const headOf = (root) => execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const blobOf = (root, relative) => execFileSync('git', ['-C', root, 'rev-parse', `HEAD:${relative}`], { encoding: 'utf8' }).trim();
 
-async function runLifecycleTarget(targets, name, workspace, signal, limits) {
+async function runLifecycleTarget(targets, name, workspace, signal, limits, environment = {}) {
   if (name === undefined) return [];
   const target = targets?.targets?.[name];
   if (target === undefined) throw Object.assign(new Error(`target ${name} is missing`), { code: 'build_target_missing' });
   const steps = [];
-  for (const child of target.children ?? []) steps.push(...await runLifecycleTarget(targets, child, workspace, signal, limits));
+  for (const child of target.children ?? []) steps.push(...await runLifecycleTarget(targets, child, workspace, signal, limits, environment));
   const command = commandFor(target);
   if (command === undefined) return steps;
   const argv = Array.isArray(command) ? command : [command];
   const startedAt = Date.now();
-  const outcome = await runCommand(argv, { cwd: workspace, signal, timeoutMs: limits.timeoutMs ?? undefined, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, env: { ...process.env, npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' } });
+  const outcome = await runCommand(argv, { cwd: workspace, signal, timeoutMs: limits.timeoutMs ?? undefined, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, env: { ...process.env, ...environment, npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' } });
   const stdout = Buffer.from(outcome.stdout ?? Buffer.alloc(0));
   const stderr = Buffer.from(outcome.stderr ?? Buffer.alloc(0));
   const step = { name, target: name, command: argv, operation: argv.join(' '), status: outcome.status === 'passed' ? 'passed' : 'failed', exitCode: outcome.exitCode, durationMs: Date.now() - startedAt, commandStatus: outcome.status, evidence: evidenceForTarget(target), stdout, stderr, stdoutDigest: byteDigest(stdout), stderrDigest: byteDigest(stderr), limits: { timeoutMs: limits.timeoutMs ?? null, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, network: limits.network } };
@@ -61,6 +61,67 @@ function copyWorkspace(source, temporaryRoot, trackedFiles) {
     cpSync(sourcePath, destination, { recursive: true, force: true, verbatimSymlinks: true });
   }
   return temporaryRoot;
+}
+
+function copyTrackedTree(source, destination) {
+  mkdirSync(destination, { recursive: true });
+  for (const relative of tracked(source)) {
+    const sourcePath = path.join(source, ...relative.split('/'));
+    const stat = lstatSync(sourcePath);
+    if (!stat.isFile()) continue;
+    const target = path.join(destination, ...relative.split('/'));
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, readFileSync(sourcePath));
+  }
+}
+
+function targetSourceEnvironment(targets, request, sourceByPick, workspace) {
+  const environment = {};
+  for (const source of targets?.sources ?? []) {
+    const candidates = (request.lock?.picks ?? []).filter((pick) => pick.source?.repository === source.repository && (pick.role === source.role || pick.kind === source.role));
+    if (candidates.length !== 1) throw Object.assign(new Error(candidates.length === 0 ? `target source ${source.id} is not handed in` : `target source ${source.id} is ambiguous`), { code: candidates.length === 0 ? 'build_source_missing' : 'build_source_ambiguous' });
+    const root = sourceByPick.get(candidates[0].id);
+    if (typeof root !== 'string') throw Object.assign(new Error(`target source ${source.id} has no handed-over checkout`), { code: 'build_source_missing' });
+    const destination = path.join(workspace, '.bitagent', 'target-sources', source.id);
+    copyTrackedTree(root, destination);
+    environment[source.pathVariable] = destination;
+  }
+  return environment;
+}
+
+function collectHandedInputs(sources) {
+  const result = [];
+  for (const input of sources.inputs ?? []) {
+    if (input === null || typeof input !== 'object' || typeof input.name !== 'string' || typeof input.root !== 'string') continue;
+    const root = path.resolve(input.root);
+    let stat;
+    try { stat = lstatSync(root); } catch { continue; }
+    if (stat.isFile() && !stat.isSymbolicLink()) {
+      result.push({ path: input.name.replaceAll('\\', '/'), bytes: readFileSync(root), executable: (stat.mode & 0o111) !== 0, origin: { type: 'handed', name: input.name }, producer: [] });
+      continue;
+    }
+    if (!stat.isDirectory()) continue;
+    let names;
+    try { names = tracked(root); } catch { names = undefined; }
+    if (names === undefined) {
+      const walk = (directory, relative = '') => {
+        for (const entry of readdirSync(directory).sort()) {
+          if (entry === '.git') continue;
+          const child = path.join(directory, entry);
+          const childRelative = relative ? `${relative}/${entry}` : entry;
+          const childStat = lstatSync(child);
+          if (childStat.isDirectory()) walk(child, childRelative);
+          else if (childStat.isFile()) result.push({ path: `${input.name}/${childRelative}`, bytes: readFileSync(child), executable: (childStat.mode & 0o111) !== 0, origin: { type: 'handed', name: input.name }, producer: [] });
+        }
+      };
+      walk(root);
+    } else for (const relative of names) {
+      const child = path.join(root, ...relative.split('/'));
+      const childStat = lstatSync(child);
+      if (childStat.isFile()) result.push({ path: `${input.name}/${relative}`, bytes: readFileSync(child), executable: (childStat.mode & 0o111) !== 0, origin: { type: 'handed', name: input.name }, producer: [] });
+    }
+  }
+  return result;
 }
 
 function filesInWorkspace(root, prefix) {
@@ -87,7 +148,7 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       if (context?.defer) context.defer(() => rmSync(temporary, { recursive: true, force: true }));
       const rootKind = node?.kind ?? repositoryProviderBundleKind;
       const files = [];
-      const inputs = [];
+      const inputs = collectHandedInputs(sources);
       const components = [];
       const lifecycle = [];
       const commands = [];
@@ -103,8 +164,9 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         const workspace = copyWorkspace(source, path.join(temporary, pick.id), sourceFiles);
         const targetsPath = path.join(workspace, '.bitagent', 'targets.json');
         const targets = (() => { try { return JSON.parse(readFileSync(targetsPath, 'utf8')); } catch { return undefined; } })();
-        const buildSteps = await runLifecycleTarget(targets, pick.buildProfile, workspace, signal, limits);
-        const testSteps = await runLifecycleTarget(targets, pick.runProfile, workspace, signal, limits);
+        const environment = targetSourceEnvironment(targets, request, sourceByPick, workspace);
+        const buildSteps = await runLifecycleTarget(targets, pick.buildProfile, workspace, signal, limits, environment);
+        const testSteps = await runLifecycleTarget(targets, pick.runProfile, workspace, signal, limits, environment);
         const buildStepsScoped = buildSteps.map((step) => ({ ...step, name: `${pick.id}/build/${step.name}` }));
         const testStepsScoped = testSteps.map((step) => ({ ...step, name: `${pick.id}/test/${step.name}` }));
         const pickSteps = [...buildStepsScoped, ...testStepsScoped];
@@ -129,7 +191,7 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
             committed = Buffer.compare(entry.bytes, committedBytes) === 0;
           }
           const origin = committed ? { type: 'committed', pick: pick.id, commit: head, blob: blobOf(source, relative) } : { type: 'step', name: generatedOriginStep, kind: rootKind };
-          (committed ? inputs : files).push({ ...entry, origin, producer: ['picks', index] });
+          files.push({ ...entry, origin, producer: ['picks', index] });
         }
         components.push({ id: pick.id, pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source?.repository ? { repository: pick.source.repository } : {}), commit: head, outputRoots: [`components/${pick.id}`], steps: pickSteps.map(({ name, operation, status, exitCode }) => ({ name, operation, status, exitCode })) });
       }

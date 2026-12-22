@@ -17,6 +17,7 @@ test('need 12 composes a repository through the shipped v2 provider without the 
   const output = path.join(root, 'output');
   mkdirSync(path.join(source, '.bitagent'), { recursive: true });
   writeFileSync(path.join(source, 'README.md'), 'source\n');
+  writeFileSync(path.join(source, 'run.mjs'), "import { readFileSync } from 'node:fs'; if (readFileSync('generated.txt', 'utf8') !== 'built\\n') process.exit(1);\n");
   writeFileSync(path.join(source, '.gitignore'), '.env.local\n');
   writeFileSync(path.join(source, '.env.local'), 'PRIVATE=must-not-be-bundled\n');
   writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
@@ -57,15 +58,15 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     const archivePath = archive.facts.find(([name]) => name === 'uri')[1];
     const parsedEntries = parseZip(readFileSync(archivePath));
     const entries = parsedEntries.map((entry) => entry.name);
-    assert.ok(entries.includes('bundle-inputs/components/component/README.md'));
-    assert.ok(entries.includes('bundle-inputs/components/component/.gitignore'));
+    assert.ok(entries.includes('bundle/components/component/README.md'));
+    assert.ok(entries.includes('bundle/components/component/.gitignore'));
     assert.ok(!entries.includes('bundle-inputs/components/component/.env.local'));
     assert.ok(!entries.includes('bundle/components/component/.env.local'));
     assert.ok(entries.includes('bundle/components/component/generated.txt'));
     const manifest = manifestPack.facts.find(([name]) => name === 'json')[1];
     assert.equal(manifest.components[0].id, 'component');
     assert.ok(manifest.files.every((file) => file.producer?.kind === 'bitspark.repository.bundle/1'));
-    assert.ok(manifest.inputs.some((file) => file.path === 'components/component/README.md' && file.role === 'input'));
+    assert.ok(!manifest.inputs || manifest.inputs.length === 0);
     assert.deepEqual(manifest.commands.map((command) => command.name), ['component/build/build', 'component/test/test']);
     assert.ok(manifest.commands.every((command) => command.limits.timeoutMs === 2000 && command.limits.maxStdoutBytes === 32 * 1024 * 1024 && command.limits.network === 'off'));
     assert.deepEqual(manifest.requirements, { facts: [{ name: 'node', version: '24' }], needs: ['node >=24'] });
@@ -74,6 +75,15 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     const payload = new Map(parsedEntries.filter((entry) => entry.name.startsWith('bundle/')).map((entry) => [entry.name.slice('bundle/'.length), entry]));
     const inputPayload = new Map(parsedEntries.filter((entry) => entry.name.startsWith('bundle-inputs/')).map((entry) => [entry.name.slice('bundle-inputs/'.length), entry]));
     assert.deepEqual(verifyBundleManifestV2(manifest, { outputs: payload, inputs: inputPayload }), manifest);
+    const unpacked = path.join(root, 'unpacked');
+    mkdirSync(unpacked, { recursive: true });
+    for (const entry of parsedEntries) {
+      const target = path.join(unpacked, ...entry.name.split('/'));
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, entry.bytes);
+    }
+    const run = execFileSync(process.execPath, ['run.mjs'], { cwd: path.join(unpacked, 'bundle', 'components', 'component'), encoding: 'utf8' });
+    assert.equal(run, '');
     assert.doesNotMatch(readFileSync(new URL('../src/providers/repository/v2.mjs', import.meta.url), 'utf8'), /composeBundle|verifyArchiveFile/);
     registry.close();
   } finally {
@@ -112,6 +122,43 @@ test('shipped v2 refuses a Git submodule before copying the source workspace', a
       outDirectory: path.join(root, 'output'),
     });
     await assert.rejects(() => provider.compose({ node: { kind: repositoryProviderBundleKind, facts: [], slots: {} } }), (error) => error?.code === 'source_symlink');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shipped repository builds receive a handed repository through the declared path variable', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-need12-handoff-'));
+  const dependency = path.join(root, 'dependency');
+  const handoff = path.join(root, 'handoff');
+  const source = path.join(root, 'source');
+  for (const directory of [dependency, source]) mkdirSync(path.join(directory, '.bitagent'), { recursive: true });
+  mkdirSync(handoff, { recursive: true });
+  writeFileSync(path.join(dependency, 'dep.txt'), 'dependency\n');
+  writeFileSync(path.join(handoff, 'handed.txt'), 'handed\n');
+  writeFileSync(path.join(source, 'run.mjs'), "import { readFileSync } from 'node:fs'; if (readFileSync('generated.txt', 'utf8') !== 'used\\n') process.exit(1);\n");
+  writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
+    sources: [{ id: 'dependency', repository: 'fixture/dependency', role: 'interface', pathVariable: 'DEP_REPO' }],
+    targets: { build: { commands: { any: [process.execPath, '-e', "const fs=require('node:fs'); const path=require('node:path'); if (fs.readFileSync(path.join(process.env.DEP_REPO,'dep.txt'),'utf8') !== 'dependency\\n') process.exit(1); fs.writeFileSync('generated.txt','used\\n')"] } } },
+  }));
+  const init = (directory) => { git(directory, ['init', '--quiet']); git(directory, ['config', 'user.email', 'need12@example.invalid']); git(directory, ['config', 'user.name', 'Need 12']); git(directory, ['add', '.']); git(directory, ['commit', '--quiet', '-m', 'fixture']); return git(directory, ['rev-parse', 'HEAD']); };
+  try {
+    const dependencyCommit = init(dependency);
+    init(handoff);
+    const sourceCommit = init(source);
+    const picks = [
+      { id: 'component', role: 'implementation', kind: 'repository', source: { repository: 'fixture/main', commit: sourceCommit }, buildProfile: 'build' },
+      { id: 'dependency', role: 'interface', kind: 'repository', source: { repository: 'fixture/dependency', commit: dependencyCommit } },
+    ];
+    const provider = createShippedRepositoryProvider({ request: { lock: { picks }, execution: { network: 'off', timeoutMs: 2000 } }, sources: { sources: [{ pickId: 'component', root: source }, { pickId: 'dependency', root: dependency }], inputs: [{ name: 'handed-repository', root: handoff }] }, outDirectory: path.join(root, 'output') });
+    const registry = createRepositoryRegistryV2({ provider, implementationDigest: `sha256:${'b'.repeat(64)}` });
+    const result = await registry.compose({ form: 'bitspark.bundle-declaration/2', kind: repositoryProviderBundleKind, facts: [], slots: { lock: [{ form: 'bitspark.bundle-declaration/2', kind: repositoryLockKind, facts: [['id', 'lock']], slots: {} }], picks: picks.map((pick) => ({ form: 'bitspark.bundle-declaration/2', kind: repositoryPickKind, facts: [['id', pick.id]], slots: {} })) } });
+    const archivePath = result.slots.archive[0].facts.find(([name]) => name === 'uri')[1];
+    const entries = parseZip(readFileSync(archivePath)).map((entry) => entry.name);
+    assert.ok(entries.includes('bundle/components/component/generated.txt'));
+    assert.ok(entries.includes('bundle/components/component/run.mjs'));
+    assert.ok(entries.includes('bundle-inputs/handed-repository/handed.txt'));
+    registry.close();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
