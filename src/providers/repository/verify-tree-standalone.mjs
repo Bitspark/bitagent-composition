@@ -14,6 +14,14 @@ const fail = (message, differences = []) => {
   throw new Error('__tree_verification_failed__');
 };
 
+const describeDifference = (difference) => {
+  const { path, kind, expected, actual } = difference;
+  if (kind === 'missing') return `${path}: file is missing`;
+  if (kind === 'additional') return `${path}: additional file is present`;
+  if (kind === 'executable') return `${path}: executable mark differs (expected ${String(expected)}, actual ${String(actual)})`;
+  return `${path}: ${kind} differs (expected ${String(expected)}, actual ${String(actual)})`;
+};
+
 function manifestAt(candidate) {
   try {
     const manifest = JSON.parse(readFileSync(candidate, 'utf8'));
@@ -93,7 +101,7 @@ try {
     if (item.executable !== file.executable) differences.push({ kind: 'executable', path: file.path, expected: file.executable, actual: item.executable });
   }
   for (const [filePath, item] of actual) if (filePath !== manifestPath && !declared.has(filePath)) differences.push({ kind: 'additional', path: filePath, actual: item });
-  if (differences.length > 0) fail(`unpacked tree differs from manifest: ${differences.map((difference) => `${difference.kind} ${difference.path}`).join(', ')}`, differences);
+  if (differences.length > 0) fail(`unpacked tree differs from manifest: ${differences.map(describeDifference).join('; ')}`, differences);
   process.stdout.write(`${JSON.stringify({ ok: true, form: manifest.form, bundleId: manifest.bundleId, files: manifest.files.length })}\n`);
 } catch (error) {
   if (error?.message !== '__tree_verification_failed__') fail(error instanceof Error ? error.message : String(error));

@@ -12,6 +12,14 @@ function treeFailure(code, message, details = undefined) {
   throw new BundleOperationError(code, message, details);
 }
 
+function describeDifference(difference) {
+  const { path: filePath, kind, expected, actual } = difference;
+  if (kind === 'missing') return `${filePath}: file is missing`;
+  if (kind === 'additional') return `${filePath}: additional file is present`;
+  if (kind === 'executable') return `${filePath}: executable mark differs (expected ${String(expected)}, actual ${String(actual)})`;
+  return `${filePath}: ${kind} differs (expected ${String(expected)}, actual ${String(actual)})`;
+}
+
 function readManifest(candidate) {
   try {
     const value = validateBundleManifest(parseJson(readFileSync(candidate, 'utf8'), candidate));
@@ -117,7 +125,7 @@ export function verifyMaterializedTree({ treePath } = {}) {
   const manifestPath = directBundleRoot ? (prefix ? `${prefix}/manifest.json` : 'manifest.json') : manifestRelative;
   const differences = compareTree(manifest, actual, manifestPath);
   if (differences.length > 0) {
-    const summary = differences.map((difference) => `${difference.kind} ${difference.path}`).join(', ');
+    const summary = differences.map(describeDifference).join('; ');
     treeFailure('tree_mismatch', `unpacked tree differs from manifest: ${summary}`, { differences, manifestPath: candidate, root });
   }
   return { ok: true, manifest, manifestPath: candidate, root, rootDirectory: prefix, files: manifest.files.length };

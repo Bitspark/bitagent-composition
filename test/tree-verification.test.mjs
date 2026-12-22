@@ -48,7 +48,7 @@ test('verifyMaterializedTree compares declared files and executable metadata', (
     assert.equal(checked.ok, true);
     assert.equal(checked.files, 2);
     writeFileSync(path.join(fixture.bundle, 'data.txt'), 'changed\n');
-    assert.throws(() => verifyMaterializedTree({ treePath: fixture.tree }), (error) => error?.code === 'tree_mismatch' && error.details.differences.some((difference) => difference.kind === 'size' || difference.kind === 'digest'));
+    assert.throws(() => verifyMaterializedTree({ treePath: fixture.tree }), (error) => error?.code === 'tree_mismatch' && /digest differs/.test(error.message) && error.details.differences.some((difference) => difference.kind === 'size' || difference.kind === 'digest'));
     writeFileSync(path.join(fixture.bundle, 'data.txt'), 'hello\n');
     writeFileSync(path.join(fixture.bundle, 'extra.txt'), 'extra');
     assert.throws(() => verifyMaterializedTree({ treePath: fixture.tree }), (error) => error?.code === 'tree_mismatch' && error.details.differences.some((difference) => difference.kind === 'additional' && difference.path.endsWith('/extra.txt')));
@@ -70,7 +70,9 @@ test('verify CLI and standalone checker report unpacked tree differences', () =>
     assert.equal(JSON.parse(rejected.stdout).code, 'tree');
     const standaloneRejected = spawnSync(process.execPath, [path.join(fixture.bundle, 'verify-tree.mjs')], { encoding: 'utf8' });
     assert.equal(standaloneRejected.status, 1);
-    assert.equal(JSON.parse(standaloneRejected.stdout).ok, false);
+    const standaloneResult = JSON.parse(standaloneRejected.stdout);
+    assert.equal(standaloneResult.ok, false);
+    assert.match(standaloneResult.message, /digest differs/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

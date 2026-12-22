@@ -3,13 +3,21 @@ import { canonicalJson } from '../data/json.mjs';
 import { DataPackError } from '../core/registry.mjs';
 import { bundleManifestV2Form } from './registry.mjs';
 
-const fail = (message) => { throw new DataPackError('manifest_invalid', message); };
+const fail = (message, details = undefined) => { throw new DataPackError('manifest_invalid', message, details); };
 const digestBytes = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 const compareText = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const safePath = (value) => {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/u.test(value) || value.split('/').some((part) => part === '' || part === '.' || part === '..')) fail(`unsafe v2 manifest path ${value}`);
   return value;
 };
+
+function describeDifference(difference) {
+  const { path, kind, expected, actual } = difference;
+  if (kind === 'missing') return `${path}: file is missing`;
+  if (kind === 'additional') return `${path}: additional file is present`;
+  if (kind === 'executable') return `${path}: executable mark differs (expected ${String(expected)}, actual ${String(actual)})`;
+  return `${path}: ${kind} differs (expected ${String(expected)}, actual ${String(actual)})`;
+}
 
 /** Verify v2 file descriptors against already-read entries without loading any producer kind. */
 export function verifyBundleManifestV2(manifest, entries) {
@@ -29,12 +37,28 @@ export function verifyBundleManifestV2(manifest, entries) {
     descriptors.set(path, descriptor);
   }
   const actual = entries instanceof Map ? entries : new Map(Object.entries(entries ?? {}));
-  if (actual.size !== descriptors.size) fail('manifest file set differs from supplied entries');
+  const differences = [];
   for (const [path, descriptor] of descriptors) {
     const entry = actual.get(path);
-    if (entry === undefined) fail(`manifest file is missing: ${path}`);
+    if (entry === undefined) {
+      differences.push({ kind: 'missing', path, expected: descriptor });
+      continue;
+    }
     const bytes = entry.bytes instanceof Uint8Array ? entry.bytes : Buffer.from(entry.bytes ?? []);
-    if (bytes.length !== descriptor.size || digestBytes(bytes) !== descriptor.sha256 || (entry.type ?? 'file') !== descriptor.type || Boolean(entry.executable) !== descriptor.executable || (descriptor.type === 'symlink' && entry.target !== descriptor.target)) fail(`manifest file differs: ${path}`);
+    const type = entry.type ?? 'file';
+    if (type !== descriptor.type) differences.push({ kind: 'type', path, expected: descriptor.type, actual: type });
+    if (bytes.length !== descriptor.size) differences.push({ kind: 'size', path, expected: descriptor.size, actual: bytes.length });
+    const actualDigest = digestBytes(bytes);
+    if (actualDigest !== descriptor.sha256) differences.push({ kind: 'digest', path, expected: descriptor.sha256, actual: actualDigest });
+    const executable = Boolean(entry.executable);
+    if (executable !== descriptor.executable) differences.push({ kind: 'executable', path, expected: descriptor.executable, actual: executable });
+    if (descriptor.type === 'symlink' && entry.target !== descriptor.target) differences.push({ kind: 'target', path, expected: descriptor.target, actual: entry.target });
+  }
+  for (const [path, entry] of actual) {
+    if (!descriptors.has(path)) differences.push({ kind: 'additional', path, actual: entry });
+  }
+  if (differences.length > 0) {
+    fail(`manifest files differ: ${differences.map(describeDifference).join('; ')}`, { differences });
   }
   return Object.freeze(JSON.parse(canonicalJson(manifest)));
 }
