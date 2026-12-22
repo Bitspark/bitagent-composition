@@ -21,6 +21,15 @@ const unknownEvidence = () => ({ credential: 'unknown', addresses: { status: 'un
 // surface, so every shipped command remains explicitly unknown.
 const evidenceForTarget = () => unknownEvidence();
 const tracked = (root) => execFileSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'buffer' }).toString('utf8').split('\0').filter(Boolean).map((value) => value.replaceAll('\\', '/'));
+const assertNoGitlinks = (root) => {
+  const staged = execFileSync('git', ['-C', root, 'ls-files', '--stage', '-z'], { encoding: 'buffer' }).toString('utf8');
+  for (const record of staged.split('\0').filter(Boolean)) {
+    const separator = record.indexOf('\t');
+    if (separator < 0) continue;
+    const mode = record.slice(0, separator).trim().split(/\s+/)[0];
+    if (mode === '160000') throw Object.assign(new Error(`repository source contains a submodule ${record.slice(separator + 1)}`), { code: 'source_symlink' });
+  }
+};
 const headOf = (root) => execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const blobOf = (root, relative) => execFileSync('git', ['-C', root, 'rev-parse', `HEAD:${relative}`], { encoding: 'utf8' }).trim();
 
@@ -89,6 +98,7 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         if (typeof source !== 'string') throw Object.assign(new Error(`sources omit pick ${pick.id}`), { code: 'source_selection_invalid' });
         const head = headOf(source);
         if (pick.source?.commit !== undefined && pick.source.commit !== head) throw Object.assign(new Error(`pick ${pick.id} is at ${head}, expected ${pick.source.commit}`), { code: 'source_commit_mismatch' });
+        assertNoGitlinks(source);
         const sourceFiles = tracked(source);
         const workspace = copyWorkspace(source, path.join(temporary, pick.id), sourceFiles);
         const targetsPath = path.join(workspace, '.bitagent', 'targets.json');
