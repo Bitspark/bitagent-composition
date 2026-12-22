@@ -98,6 +98,7 @@ test('v2 CLI emits a lock, manifest, and archive for consumer-owned steps', () =
     const composed = spawnSync(process.execPath, [
       cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile,
       '--files', filesFile, '--lock', lockFile, '--manifest', manifestFile, '--archive', archiveFile,
+      '--steps', 'prepare=consumer.cli.leaf/2,verify=consumer.cli.group/2',
     ], { cwd: root, encoding: 'utf8' });
     assert.equal(composed.status, 0, composed.stderr);
     const result = JSON.parse(composed.stdout);
@@ -111,6 +112,18 @@ test('v2 CLI emits a lock, manifest, and archive for consumer-owned steps', () =
     assert.equal(manifest.files[0].path, 'run.sh');
     assert.equal(manifest.files[0].kind, 'consumer.cli.leaf/2');
     assert.equal(manifest.files[0].executable, true);
+    assert.deepEqual(manifest.steps, [
+      {
+        name: 'prepare',
+        kind: 'consumer.cli.leaf/2',
+        evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } },
+      },
+      {
+        name: 'verify',
+        kind: 'consumer.cli.group/2',
+        evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } },
+      },
+    ]);
   } finally {
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

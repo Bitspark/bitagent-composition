@@ -47,7 +47,7 @@ const usage = `Usage:
   bitagent-bundle verify --manifest manifest.json [--result result.json] [--request request.json]
   bitagent-bundle inspect --manifest manifest.json
   bitagent-bundle audit --config audit.json
-  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json] [--lock lock.json] [--manifest manifest.json] [--archive bundle.zip] [--files files.json]
+  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json] [--lock lock.json] [--manifest manifest.json] [--archive bundle.zip] [--files files.json] [--steps steps.json|name=kind,...]
   bitagent-bundle v2 pack decompose --declaration pack.json --extension consumer-extension.mjs [--output declaration.json]`;
 
 function fail(code, message, details = undefined) {
@@ -68,7 +68,8 @@ function parseArgs(argv) {
       const name = arg.slice(2);
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(`missing value for --${name}`);
-      options[name] = value;
+      if (options[name] === undefined) options[name] = value;
+      else options[name] = Array.isArray(options[name]) ? [...options[name], value] : [options[name], value];
       index += 1;
     } else {
       positionals.push(arg);
@@ -171,6 +172,29 @@ function v2ManifestFiles(files, declaration) {
   }));
 }
 
+/** Read ordered registered execution steps from JSON or name=kind CLI values. */
+function readV2Steps(value) {
+  if (value === undefined) return [];
+  const values = Array.isArray(value) ? value : [value];
+  if (values.length === 1 && typeof values[0] === 'string') {
+    const candidate = values[0].trim();
+    try {
+      const parsed = readJson(candidate);
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && Array.isArray(parsed.steps)) return parsed.steps;
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && !String(error?.message ?? '').includes('ENOENT')) throw error;
+    }
+  }
+  const result = [];
+  for (const raw of values.flatMap((item) => String(item).split(',')).map((item) => item.trim()).filter(Boolean)) {
+    const separator = raw.indexOf('=');
+    if (separator <= 0 || separator === raw.length - 1) throw Object.assign(new Error(`step must use name=kind: ${raw}`), { code: 'schema' });
+    result.push({ name: raw.slice(0, separator), kind: raw.slice(separator + 1) });
+  }
+  return result;
+}
+
 function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
   if (error?.name === 'DataPackRegistryError' && code !== '') return code;
@@ -232,7 +256,11 @@ function withForm(value, form) {
 
 async function runV2Pack(operation, options) {
   const declarationFile = requireOption(options, 'declaration');
-  const extensionFiles = requireOption(options, 'extension').split(',').map((item) => item.trim()).filter(Boolean);
+  const extensionValue = options.extension;
+  const extensionFiles = (Array.isArray(extensionValue) ? extensionValue : [requireOption(options, 'extension')])
+    .flatMap((value) => String(value).split(','))
+    .map((item) => item.trim())
+    .filter(Boolean);
   if (extensionFiles.length === 0) throw Object.assign(new Error('--extension is required'), { code: 'schema' });
   const registry = new RegisteredDataPackRegistry();
   try {
@@ -251,6 +279,7 @@ async function runV2Pack(operation, options) {
     }
 
     const files = readV2Files(options.files);
+    const steps = readV2Steps(options.steps ?? options.step);
     const archivePath = options.archive === undefined ? undefined : path.resolve(options.archive);
     let materialized;
     let lock;
@@ -261,6 +290,7 @@ async function runV2Pack(operation, options) {
         declaration: input,
         registry,
         files,
+        steps,
         outDirectory: path.dirname(archivePath),
         archiveName: path.basename(archivePath),
       });
@@ -271,7 +301,7 @@ async function runV2Pack(operation, options) {
     } else {
       materialized = await registry.compose(input);
       lock = registry.createLock(input);
-      manifest = registry.createManifest({ root: materialized, lock, files: v2ManifestFiles(files, input) });
+      manifest = registry.createManifest({ root: materialized, lock, files: v2ManifestFiles(files, input), steps });
     }
     const pack = withForm(materialized, 'bitspark.bundle-materialized/2');
     if (options.output !== undefined) writeJson(options.output, pack);
