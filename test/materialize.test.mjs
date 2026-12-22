@@ -54,6 +54,19 @@ function runtimeRepository(parent) {
   return { root, commit: git(root, 'rev-parse', 'HEAD') };
 }
 
+function compositeRuntimeRepository(parent) {
+  const result = runtimeRepository(parent);
+  const targetsPath = path.join(result.root, '.bitagent', 'targets.json');
+  const targets = JSON.parse(readFileSync(targetsPath, 'utf8'));
+  targets.targets.prepare = { purpose: 'run', commands: { any: ['node', '-e', 'process.stdout.write("prepare\\n")'] }, requires: { needs: [{ program: 'node' }] } };
+  targets.targets.serve = { purpose: 'run', commands: { any: ['node', '-e', 'process.stdout.write("serve\\n")'] }, requires: { needs: [{ program: 'node' }] } };
+  targets.targets.run = { purpose: 'run', children: ['prepare', 'serve'] };
+  writeFileSync(targetsPath, JSON.stringify(targets, null, 2));
+  execFileSync('git', ['-C', result.root, 'add', '.bitagent/targets.json']);
+  execFileSync('git', ['-C', result.root, '-c', 'user.name=composition-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'composite run target']);
+  return { ...result, commit: git(result.root, 'rev-parse', 'HEAD') };
+}
+
 function requestFor(interfaceRepo, implementationRepo, archivePath) {
   const lock = createLock({ compositionId: 'fixture-compose', family: 'fixture', product: 'fixture', picks: [
     { id: 'interface', role: 'contract-one-interface', kind: 'interface', version: '1.0.0', exclusive: true, source: { type: 'git', repository: 'fixture/interface', url: 'https://example.invalid/interface.git', commit: interfaceRepo.commit } },
@@ -256,6 +269,23 @@ test('compose builds a self-contained offline runtime and preserves executable m
     assert.equal(sourceBundle.manifest.mode, 'runtime-and-source');
     assert.ok(sourceBundle.manifest.files.some((file) => file.path.endsWith('/components/runtime/runtime/package.json')));
     assert.ok(sourceBundle.manifest.files.some((file) => file.path.endsWith('/components/runtime/source/package.json')));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runProfile expands a child-only composite target in declared execution order', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-composite-run-'));
+  try {
+    const runtimeRepo = compositeRuntimeRepository(directory);
+    const request = runtimeRequest(runtimeRepo, 'bundle.zip');
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    assert.deepEqual(composed.manifest.commands.map((command) => ({ target: command.target, argv: command.argv })), [
+      { target: 'prepare', argv: ['node', '-e', 'process.stdout.write("prepare\\n")'] },
+      { target: 'serve', argv: ['node', '-e', 'process.stdout.write("serve\\n")'] },
+    ]);
+    assert.deepEqual(composed.manifest.commands.map((command) => command.name), ['runtime/run/1-prepare', 'runtime/run/2-serve']);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

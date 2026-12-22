@@ -53,7 +53,10 @@ const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 const GIT_BLOB_MAX_BUFFER = 256 * 1024 * 1024;
 const MAX_SOURCE_FILES = 0xFFFF;
 const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
-const TREE_CHECKER_BYTES = readFileSync(new URL('./repository/verify-tree-standalone.mjs', import.meta.url));
+// Archive bytes must be stable across checkout line-ending settings. Git may
+// materialize this source with CRLF on Windows even though the committed file
+// is LF, so normalize before hashing and embedding it.
+const TREE_CHECKER_BYTES = Buffer.from(readFileSync(new URL('./repository/verify-tree-standalone.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n'), 'utf8');
 
 
 const fail = (code, message, details = undefined) => {
@@ -295,8 +298,27 @@ function commandForTarget(target, targetName) {
   fail('build_target_unavailable', `target ${targetName} has no command for ${process.platform}`);
 }
 
-function lifecycleEnvironment(request) {
-  const environment = { ...process.env, ...(request.execution?.environment ?? {}) };
+// Expand a target declaration into the exact leaf-command sequence that a
+// consumer must run. Build/test lifecycle traversal uses the same
+// child-before-parent order. A separate expansion is intentional because a
+// consumer run starts from a fresh unpacked tree, so commands skipped as
+// already executed during composition still belong in the run profile.
+function commandSequenceForTarget(targets, targetName, active = new Set(), emitted = new Set()) {
+  const target = targets.targets[targetName];
+  if (target === undefined) fail('build_target_missing', `target ${targetName} is missing`, { target: targetName });
+  if (active.has(targetName)) fail('build_target_cycle', `target ${targetName} has a child cycle`, { target: targetName });
+  if (emitted.has(targetName)) return [];
+  active.add(targetName);
+  const sequence = [];
+  for (const child of target.children ?? []) sequence.push(...commandSequenceForTarget(targets, child, active, emitted));
+  if (target.commands) sequence.push({ name: targetName, target });
+  active.delete(targetName);
+  emitted.add(targetName);
+  return sequence;
+}
+
+function lifecycleEnvironment(request, sourceEnvironment = {}) {
+  const environment = { ...process.env, ...(request.execution?.environment ?? {}), ...sourceEnvironment };
   if (request.execution?.network === 'off') {
     // npm honours this switch before it resolves a package. This is an
     // advisory tool setting, not a kernel-enforced network sandbox.
@@ -345,14 +367,14 @@ function throwIfAborted(signal) {
   if (error) throw error;
 }
 
-async function runTargetCommand({ pickId, targetName, target, command, workspace, request, facts, signal }) {
+async function runTargetCommand({ pickId, targetName, target, command, workspace, request, facts, sourceEnvironment, signal }) {
   if (!targetRequirementsSatisfied(target, facts)) fail('build_requirements_unsatisfied', `target ${targetName} requirements are not satisfied on this machine`, { pickId, target: targetName });
   if (target.argsRequired === true) fail('build_target_args_required', `target ${targetName} requires caller arguments that the bundle request does not declare`, { pickId, target: targetName });
   const executable = commandExecutable(command);
   const started = Date.now();
   const result = await runCommand([executable.file, ...executable.args], {
     cwd: workspace,
-    env: lifecycleEnvironment(request),
+    env: lifecycleEnvironment(request, sourceEnvironment),
     timeoutMs: request.execution?.timeoutMs,
     maxStdoutBytes: 32 * 1024 * 1024,
     maxStderrBytes: 32 * 1024 * 1024,
@@ -396,7 +418,7 @@ function lifecycleStep(steps, operation) {
   };
 }
 
-async function runTarget({ pickId, targets, targetName, workspace, request, facts, state, allowTestFailure, signal }) {
+async function runTarget({ pickId, targets, targetName, workspace, request, facts, sourceEnvironment, state, allowTestFailure, signal }) {
   throwIfAborted(signal);
   const target = targets.targets[targetName];
   if (target === undefined) fail('build_target_missing', `pick ${pickId} declares no target ${targetName}`, { pickId, target: targetName });
@@ -411,7 +433,7 @@ async function runTarget({ pickId, targets, targetName, workspace, request, fact
       state.executed.add(child);
       continue;
     }
-    const childSteps = await runTarget({ pickId, targets, targetName: child, workspace, request, facts, state, allowTestFailure, signal });
+    const childSteps = await runTarget({ pickId, targets, targetName: child, workspace, request, facts, sourceEnvironment, state, allowTestFailure, signal });
     steps.push(...childSteps);
     if (childSteps.some((step) => step.status === 'failed')) {
       state.stack.delete(targetName);
@@ -421,7 +443,7 @@ async function runTarget({ pickId, targets, targetName, workspace, request, fact
   }
   if (target.commands) {
     const command = commandForTarget(target, targetName);
-    const step = await runTargetCommand({ pickId, targetName, target, command, workspace, request, facts, signal });
+    const step = await runTargetCommand({ pickId, targetName, target, command, workspace, request, facts, sourceEnvironment, signal });
     steps.push(step);
     if (step.status === 'failed' && (target.purpose !== 'test' || !allowTestFailure)) {
       const detail = step.error?.message ?? `exit code ${step.exitCode}`;
@@ -438,24 +460,24 @@ async function runTarget({ pickId, targets, targetName, workspace, request, fact
   return steps;
 }
 
-async function lifecycleForPick({ pick, targets, workspace, request, facts, signal }) {
+async function lifecycleForPick({ pick, targets, workspace, request, facts, sourceEnvironment = {}, signal }) {
   const state = { executed: new Set(), stack: new Set() };
   const buildSteps = [];
   const testSteps = [];
   if (request.build?.installDependencies === true) {
     if (targets.targets.install === undefined) fail('build_target_missing', `pick ${pick.id} has no install target`, { pickId: pick.id, target: 'install' });
-    buildSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: 'install', workspace, request, facts, state, allowTestFailure: false, signal }));
+    buildSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: 'install', workspace, request, facts, sourceEnvironment, state, allowTestFailure: false, signal }));
   }
   const profileName = pick.buildProfile;
   const profile = profileName === undefined ? undefined : targets.targets[profileName];
   if (profileName !== undefined && profile === undefined) fail('build_target_missing', `pick ${pick.id} declares unknown buildProfile ${profileName}`, { pickId: pick.id, target: profileName });
   if (profileName !== undefined && profile?.purpose !== 'test' && request.output.mode !== 'source') {
-    buildSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: profileName, workspace, request, facts, state, allowTestFailure: false, signal }));
+    buildSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: profileName, workspace, request, facts, sourceEnvironment, state, allowTestFailure: false, signal }));
   }
   if (request.build?.runTests === true) {
     const testName = profile?.purpose === 'test' ? profileName : (targets.targets.test === undefined ? undefined : 'test');
     if (testName === undefined) fail('build_target_missing', `pick ${pick.id} has no test target`, { pickId: pick.id, target: 'test' });
-    testSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: testName, workspace, request, facts, state, allowTestFailure: request.build?.failOnTestFailure !== true, signal }));
+    testSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: testName, workspace, request, facts, sourceEnvironment, state, allowTestFailure: request.build?.failOnTestFailure !== true, signal }));
   }
   return { build: lifecycleStep(buildSteps, 'build'), tests: lifecycleStep(testSteps, 'test') };
 }
@@ -558,6 +580,36 @@ function prepareBuildWorkspace(root, pick, request) {
   const workspace = mkdtempSync(path.join(buildWorkspaceParent(request), `bitagent-compose-${pick.id}-`));
   copyTrackedFiles(root, workspace, pick.id);
   return workspace;
+}
+
+function targetSourceBindings({ pick, targets, request, roots, declarations }) {
+  const bindings = [];
+  for (const source of targets.sources ?? []) {
+    const matches = request.lock.picks.filter((candidate) => {
+      if (candidate.source?.type !== 'git' || candidate.source.repository !== source.repository) return false;
+      const candidateDeclaration = declarations.get(candidate.id);
+      return candidateDeclaration?.role?.role === source.role;
+    });
+    if (matches.length === 0) fail('build_source_missing', `pick ${pick.id} target source ${source.id} has no matching locked repository`, { pickId: pick.id, source });
+    if (matches.length > 1) fail('build_source_ambiguous', `pick ${pick.id} target source ${source.id} matches more than one locked repository`, { pickId: pick.id, source, picks: matches.map((candidate) => candidate.id) });
+    const matchedPick = matches[0];
+    const sourceRoot = roots.get(matchedPick.id);
+    if (sourceRoot === undefined) fail('build_source_missing', `pick ${pick.id} target source ${source.id} has no handed-over checkout`, { pickId: pick.id, source });
+    const relative = `.bitagent/target-sources/${source.id}`;
+    bindings.push({ source, pick: matchedPick, root: sourceRoot, relative });
+  }
+  return bindings;
+}
+
+function materializeTargetSources(workspace, bindings) {
+  const environment = {};
+  for (const binding of bindings) {
+    const destination = safeWorkspacePath(workspace, binding.relative, `target source ${binding.source.id}`);
+    mkdirSync(destination, { recursive: true });
+    copyTrackedFiles(binding.root, destination, binding.pick.id, binding.pick.source.subdirectory);
+    environment[binding.source.pathVariable] = destination;
+  }
+  return environment;
 }
 
 function componentResult(pick, files, lifecycle = {}, outputEvidence = []) {
@@ -670,6 +722,17 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const rootDirectory = asArchivePath(request.output.rootDirectory);
     const inputFiles = materializeLockInputs(request, sources, rootDirectory);
     const buildFacts = machineFacts();
+    // Validate every handed-over checkout and declaration before any build command
+    // runs. This also makes target source resolution independent of lock pick order.
+    const declarationsByPick = new Map();
+    for (const pick of request.lock.picks) {
+      const root = roots.get(pick.id);
+      const actualCommit = gitHead(root);
+      if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
+      if (request.build?.cleanCheckout !== false && hasDirtyWorktree(root)) fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
+      const sourceOnly = request.output.mode === 'source' && pick.source.subdirectory !== undefined;
+      declarationsByPick.set(pick.id, validateDeclarations(root, pick, { allowMissingTargets: sourceOnly }));
+    }
     const pickedFiles = new Map();
     const pickedLifecycle = new Map();
     const pickedOutputEvidence = new Map();
@@ -682,11 +745,8 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     for (const pick of request.lock.picks) {
       const root = roots.get(pick.id);
       if (pick.source.subdirectory !== undefined && request.output.mode !== 'source') fail('not-available-yet', `Git subdirectory picks are source-only: ${pick.id}`);
-      const actualCommit = gitHead(root);
-      if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
-      if (request.build?.cleanCheckout !== false && hasDirtyWorktree(root)) fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
       const sourceOnly = request.output.mode === 'source' && pick.source.subdirectory !== undefined;
-      const declarations = validateDeclarations(root, pick, { allowMissingTargets: sourceOnly });
+      const declarations = declarationsByPick.get(pick.id);
       if (pick.runProfile !== undefined && request.output.mode === 'source') fail('not-available-yet', `runProfile requires a runtime output: ${pick.id}`);
       const sourceFiles = collectTrackedFiles(root, pick.id, request.output.rootDirectory, `${rootDirectory}/components/${pick.id}/source`, pick.source.subdirectory);
       const selectedTreeDigest = pick.source.subdirectory === undefined ? undefined : treeDigest(sourceFiles);
@@ -700,7 +760,9 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
       if (lifecycleNeeded) {
         const workspace = prepareBuildWorkspace(root, pick, request);
         workspaces.push(workspace);
-        lifecycle = await lifecycleForPick({ pick, targets: declarations.targets, workspace, request, facts: buildFacts.facts, signal });
+        const bindings = targetSourceBindings({ pick, targets: declarations.targets, request, roots, declarations: declarationsByPick });
+        const sourceEnvironment = materializeTargetSources(workspace, bindings);
+        lifecycle = await lifecycleForPick({ pick, targets: declarations.targets, workspace, request, facts: buildFacts.facts, sourceEnvironment, signal });
         const executablePaths = new Set(sourceFiles.filter((file) => file.executable).map((file) => file.relative));
         const runtime = runtimeFilesForPick(workspace, pick, request.output.rootDirectory, request.output.mode, executablePaths);
         files.push(...runtime.files);
@@ -710,16 +772,20 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
         if (pick.runProfile !== undefined) {
           const target = declarations.targets.targets[pick.runProfile];
           if (target === undefined) fail('build_target_missing', `pick ${pick.id} declares no run target ${pick.runProfile}`, { pickId: pick.id, target: pick.runProfile });
-          if (target.commands === undefined) fail('build_target_unavailable', `run target ${pick.runProfile} has no command`, { pickId: pick.id, target: pick.runProfile });
+          const commandSequence = commandSequenceForTarget(declarations.targets, pick.runProfile);
+          if (commandSequence.length === 0) fail('build_target_unavailable', `run target ${pick.runProfile} has no command`, { pickId: pick.id, target: pick.runProfile });
           const runtimeOutputs = (pick.outputs ?? []).filter((output) => output.kind === undefined || output.kind === 'runtime');
           const outputName = pick.runOutput ?? (runtimeOutputs.length === 1 ? runtimeOutputs[0].name : undefined);
           if (outputName === undefined) fail('runtime_output_ambiguous', `pick ${pick.id} must declare runOutput when it has multiple runtime outputs`, { pickId: pick.id });
           const cwd = runtime.outputRoots.get(outputName);
           if (cwd === undefined) fail('runtime_output_missing', `runOutput ${outputName} is not a materialized runtime output for pick ${pick.id}`, { pickId: pick.id, output: outputName });
-          const requires = commandRequirements(target);
-          commands.push({ name: `${pick.id}/${pick.runProfile}`, target: pick.runProfile, component: pick.id, cwd, argv: commandForTarget(target, pick.runProfile), requires });
-          requirementFacts.push(...requires.facts);
-          requirementNeeds.push(...requires.needs);
+          commandSequence.forEach((entry, index) => {
+            const requires = commandRequirements(entry.target);
+            const name = commandSequence.length === 1 ? `${pick.id}/${pick.runProfile}` : `${pick.id}/${pick.runProfile}/${index + 1}-${entry.name}`;
+            commands.push({ name, target: entry.name, component: pick.id, cwd, argv: commandForTarget(entry.target, entry.name), requires });
+            requirementFacts.push(...requires.facts);
+            requirementNeeds.push(...requires.needs);
+          });
         }
       }
       if (request.output.mode === 'runtime-and-source') {
@@ -767,7 +833,7 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     if (commands.length === 0 && request.output.mode !== 'source') runtimeLimitations.push('no consumer command was selected by a runProfile');
     if (request.output.mode === 'runtime-and-source') runtimeLimitations.push('source files are included alongside runtime files');
     const uniqueRequirements = (values) => [...new Map(values.map((value) => [canonicalJson(value), value])).values()].sort((left, right) => compareUtf16(canonicalJson(left), canonicalJson(right)));
-    const manifestBase = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands: commands.sort((left, right) => compareUtf16(left.name, right.name)), requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
+    const manifestBase = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands, requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
     const readerName = `${rootDirectory}/README.md`;
     const readerBytes = Buffer.from(renderBundleReaderPage(manifestBase, { rootDirectory }), 'utf8');
     const readerEntry = { name: readerName, bytes: readerBytes, executable: false, kind: 'metadata' };
