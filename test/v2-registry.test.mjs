@@ -50,6 +50,46 @@ test('v2 lock identity includes registered implementation identities and open ma
   registry.close();
 });
 
+test('v2 manifests record ordered registered steps and their kind identities', () => {
+  const registry = new RegisteredDataPackRegistry();
+  registry.register(registration('consumer.v2.file/2'), codec(), contract('consumer.v2.file/2'));
+  registry.register(registration('consumer.v2.install/2', 'b'), codec(), contract('consumer.v2.install/2'));
+  registry.register(registration('consumer.v2.test/2', 'c'), codec(), contract('consumer.v2.test/2'));
+  const input = declaration('consumer.v2.file/2', [['path', 'run.sh']]);
+  const lock = registry.createLock(input);
+  const manifest = registry.createManifest({
+    lock,
+    root: lock.root,
+    steps: [
+      { name: 'install', kind: 'consumer.v2.install/2' },
+      { name: 'test', kind: 'consumer.v2.test/2' },
+    ],
+  });
+  assert.deepEqual(manifest.steps, [
+    { name: 'install', kind: 'consumer.v2.install/2' },
+    { name: 'test', kind: 'consumer.v2.test/2' },
+  ]);
+  assert.deepEqual(manifest.kinds.map((kind) => kind.name), [
+    'consumer.v2.file/2',
+    'consumer.v2.install/2',
+    'consumer.v2.test/2',
+  ]);
+  assert.deepEqual(verifyBundleManifestV2(manifest, {}), manifest);
+  assert.throws(() => registry.createManifest({ lock, root: lock.root, steps: [{ name: 'install', kind: 'consumer.v2.install/2' }, { name: 'install', kind: 'consumer.v2.test/2' }] }), /duplicate name/);
+  assert.throws(() => registry.createManifest({ lock, root: lock.root, steps: [{ name: 'unknown', kind: 'consumer.v2.unknown/2' }] }), /unregistered kind/);
+  registry.close();
+});
+
+test('v2 manifest verification rejects a step whose kind is not listed', () => {
+  const registry = new RegisteredDataPackRegistry();
+  registry.register(registration('consumer.v2.file/2'), codec(), contract('consumer.v2.file/2'));
+  const input = declaration('consumer.v2.file/2');
+  const lock = registry.createLock(input);
+  const manifest = registry.createManifest({ lock, root: lock.root });
+  assert.throws(() => verifyBundleManifestV2({ ...manifest, steps: [{ name: 'run', kind: 'consumer.v2.other/2' }] }, {}), /absent from manifest kinds/);
+  registry.close();
+});
+
 test('v2 identity records only kinds used by the root recipe', () => {
   const registry = new RegisteredDataPackRegistry();
   registry.register(registration('consumer.v2.used/2', 'a'), codec(), contract('consumer.v2.used/2'));
@@ -96,12 +136,14 @@ test('v2 archive is deterministic, runs a pre-archive refusal, and verifies with
       registry,
       outDirectory: directory,
       files: [{ path: 'run.sh', bytes: Buffer.from('run\n'), kind: 'consumer.extension.script/1', executable: true }],
+      steps: [{ name: 'verify', kind: 'consumer.v2.file/2' }],
       preArchive: ({ files }) => assert.equal(files[0].path, 'run.sh'),
       postArchive: ({ archivePath }) => { postRan = archivePath.endsWith('bundle.zip'); },
     });
     assert.equal(postRan, true);
     const checked = verifyBundleV2Archive({ archivePath: result.archivePath });
     assert.equal(checked.manifest.files[0].kind, 'consumer.extension.script/1');
+    assert.deepEqual(checked.manifest.steps, [{ name: 'verify', kind: 'consumer.v2.file/2' }]);
   } finally {
     (await import('node:fs')).rmSync(directory, { recursive: true, force: true });
     registry.close();

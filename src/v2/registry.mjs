@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../data/json.mjs';
 import { DataPackError, DataPackRegistry } from '../core/registry.mjs';
+import { normalizeBundleSteps } from './steps.mjs';
 
 export const bundleDeclarationV2Form = 'bitspark.bundle-declaration/2';
 export const bundleMaterializedV2Form = 'bitspark.bundle-materialized/2';
@@ -157,15 +158,24 @@ export class RegisteredDataPackRegistry {
     return Object.freeze({ ...lock, digest: digest(lock) });
   }
 
-  createManifest({ root, lock, files = [], entrypoints = [], commands = [], requirements = undefined, metadata = undefined } = {}) {
+  createManifest({ root, lock, files = [], entrypoints = [], commands = [], steps = [], requirements = undefined, metadata = undefined } = {}) {
     const rootDigest = typeof root === 'string' ? sha256(root, 'root') : this.hash(root, 'materialized');
     const lockDigest = isRecord(lock) ? digest(Object.fromEntries(Object.entries(lock).filter(([name]) => name !== 'digest'))) : fail('manifest_invalid', 'manifest requires a v2 lock');
     const normalizedFiles = files.map((file, index) => {
       if (!isRecord(file)) fail('manifest_invalid', `files[${index}] must be an object`);
       return { ...file, path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: text(file.kind, `files[${index}].kind`), type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
     }).sort((left, right) => compareText(left.path, right.path));
-    const kindIdentities = isRecord(lock) && Array.isArray(lock.kinds) ? [...lock.kinds] : (typeof root === 'string' ? [] : sortedRegistrations([...collectKinds(stripForm(root, bundleMaterializedV2Form))].map((kind) => this.#registrations.get(kind))).map(registrationWire));
-    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: Object.freeze(kindIdentities), files: Object.freeze(normalizedFiles), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
+    const knownKinds = new Set(this.#registrations.keys());
+    const normalizedSteps = normalizeBundleSteps(steps, { knownKinds });
+    const rootKinds = isRecord(lock) && Array.isArray(lock.kinds) ? [...lock.kinds] : (typeof root === 'string' ? [] : sortedRegistrations([...collectKinds(stripForm(root, bundleMaterializedV2Form))].map((kind) => this.#registrations.get(kind))).map(registrationWire));
+    const kindMap = new Map(rootKinds.map((kind) => [kind.name, kind]));
+    for (const step of normalizedSteps) {
+      const registration = this.#registrations.get(step.kind);
+      if (registration === undefined) fail('kind_unknown', `manifest step ${step.name} uses unregistered kind ${step.kind}`);
+      kindMap.set(step.kind, registrationWire(registration));
+    }
+    const kindIdentities = sortedRegistrations([...kindMap.values()]);
+    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: Object.freeze(kindIdentities), files: Object.freeze(normalizedFiles), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(normalizedSteps.length ? { steps: normalizedSteps } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
   }
 
   close() { if (this.#closed) return; this.#closed = true; this.#registry.close(); }
