@@ -65,12 +65,12 @@ tracked separately so the original case numbers remain stable.
 
 | Follow-on need | Owner | Qualification |
 | --- | --- | --- |
-| A run profile with several outputs runs at the pick root when no output is selected | Repository run-profile provider | Qualified. The provider uses the pick root for multi-output profiles, preserves explicit `runOutput`, and refuses a missing named output. |
-| Handed build inputs can be omitted from outputs without enumerating every other entry | Repository input/output projection | Qualified. Inputs are classified from committed bytes and stored under a separate archive prefix, so output collection does not need an exclusion list for each input. |
+| A run profile with several outputs runs at the pick root when no output is selected | Repository run-profile provider | Qualified. The provider uses the pick root for multi-output profiles, materializes only an explicit named `runOutput`, and refuses a missing named output. |
+| Handed build inputs can be omitted from outputs without enumerating every other entry | Repository input/output projection | Qualified. Inputs are validated for presence and locked digest, classified from exact bytes, and stored under a separate archive prefix, so output collection does not need an exclusion list for each input. |
 | Build limits are recorded in the bundle | Repository lifecycle provider | Qualified. The manifest records effective timeout, stdout and stderr caps, and network policy globally and on each command record. |
 | Commands carry stable named build records | Repository lifecycle provider | Qualified. Records use `<pick>/build/<target>` and `<pick>/test/<target>` names and include status, exit code, duration, output digests, limits, and requirements. |
 | The tool records its own version | Repository manifest projection | Qualified. The shipped provider reads the installed package version and emits it under `manifest.metadata.tool`. |
-| Requirements can be optional and program needs can name a version | Repository target contract and manifest projection | Qualified with a consumer-contract scope. Target validation accepts optional facts and optional needs, program needs may carry a non-empty version, and shipped command preflight checks facts and program needs before spawning. Optional fact absence is satisfied only when explicitly marked optional. This belongs to target declaration validation and consumer satisfaction, not generic registry traversal. |
+| Requirements can be optional and program needs can name a version | Repository target contract and manifest projection | Qualified with a consumer-contract scope. Target validation accepts optional facts and optional needs, program needs may carry a non-empty version, and shipped command preflight checks facts and program needs before spawning. Address, secret, and repository needs are recorded as explicitly unchecked when this provider has no observation surface. Optional fact absence is satisfied only when explicitly marked optional. This belongs to target declaration validation and consumer satisfaction, not generic registry traversal. |
 
 ## Issue 9 correction checkpoint
 
@@ -80,9 +80,23 @@ focused regression tests on the shipped path.
 | Correction | Owner | Qualification |
 | --- | --- | --- |
 | Ignored and unsafe checkout entries stay out of shipped input collection | Repository workspace projection | Qualified. Workspaces seed from Git-tracked files, reject Gitlinks before copying, and retain lifecycle-generated files. Tracked symlinks are refused by policy while generated symlinks retain their type and target metadata. |
-| Archive bytes remain portable and readable | ZIP provider | Qualified. New entries use Unix mode metadata and deterministic deflate. The reader accepts both the new deflated form and legacy stored/DOS-created archives. |
-| Empty output roots are explicit | Repository output projection | Qualified. A declared root with no final output entries refuses with a named `output_empty` result rather than publishing an apparently forgotten component. |
-| The root reader page is useful without duplicating the manifest | Reader-page generator and report projection | Qualified. The page summarizes identity, commands, requirements, verification instructions, and one-line test reports. The full file inventory remains in the manifest. |
+| Archive bytes remain portable and readable | ZIP provider | Qualified. New entries use Unix mode metadata and deterministic deflate, bounded by the declared expansion size. The reader accepts both the new deflated form and legacy stored/DOS-created archives. |
+| Empty output roots are explicit | Repository output projection | Qualified. The v1 and v2 providers refuse a declared executable root with no final output entries using a named `output_empty` result rather than publishing an apparently forgotten component. |
+| The root reader page is useful without duplicating the manifest | Reader-page generator and report projection | Qualified. The page summarizes identity, commands, requirements, verification instructions, runtime, status, reason, and parsed test-case counts. The full file inventory remains in the manifest. |
+
+## Issue 9 latest correction wave
+
+The next review tried the shipped runner against a real repository. These
+corrections keep provider-specific policy in the repository provider while
+preserving the registry's generic traversal boundary.
+
+| Correction | Owner | Qualification |
+| --- | --- | --- |
+| A build target cannot execute installation twice | Repository lifecycle provider | Qualified. The provider computes whether the selected build profile already reaches `install` and suppresses the implicit install step when it does. |
+| Unsupported requirement observations do not become false refusals | Repository requirement projection | Qualified. Missing facts and programs still refuse before spawning. Missing program errors name the program. Address, secret, and repository needs are copied only as unchecked summaries without secret values. The v1 preflight has the same named missing-program refusal. |
+| Handed files have verifiable origins | Repository input projection and archive verifier | Qualified. Handed files carry a byte digest and optional repository commit/blob identity. Missing and digest-mismatched declarations refuse by input name before build execution. |
+| Target-source mounts are inputs | Repository target-source projection | Qualified. A build's mounted repository is archived under `bundle-inputs/` with its own origin and is excluded from component output files. |
+| v1 runtime selection is explicit | Legacy repository composer | Qualified. A named `runOutput` selects only that output, an omitted selection retains the pick-root behavior for multiple outputs, dirty checkouts refuse with `source_dirty`, and empty executable outputs refuse with `output_empty`. |
 
 The remaining limits stay behind the registered-kind boundary. The shipped
 runner still owns repository-specific Git and process policy, while the generic
