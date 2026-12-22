@@ -38,5 +38,6 @@ test('v2 step evidence rejects credential material and malformed states', () => 
   const lock = registry.createLock(root);
   assert.throws(() => registry.createManifest({ lock, root: lock.root, steps: [{ name: 'run', kind: 'consumer.v2.root/2', evidence: { credential: 'secret-token', addresses: { status: 'unknown', values: [] } } }] }), /credential must be used, not-used, or unknown/);
   assert.throws(() => registry.createManifest({ lock, root: lock.root, steps: [{ name: 'run', kind: 'consumer.v2.root/2', evidence: { credential: 'used', addresses: { status: 'known', values: ['bad\u0000address'] } } }] }), /control characters/);
+  assert.throws(() => registry.createManifest({ lock, root: lock.root, steps: [{ name: 'run', kind: 'consumer.v2.root/2', evidence: { credential: 'unknown', addresses: { status: 'unknown', values: ['https://example.invalid'] } } }] }), /must be empty when status is unknown/);
   registry.close();
 });

@@ -56,6 +56,9 @@ function validateByForm(value) {
     case 'bitspark.bundle-lock/2':
       if (!/^sha256:[0-9a-f]{64}$/.test(value.root) || !Array.isArray(value.kinds) || !/^sha256:[0-9a-f]{64}$/.test(value.digest)) throw new Error('invalid v2 lock fixture');
       return value;
+    case 'bitspark.bundle-post-archive-result/2':
+      if (!/^sha256:[0-9a-f]{64}$/.test(value.archiveDigest) || !/^sha256:[0-9a-f]{64}$/.test(value.resultDigest) || value.result?.form !== 'bitspark.bundle-materialized/2') throw new Error('invalid v2 post-archive result fixture');
+      return value;
     default: throw new Error(`no reader for ${value.form ?? value.schema}`);
   }
 }

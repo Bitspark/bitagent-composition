@@ -24,6 +24,7 @@ function normalizeEvidence(step, index) {
       if (/[\u0000-\u001f]/u.test(address)) fail(`${field}.addresses[${addressIndex}] contains control characters`);
       return address;
     }))].sort();
+  if (addressInfo.status === 'unknown' && addresses.length > 0) fail(`${field}.evidence.addresses.values must be empty when status is unknown`);
   return Object.freeze({ credential, addresses: Object.freeze({ status: addressInfo.status, values: Object.freeze(addresses) }) });
 }
 

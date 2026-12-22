@@ -236,20 +236,27 @@ export class RegisteredDataPackRegistry {
     return Object.freeze({ ...lock, digest: digest(lock) });
   }
 
-  createManifest({ root, lock, files = [], packages = [], entrypoints = [], commands = [], steps = [], requirements = undefined, metadata = undefined } = {}) {
+  createManifest({ root, lock, files = [], outputs = undefined, inputs = [], packages = [], entrypoints = [], commands = [], steps = [], requirements = undefined, metadata = undefined } = {}) {
     const rootDigest = typeof root === 'string' ? sha256(root, 'root') : this.hash(root, 'materialized');
     const lockDigest = isRecord(lock) ? digest(Object.fromEntries(Object.entries(lock).filter(([name]) => name !== 'digest'))) : fail('manifest_invalid', 'manifest requires a v2 lock');
     const knownKinds = new Set(this.#registrations.keys());
     const normalizedSteps = normalizeBundleSteps(steps, { knownKinds });
-    const normalizedFiles = files.map((file, index) => {
-      if (!isRecord(file)) fail('manifest_invalid', `files[${index}] must be an object`);
-      if (!isRecord(file.producer) || file.producer.kind === undefined) fail('manifest_invalid', `files[${index}].producer must contain kind and path`);
-      const producer = { kind: text(file.producer.kind, `files[${index}].producer.kind`), path: producerPath(file.producer.path, `files[${index}].producer.path`) };
-      if (isRecord(lock) && Array.isArray(lock.kinds) && !lock.kinds.some((kind) => kind?.name === producer.kind)) fail('manifest_invalid', `files[${index}].producer.kind is not in the lock`);
-      const origin = normalizeOrigin(file.origin, `files[${index}].origin`, knownKinds, normalizedSteps);
-      return { path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: producer.kind, producer, origin, type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
+    const normalizeFiles = (entries, field, role) => entries.map((file, index) => {
+      if (!isRecord(file)) fail('manifest_invalid', `${field}[${index}] must be an object`);
+      const location = `${field}[${index}]`;
+      if (file.role !== undefined && file.role !== role) fail('manifest_invalid', `${location}.role must be ${role}`);
+      if (!isRecord(file.producer) || file.producer.kind === undefined) fail('manifest_invalid', `${location}.producer must contain kind and path`);
+      const producer = { kind: text(file.producer.kind, `${location}.producer.kind`), path: producerPath(file.producer.path, `${location}.producer.path`) };
+      if (isRecord(lock) && Array.isArray(lock.kinds) && !lock.kinds.some((kind) => kind?.name === producer.kind)) fail('manifest_invalid', `${location}.producer.kind is not in the lock`);
+      const origin = normalizeOrigin(file.origin, `${location}.origin`, knownKinds, normalizedSteps);
+      return { path: text(file.path, `${location}.path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `${location}.size must be a non-negative integer`), sha256: sha256(file.sha256, `${location}.sha256`), kind: producer.kind, producer, origin, role, type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `${location}.target`) } : {}) };
     }).sort((left, right) => compareText(left.path, right.path));
-    const normalizedPackages = normalizePackages(packages, normalizedFiles);
+    if (outputs !== undefined && files.length > 0) fail('manifest_invalid', 'provide outputs or files, not both');
+    const normalizedFiles = normalizeFiles(outputs ?? files, 'files', 'output');
+    const normalizedInputs = normalizeFiles(inputs, 'inputs', 'input');
+    const outputPaths = new Set(normalizedFiles.map((file) => file.path));
+    for (const file of normalizedInputs) if (outputPaths.has(file.path)) fail('manifest_invalid', `input/output path collision: ${file.path}`);
+    const normalizedPackages = normalizePackages(packages, [...normalizedFiles, ...normalizedInputs]);
     const rootKinds = isRecord(lock) && Array.isArray(lock.kinds) ? [...lock.kinds] : (typeof root === 'string' ? [] : sortedRegistrations([...collectKinds(stripForm(root, bundleMaterializedV2Form))].map((kind) => this.#registrations.get(kind))).map(registrationWire));
     const kindMap = new Map(rootKinds.map((kind) => [kind.name, kind]));
     for (const step of normalizedSteps) {
@@ -258,7 +265,7 @@ export class RegisteredDataPackRegistry {
       kindMap.set(step.kind, registrationWire(registration));
     }
     const kindIdentities = sortedRegistrations([...kindMap.values()]);
-    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: Object.freeze(kindIdentities), files: Object.freeze(normalizedFiles), ...(normalizedPackages.length ? { packages: normalizedPackages } : {}), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(normalizedSteps.length ? { steps: normalizedSteps } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
+    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: Object.freeze(kindIdentities), files: Object.freeze(normalizedFiles), ...(normalizedInputs.length ? { inputs: Object.freeze(normalizedInputs) } : {}), ...(normalizedPackages.length ? { packages: normalizedPackages } : {}), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(normalizedSteps.length ? { steps: normalizedSteps } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
   }
 
   close() { if (this.#closed) return; this.#closed = true; this.#registry.close(); }

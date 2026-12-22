@@ -69,46 +69,53 @@ function describeDifference(difference) {
 export function verifyBundleManifestV2(manifest, entries) {
   if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest) || manifest.form !== bundleManifestV2Form) fail('manifest.form must be bitspark.bundle-manifest/2');
   if (!/^sha256:[0-9a-f]{64}$/.test(manifest.root) || !/^sha256:[0-9a-f]{64}$/.test(manifest.lockDigest)) fail('manifest root and lockDigest must be sha256 digests');
-  if (!Array.isArray(manifest.kinds) || !Array.isArray(manifest.files)) fail('manifest kinds and files must be arrays');
+  if (!Array.isArray(manifest.kinds) || !Array.isArray(manifest.files) || (manifest.inputs !== undefined && !Array.isArray(manifest.inputs))) fail('manifest kinds and files must be arrays');
   const steps = normalizeBundleSteps(manifest.steps ?? []);
   const kinds = new Set(manifest.kinds.map((kind) => kind?.name));
   for (const step of steps) if (!kinds.has(step.kind)) fail(`manifest step kind is absent from manifest kinds: ${step.kind}`);
   const knownKinds = new Set(manifest.kinds.map((kind) => kind?.name));
-  const descriptors = new Map();
-  let previous;
-  for (const [index, descriptor] of manifest.files.entries()) {
-    if (descriptor === null || typeof descriptor !== 'object' || descriptor.type === undefined) fail(`manifest.files[${index}] is invalid`);
-    const path = safePath(descriptor.path);
-    if (previous !== undefined && compareText(previous, path) >= 0) fail('manifest files must be sorted by path');
-    previous = path;
-    if (descriptors.has(path) || !Number.isSafeInteger(descriptor.size) || descriptor.size < 0 || !/^sha256:[0-9a-f]{64}$/.test(descriptor.sha256) || typeof descriptor.kind !== 'string' || !knownKinds.has(descriptor.kind) || typeof descriptor.executable !== 'boolean' || descriptor.producer === null || typeof descriptor.producer !== 'object' || descriptor.producer.kind !== descriptor.kind || !Array.isArray(descriptor.producer.path)) fail(`manifest.files[${index}] is invalid`);
-    producerPath(descriptor.producer.path);
-    originRecord(descriptor.origin, knownKinds, steps);
-    if (descriptor.type !== 'file' && descriptor.type !== 'symlink') fail(`manifest.files[${index}].type is invalid`);
-    if (descriptor.type === 'symlink' && typeof descriptor.target !== 'string') fail(`manifest.files[${index}].target is required`);
-    descriptors.set(path, descriptor);
-  }
-  const actual = entries instanceof Map ? entries : new Map(Object.entries(entries ?? {}));
   const differences = [];
-  for (const [path, descriptor] of descriptors) {
-    const entry = actual.get(path);
-    if (entry === undefined) {
-      differences.push({ kind: 'missing', path, expected: descriptor });
-      continue;
+  const checkSet = (field, values, supplied, role) => {
+    const descriptors = new Map();
+    let previous;
+    for (const [index, descriptor] of values.entries()) {
+      if (descriptor === null || typeof descriptor !== 'object' || descriptor.type === undefined) fail(`manifest.${field}[${index}] is invalid`);
+      const path = safePath(descriptor.path);
+      if (previous !== undefined && compareText(previous, path) >= 0) fail(`manifest ${field} must be sorted by path`);
+      previous = path;
+      if (descriptors.has(path) || !Number.isSafeInteger(descriptor.size) || descriptor.size < 0 || !/^sha256:[0-9a-f]{64}$/.test(descriptor.sha256) || typeof descriptor.kind !== 'string' || !knownKinds.has(descriptor.kind) || descriptor.role !== role || typeof descriptor.executable !== 'boolean' || descriptor.producer === null || typeof descriptor.producer !== 'object' || descriptor.producer.kind !== descriptor.kind || !Array.isArray(descriptor.producer.path)) fail(`manifest.${field}[${index}] is invalid`);
+      producerPath(descriptor.producer.path);
+      originRecord(descriptor.origin, knownKinds, steps);
+      if (descriptor.type !== 'file' && descriptor.type !== 'symlink') fail(`manifest.${field}[${index}].type is invalid`);
+      if (descriptor.type === 'symlink' && typeof descriptor.target !== 'string') fail(`manifest.${field}[${index}].target is required`);
+      descriptors.set(path, descriptor);
     }
-    const bytes = entry.bytes instanceof Uint8Array ? entry.bytes : Buffer.from(entry.bytes ?? []);
-    const type = entry.type ?? 'file';
-    if (type !== descriptor.type) differences.push({ kind: 'type', path, expected: descriptor.type, actual: type });
-    if (bytes.length !== descriptor.size) differences.push({ kind: 'size', path, expected: descriptor.size, actual: bytes.length });
-    const actualDigest = digestBytes(bytes);
-    if (actualDigest !== descriptor.sha256) differences.push({ kind: 'digest', path, expected: descriptor.sha256, actual: actualDigest });
-    const executable = Boolean(entry.executable);
-    if (executable !== descriptor.executable) differences.push({ kind: 'executable', path, expected: descriptor.executable, actual: executable });
-    if (descriptor.type === 'symlink' && entry.target !== descriptor.target) differences.push({ kind: 'target', path, expected: descriptor.target, actual: entry.target });
-  }
-  for (const [path, entry] of actual) {
-    if (!descriptors.has(path)) differences.push({ kind: 'additional', path, actual: entry });
-  }
+    const actual = supplied instanceof Map ? supplied : new Map(Object.entries(supplied ?? {}));
+    for (const [path, descriptor] of descriptors) {
+      const entry = actual.get(path);
+      if (entry === undefined) {
+        differences.push({ kind: 'missing', path, expected: descriptor });
+        continue;
+      }
+      const bytes = entry.bytes instanceof Uint8Array ? entry.bytes : Buffer.from(entry.bytes ?? []);
+      const type = entry.type ?? 'file';
+      if (type !== descriptor.type) differences.push({ kind: 'type', path, expected: descriptor.type, actual: type });
+      if (bytes.length !== descriptor.size) differences.push({ kind: 'size', path, expected: descriptor.size, actual: bytes.length });
+      const actualDigest = digestBytes(bytes);
+      if (actualDigest !== descriptor.sha256) differences.push({ kind: 'digest', path, expected: descriptor.sha256, actual: actualDigest });
+      const executable = Boolean(entry.executable);
+      if (executable !== descriptor.executable) differences.push({ kind: 'executable', path, expected: descriptor.executable, actual: executable });
+      if (descriptor.type === 'symlink' && entry.target !== descriptor.target) differences.push({ kind: 'target', path, expected: descriptor.target, actual: entry.target });
+    }
+    for (const [path, entry] of actual) if (!descriptors.has(path)) differences.push({ kind: 'additional', path, actual: entry });
+    return descriptors;
+  };
+  const suppliedOutputs = entries instanceof Map ? entries : (entries?.outputs ?? entries);
+  const suppliedInputs = entries instanceof Map ? new Map() : (entries?.inputs ?? new Map());
+  const outputDescriptors = checkSet('files', manifest.files, suppliedOutputs, 'output');
+  const inputDescriptors = checkSet('inputs', manifest.inputs ?? [], suppliedInputs, 'input');
+  const descriptors = new Map([...outputDescriptors, ...inputDescriptors]);
+  if (descriptors.size !== outputDescriptors.size + inputDescriptors.size) fail('manifest files and inputs contain duplicate paths');
   verifyPackages(manifest.packages, descriptors);
   if (differences.length > 0) {
     fail(`manifest files differ: ${differences.map(describeDifference).join('; ')}`, { differences });

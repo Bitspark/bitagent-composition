@@ -47,7 +47,7 @@ const usage = `Usage:
   bitagent-bundle verify --manifest manifest.json [--result result.json] [--request request.json]
   bitagent-bundle inspect --manifest manifest.json
   bitagent-bundle audit --config audit.json
-  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json] [--lock lock.json] [--manifest manifest.json] [--archive bundle.zip] [--files files.json] [--steps steps.json|name=kind,...]
+  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json] [--lock lock.json] [--manifest manifest.json] [--archive bundle.zip] [--files files.json] [--inputs inputs.json] [--steps steps.json|name=kind,...]
   bitagent-bundle v2 pack decompose --declaration pack.json --extension consumer-extension.mjs [--output declaration.json]`;
 
 function fail(code, message, details = undefined) {
@@ -87,8 +87,8 @@ function validateOptions(positionals, options) {
   else if (command === 'verify') allowed = ['tree', 'archive', 'into', 'result', 'request', 'expect-bundle-digest', 'expect-lock-digest', 'expect-manifest-digest', 'max-archive-bytes', 'manifest'];
   else if (command === 'inspect') allowed = ['manifest'];
   else if (command === 'audit') allowed = ['config'];
-  else if (command === 'v2' && subcommand === 'pack' && (action === 'compose' || action === 'decompose')) allowed = action === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'steps'] : ['declaration', 'extension', 'output'];
-  else if (command === 'v2' && (subcommand === 'compose' || subcommand === 'decompose')) allowed = subcommand === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'steps'] : ['declaration', 'extension', 'output'];
+  else if (command === 'v2' && subcommand === 'pack' && (action === 'compose' || action === 'decompose')) allowed = action === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'inputs', 'steps'] : ['declaration', 'extension', 'output'];
+  else if (command === 'v2' && (subcommand === 'compose' || subcommand === 'decompose')) allowed = subcommand === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'inputs', 'steps'] : ['declaration', 'extension', 'output'];
   else return;
   const accepted = new Set(allowed);
   for (const name of Object.keys(options)) if (!accepted.has(name)) throw Object.assign(new Error(`unknown option --${name}`), { code: 'schema' });
@@ -152,7 +152,7 @@ function readV2Files(file) {
   });
 }
 
-function v2ManifestFiles(files, declaration) {
+function v2ManifestFiles(files, declaration, role = 'output') {
   const producerKind = (producer) => {
     let node = declaration;
     for (let index = 0; index < producer.length; index += 2) node = node?.slots?.[producer[index]]?.[producer[index + 1]];
@@ -166,6 +166,7 @@ function v2ManifestFiles(files, declaration) {
     kind: producerKind(file.producer),
     producer: { kind: producerKind(file.producer), path: file.producer },
     origin: file.origin,
+    role,
     type: file.type === 'symlink' ? 'symlink' : 'file',
     executable: file.executable === true,
     ...(file.target === undefined ? {} : { target: file.target }),
@@ -279,6 +280,7 @@ async function runV2Pack(operation, options) {
     }
 
     const files = readV2Files(options.files);
+    const inputs = readV2Files(options.inputs);
     const steps = readV2Steps(options.steps ?? options.step);
     const archivePath = options.archive === undefined ? undefined : path.resolve(options.archive);
     let materialized;
@@ -290,6 +292,7 @@ async function runV2Pack(operation, options) {
         declaration: input,
         registry,
         files,
+        inputs,
         steps,
         outDirectory: path.dirname(archivePath),
         archiveName: path.basename(archivePath),
@@ -301,7 +304,7 @@ async function runV2Pack(operation, options) {
     } else {
       materialized = await registry.compose(input);
       lock = registry.createLock(input);
-      manifest = registry.createManifest({ root: materialized, lock, files: v2ManifestFiles(files, input), steps });
+      manifest = registry.createManifest({ root: materialized, lock, files: v2ManifestFiles(files, input, 'output'), inputs: v2ManifestFiles(inputs, input, 'input'), steps });
     }
     const pack = withForm(materialized, 'bitspark.bundle-materialized/2');
     if (options.output !== undefined) writeJson(options.output, pack);
