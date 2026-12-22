@@ -905,8 +905,24 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     if (request.output.mode === 'runtime-and-source') runtimeLimitations.push('source files are included alongside runtime files');
     const uniqueRequirements = (values) => [...new Map(values.map((value) => [canonicalJson(value), value])).values()].sort((left, right) => compareUtf16(canonicalJson(left), canonicalJson(right)));
     const manifestBase = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, ...(request.lock.title === undefined ? {} : { title: request.lock.title }), lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands, requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
+    const readerReports = testReportFiles.map((file) => {
+      const report = JSON.parse(file.bytes.toString('utf8'));
+      const componentCommands = commands.filter((command) => command.component === report.pickId);
+      const failedStep = report.steps?.find((step) => step.status === 'failed');
+      const reason = report.status === 'skipped' && report.counts?.total === 0
+        ? 'no test steps were executed'
+        : (failedStep === undefined ? report.status : `${failedStep.operation} failed`);
+      return {
+        pickId: report.pickId,
+        commands: componentCommands,
+        runtime: componentCommands[0]?.cwd ?? components.find((component) => component.pickId === report.pickId)?.outputRoots?.[0],
+        counts: report.counts,
+        status: report.status,
+        reason,
+      };
+    });
     const readerName = `${rootDirectory}/README.md`;
-    const readerBytes = Buffer.from(renderBundleReaderPage(manifestBase, { rootDirectory }), 'utf8');
+    const readerBytes = Buffer.from(renderBundleReaderPage(manifestBase, { rootDirectory, reports: readerReports }), 'utf8');
     const readerEntry = { name: readerName, bytes: readerBytes, executable: false, kind: 'metadata' };
     const readerDescriptor = { path: readerName, size: readerBytes.length, sha256: digestBytes(readerBytes), executable: false, kind: 'metadata', type: 'file' };
     const manifest = validateBundleManifest({ ...manifestBase, files: [...manifestFiles, readerDescriptor].sort((left, right) => compareUtf16(left.path, right.path)) });

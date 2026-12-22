@@ -43,7 +43,7 @@ function readerRequest(repository, archivePath) {
   return createBundleRequest({
     lock,
     expectedLockDigest: digestLock(lock),
-    output: { archivePath, format: 'zip', mode: 'source', includeEvidence: false, includeTestReports: false, rootDirectory: 'reader-bundle' },
+    output: { archivePath, format: 'zip', mode: 'source', includeEvidence: false, includeTestReports: true, rootDirectory: 'reader-bundle' },
     build: { installDependencies: false, runTests: false, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 },
     verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true },
     execution: { network: 'off' },
@@ -69,18 +69,21 @@ test('source archives include a deterministic reader page generated from the man
     assert.match(text, /plain unzip/);
     assert.match(text, /node reader-bundle\/verify-tree\.mjs/);
     assert.match(text, /## Run/);
+    assert.match(text, /## Reports/);
+    assert.match(text, /passed=0; failed=0; skipped=0/);
     assert.match(text, /## Machine requirements/);
     assert.match(text, /## Verification/);
     assert.match(text, /verify --archive <archive> --into <folder>/);
     assert.match(text, /verify --tree <folder>/);
     assert.match(text, /reader-page-composition/);
-  assert.match(text, /Title: Reader page fixture/);
+    assert.match(text, /Title: Reader page fixture/);
     assert.match(text, new RegExp(repository.commit));
-    assert.match(text, /reader-bundle\/components\/source\/questions\.txt/);
+    assert.doesNotMatch(text, /reader-bundle\/components\/source\/questions\.txt/);
+    assert.ok(text.length < 20_000, `reader page unexpectedly large: ${text.length}`);
 
     const manifestEntry = firstEntries.find((entry) => entry.name === 'reader-bundle/manifest.json');
     const manifest = JSON.parse(manifestEntry.bytes.toString('utf8'));
-  assert.equal(manifest.title, 'Reader page fixture');
+    assert.equal(manifest.title, 'Reader page fixture');
     const descriptor = manifest.files.find((file) => file.path === 'reader-bundle/README.md');
     assert.deepEqual(descriptor, {
       path: 'reader-bundle/README.md',
