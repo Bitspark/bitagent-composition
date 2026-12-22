@@ -23,7 +23,7 @@ function readManifest(candidate) {
 
 function manifestCandidates(root, output = []) {
   const direct = path.join(root, 'manifest.json');
-  if (existsSync(direct) && existsSync(path.join(root, 'lock.json'))) {
+  if (existsSync(direct)) {
     output.push(direct);
     return output;
   }
@@ -48,7 +48,7 @@ function inferArchivePrefix(manifest, manifestRelative) {
   const first = roots.find((value) => typeof value === 'string' && value.length > 0);
   if (first) {
     const marker = first.indexOf('/components/');
-    return marker >= 0 ? first.slice(0, marker) : first.split('/')[0];
+    return marker >= 0 ? first.slice(0, marker) : first;
   }
   const firstFile = manifest.files.find((file) => file.path.includes('/'));
   return firstFile ? firstFile.path.split('/')[0] : '';
