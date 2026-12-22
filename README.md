@@ -371,11 +371,14 @@ Generic failures are `DataPackError` values. Filesystem failures are
 indexes, and the original `cause` when one exists. Archive failures use the same
 shape with archive entry paths where applicable.
 
-`BundleRegistry` owns recipe addresses, in-flight reuse, cycle rejection,
-filesystem publication, and session-local output directories. Decomposition
-recursively transforms materialized child packs into logical child packs before
-invoking the parent decomposer. A recipe address is derived from the kind,
-canonical facts, and normalized slot lists with their child recipe addresses.
+`DataPackRegistry` owns recipe addresses, generic in-flight reuse, cycle
+rejection, recursive traversal, and canonical pack realization. `BundleRegistry`
+is the filesystem facade. It owns session directories, safe filesystem
+publication, and physical handle reuse while delegating the recursive traversal
+guarantees to `DataPackRegistry`. Decomposition recursively transforms
+materialized child packs into logical child packs before invoking the parent
+decomposer. A recipe address is derived from the kind, canonical facts, and
+normalized slot lists with their child recipe addresses.
 New bundle meanings such as repositories, single files, directories, npm
 packages, or pip packages are independent registered kinds. Their facts and
 composers own the corresponding domain rules. The adapter fills `result.path`
