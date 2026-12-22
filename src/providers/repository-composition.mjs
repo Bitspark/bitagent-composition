@@ -43,6 +43,7 @@ import {
   verifiedBundleForm,
 } from '../data/model.mjs';
 import { runCommand } from './command-runner.mjs';
+import { createGitReader } from './repository/git-reader.mjs';
 import { writeZip as archiveWriteZip, parseZip as archiveParseZip, verifyArchiveEntries as archiveVerifyArchiveEntries, extractEntries as archiveExtractEntries } from './repository/archive-format.mjs';
 
 const ZIP_LOCAL = 0x04034b50;
@@ -348,6 +349,7 @@ const fail = (code, message, details = undefined) => {
   throw new BundleOperationError(code, message, details, cause === undefined ? undefined : { cause });
 };
 const digestBytes = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+const { git, canonicalFolder, gitWorktreeRoot, gitHead, gitBlob } = createGitReader({ fail, maxBuffer: GIT_MAX_BUFFER, blobMaxBuffer: GIT_BLOB_MAX_BUFFER, commitPattern: SHA1 });
 const bytesOf = (value) => Buffer.from(canonicalJson(value), 'utf8');
 const slash = (value) => value.split(path.sep).join('/').replaceAll('\\', '/');
 const asArchivePath = (value) => slash(value).replace(/^\.\//, '');
@@ -367,49 +369,6 @@ function ensureUniqueArchiveEntries(entries, code = 'archive_invalid') {
     seen.add(entry.name);
   }
   return entries;
-}
-
-function git(root, args, encoding = 'utf8') {
-  try {
-    return execFileSync('git', ['-C', root, ...args], { encoding, maxBuffer: GIT_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (error) {
-    const message = error?.stderr?.toString?.().trim() || error?.message || String(error);
-    fail('source_invalid', message, { cause: error });
-  }
-}
-
-function canonicalFolder(root) {
-  try { return realpathSync.native(path.resolve(root)); }
-  catch { return path.resolve(root); }
-}
-
-function gitWorktreeRoot(root) {
-  const supplied = canonicalFolder(root);
-  const top = canonicalFolder(git(root, ['rev-parse', '--show-toplevel']).trim());
-  if (top !== supplied) fail('source_invalid', `source root is not its own Git worktree root: ${root}`);
-  return top;
-}
-
-function gitHead(root) {
-  gitWorktreeRoot(root);
-  const head = git(root, ['rev-parse', 'HEAD']).trim();
-  if (!SHA1.test(head)) fail('source_invalid', `source at ${root} has no full commit`);
-  return head;
-}
-
-function gitBlob(root, relative) {
-  try {
-    const result = spawnSync('git', ['-C', root, 'cat-file', 'blob', `HEAD:${relative}`], {
-      encoding: 'buffer',
-      maxBuffer: GIT_BLOB_MAX_BUFFER,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    if (result.error || result.status !== 0) throw result.error ?? new Error(result.stderr?.toString?.().trim() || `git exited with status ${result.status}`);
-    return result.stdout;
-  } catch (error) {
-    const message = error?.stderr?.toString?.().trim() || error?.message || String(error);
-    fail('source_invalid', `cannot read tracked file ${relative}: ${message}`, { cause: error });
-  }
 }
 
 function readJsonFile(file) {
