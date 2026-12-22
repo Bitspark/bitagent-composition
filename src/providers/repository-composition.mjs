@@ -346,6 +346,41 @@ function windowsCommandLine(argv) {
   return argv.map((value) => quoteWindowsArgument(value)).join(' ');
 }
 
+function programAvailable(program) {
+  if (typeof program !== 'string' || program.trim() === '') return false;
+  if (path.isAbsolute(program) || program.includes('/') || program.includes('\\')) return existsSync(program);
+  try {
+    const resolver = process.platform === 'win32' ? 'where.exe' : 'which';
+    const output = execFileSync(resolver, [program], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return output.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function declaredProgramNeeds(target) {
+  return (target?.requires?.needs ?? []).flatMap((rawNeed) => {
+    if (typeof rawNeed === 'string') {
+      const match = rawNeed.trim().match(/^([^\s]+)(?:\s*>=\s*(\S+))?$/u);
+      return match === null ? [] : [{ program: match[1], version: match[2] }];
+    }
+    return rawNeed?.program === undefined ? [] : [rawNeed];
+  });
+}
+
+function checkProgramNeeds(target, pickId, targetName) {
+  for (const need of declaredProgramNeeds(target)) {
+    if (need.optional === true || programAvailable(need.program)) continue;
+    fail('build_requirements_unsatisfied', `target ${targetName} requires program ${need.program}, which is not available`, {
+      pickId,
+      target: targetName,
+      category: 'program',
+      program: need.program,
+      reason: 'missing',
+    });
+  }
+}
+
 function commandExecutable(argv) {
   if (process.platform !== 'win32') return { file: argv[0], args: argv.slice(1) };
   const command = String(argv[0]);
@@ -376,6 +411,7 @@ function throwIfAborted(signal) {
 
 async function runTargetCommand({ pickId, targetName, target, command, workspace, request, facts, sourceEnvironment, signal }) {
   if (!targetRequirementsSatisfied(target, facts)) fail('build_requirements_unsatisfied', `target ${targetName} requirements are not satisfied on this machine`, { pickId, target: targetName });
+  checkProgramNeeds(target, pickId, targetName);
   if (target.argsRequired === true) fail('build_target_args_required', `target ${targetName} requires caller arguments that the bundle request does not declare`, { pickId, target: targetName });
   const executable = commandExecutable(command);
   const started = Date.now();
@@ -621,10 +657,27 @@ function runtimeFilesForPick(workspace, pick, rootDirectory, mode, executablePat
   return { files: files.sort((left, right) => compareUtf16(left.name, right.name)), evidence, entrypoints, roots: [archiveRoot], outputRoots };
 }
 
-function commandRequirements(target) {
+function commandRequirements(target, targetName = undefined) {
+  const needs = [...(target.requires?.needs ?? [])];
+  const unchecked = needs.flatMap((rawNeed) => {
+    const kind = rawNeed !== null && typeof rawNeed === 'object'
+      ? (Object.hasOwn(rawNeed, 'address')
+        ? 'address'
+        : (Object.hasOwn(rawNeed, 'secret')
+          ? 'secret'
+          : (Object.hasOwn(rawNeed, 'repository') ? 'repository' : undefined)))
+      : undefined;
+    return kind === undefined ? [] : [{
+      target: targetName ?? 'unknown',
+      kind,
+      status: 'unchecked',
+      reason: 'v1 repository runner cannot observe this requirement',
+    }];
+  });
   return {
     facts: [...(target.requires?.facts ?? [])],
-    needs: [...(target.requires?.needs ?? [])],
+    needs,
+    ...(unchecked.length === 0 ? {} : { unchecked }),
   };
 }
 
@@ -802,6 +855,7 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const commands = [];
     const requirementFacts = [];
     const requirementNeeds = [];
+    const requirementUnchecked = [];
     for (const pick of request.lock.picks) {
       const root = roots.get(pick.id);
       if (pick.source.subdirectory !== undefined && request.output.mode !== 'source') fail('not-available-yet', `Git subdirectory picks are source-only: ${pick.id}`);
@@ -844,11 +898,12 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
             fail('runtime_output_missing', `runOutput ${outputName} is not a materialized runtime output for pick ${pick.id}`, { pickId: pick.id, output: outputName });
           }
           commandSequence.forEach((entry, index) => {
-            const requires = commandRequirements(entry.target);
+            const requires = commandRequirements(entry.target, entry.name);
             const name = commandSequence.length === 1 ? `${pick.id}/${pick.runProfile}` : `${pick.id}/${pick.runProfile}/${index + 1}-${entry.name}`;
             commands.push({ name, target: entry.name, component: pick.id, cwd, argv: commandForTarget(entry.target, entry.name), requires });
             requirementFacts.push(...requires.facts);
             requirementNeeds.push(...requires.needs);
+            requirementUnchecked.push(...(requires.unchecked ?? []));
           });
         }
       }
@@ -904,7 +959,10 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     if (commands.length === 0 && request.output.mode !== 'source') runtimeLimitations.push('no consumer command was selected by a runProfile');
     if (request.output.mode === 'runtime-and-source') runtimeLimitations.push('source files are included alongside runtime files');
     const uniqueRequirements = (values) => [...new Map(values.map((value) => [canonicalJson(value), value])).values()].sort((left, right) => compareUtf16(canonicalJson(left), canonicalJson(right)));
-    const manifestBase = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, ...(request.lock.title === undefined ? {} : { title: request.lock.title }), lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands, requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
+    const manifestRequirements = { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) };
+    const uncheckedRequirements = uniqueRequirements(requirementUnchecked);
+    if (uncheckedRequirements.length > 0) manifestRequirements.unchecked = uncheckedRequirements;
+    const manifestBase = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, ...(request.lock.title === undefined ? {} : { title: request.lock.title }), lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands, requirements: manifestRequirements, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
     const readerReports = testReportFiles.map((file) => {
       const report = JSON.parse(file.bytes.toString('utf8'));
       const componentCommands = commands.filter((command) => command.component === report.pickId);

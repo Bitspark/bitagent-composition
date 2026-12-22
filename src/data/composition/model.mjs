@@ -185,6 +185,17 @@ export function planComposition(lock) {
   return { order, layers, picks: order.map((id) => byId.get(id)), profile: checked.profile, policy: checked.policy ?? { network: 'off' } };
 }
 
+function validateUncheckedRequirement(value, path) {
+  const requirement = record(value, path);
+  unknown(requirement, new Set(['target', 'kind', 'status', 'reason']), path);
+  text(requirement.target, `${path}.target`);
+  text(requirement.kind, `${path}.kind`);
+  if (!['address', 'secret', 'repository', 'need'].includes(requirement.kind)) fail('schema_invalid', 'unknown unchecked requirement kind', `${path}.kind`);
+  if (requirement.status !== 'unchecked') fail('schema_invalid', 'unchecked requirement status must be unchecked', `${path}.status`);
+  text(requirement.reason, `${path}.reason`);
+  return requirement;
+}
+
 export function validateBundleManifest(value) {
   const manifest = record(value, 'manifest');
   unknown(manifest, new Set(['form', 'bundleId', 'compositionId', 'family', 'product', 'title', 'lockDigest', 'tool', 'mode', 'components', 'files', 'entrypoints', 'commands', 'requirements', 'reproducibility']), 'manifest');
@@ -231,14 +242,16 @@ export function validateBundleManifest(value) {
     commandNames.add(item.name);
     if (!componentIds.has(item.component)) fail('manifest_invalid', 'command references unknown component', `manifest.commands[${index}].component`);
     array(item.argv, `manifest.commands[${index}].argv`); if (item.argv.length === 0) fail('schema_invalid', 'command argv must not be empty', `manifest.commands[${index}].argv`); item.argv.forEach((arg, argIndex) => text(arg, `manifest.commands[${index}].argv[${argIndex}]`));
-    const requires = record(item.requires, `manifest.commands[${index}].requires`); unknown(requires, new Set(['facts', 'needs']), `manifest.commands[${index}].requires`);
+    const requires = record(item.requires, `manifest.commands[${index}].requires`); unknown(requires, new Set(['facts', 'needs', 'unchecked']), `manifest.commands[${index}].requires`);
     if (hasOwn(requires, 'facts')) { array(requires.facts, `manifest.commands[${index}].requires.facts`); requires.facts.forEach((fact, factIndex) => validateFactRequirement(fact, `manifest.commands[${index}].requires.facts[${factIndex}]`)); }
     if (hasOwn(requires, 'needs')) { array(requires.needs, `manifest.commands[${index}].requires.needs`); requires.needs.forEach((need, needIndex) => validateTargetNeed(need, `manifest.commands[${index}].requires.needs[${needIndex}]`)); }
+    if (hasOwn(requires, 'unchecked')) { array(requires.unchecked, `manifest.commands[${index}].requires.unchecked`); requires.unchecked.forEach((item, itemIndex) => validateUncheckedRequirement(item, `manifest.commands[${index}].requires.unchecked[${itemIndex}]`)); }
   });
   const requirements = hasOwn(manifest, 'requirements') ? record(manifest.requirements, 'manifest.requirements') : {};
-  unknown(requirements, new Set(['facts', 'needs']), 'manifest.requirements');
+  unknown(requirements, new Set(['facts', 'needs', 'unchecked']), 'manifest.requirements');
   if (hasOwn(requirements, 'facts')) { array(requirements.facts, 'manifest.requirements.facts'); requirements.facts.forEach((fact, index) => validateFactRequirement(fact, `manifest.requirements.facts[${index}]`)); }
   if (hasOwn(requirements, 'needs')) { array(requirements.needs, 'manifest.requirements.needs'); requirements.needs.forEach((need, index) => validateTargetNeed(need, `manifest.requirements.needs[${index}]`)); }
+  if (hasOwn(requirements, 'unchecked')) { array(requirements.unchecked, 'manifest.requirements.unchecked'); requirements.unchecked.forEach((item, index) => validateUncheckedRequirement(item, `manifest.requirements.unchecked[${index}]`)); }
   const reproducibility = record(manifest.reproducibility, 'manifest.reproducibility'); unknown(reproducibility, new Set(['mode', 'deterministicArchive', 'sourceDateEpoch', 'environmentPinned', 'limitations']), 'manifest.reproducibility');
   if (!['portable-source', 'host-runtime', 'pinned-runtime'].includes(reproducibility.mode)) fail('schema_invalid', 'reproducibility.mode must be portable-source, host-runtime, or pinned-runtime', 'manifest.reproducibility.mode');
   if (typeof reproducibility.deterministicArchive !== 'boolean' || typeof reproducibility.environmentPinned !== 'boolean') fail('schema_invalid', 'reproducibility flags must be boolean', 'manifest.reproducibility'); integer(reproducibility.sourceDateEpoch, 'manifest.reproducibility.sourceDateEpoch'); array(reproducibility.limitations, 'manifest.reproducibility.limitations').forEach((item, index) => text(item, `manifest.reproducibility.limitations[${index}]`));
@@ -480,10 +493,10 @@ export function validateVerifiedBundle(value) {
   const names = new Set();
   proof.entrypoints.forEach((value, index) => { const item = record(value, `verifiedBundle.entrypoints[${index}]`); unknown(item, new Set(['name', 'path', 'component']), `verifiedBundle.entrypoints[${index}]`); text(item.name, `verifiedBundle.entrypoints[${index}].name`); safePath(item.path, `verifiedBundle.entrypoints[${index}].path`); text(item.component, `verifiedBundle.entrypoints[${index}].component`); if (names.has(item.name)) fail('duplicate_entry', `duplicate entrypoint ${item.name}`, `verifiedBundle.entrypoints[${index}].name`); names.add(item.name); });
   const commands = hasOwn(proof, 'commands') ? array(proof.commands, 'verifiedBundle.commands') : [];
-  commands.forEach((value, index) => { const item = record(value, `verifiedBundle.commands[${index}]`); unknown(item, new Set(['name', 'target', 'component', 'cwd', 'argv', 'requires']), `verifiedBundle.commands[${index}]`); text(item.name, `verifiedBundle.commands[${index}].name`); text(item.target, `verifiedBundle.commands[${index}].target`); text(item.component, `verifiedBundle.commands[${index}].component`); safePath(item.cwd, `verifiedBundle.commands[${index}].cwd`); array(item.argv, `verifiedBundle.commands[${index}].argv`); if (item.argv.length === 0) fail('schema_invalid', 'command argv must not be empty', `verifiedBundle.commands[${index}].argv`); item.argv.forEach((arg, argIndex) => text(arg, `verifiedBundle.commands[${index}].argv[${argIndex}]`)); const requires = record(item.requires, `verifiedBundle.commands[${index}].requires`); unknown(requires, new Set(['facts', 'needs']), `verifiedBundle.commands[${index}].requires`); if (hasOwn(requires, 'facts')) requires.facts.forEach((fact, factIndex) => validateFactRequirement(fact, `verifiedBundle.commands[${index}].requires.facts[${factIndex}]`)); if (hasOwn(requires, 'needs')) requires.needs.forEach((need, needIndex) => validateTargetNeed(need, `verifiedBundle.commands[${index}].requires.needs[${needIndex}]`)); });
+  commands.forEach((value, index) => { const item = record(value, `verifiedBundle.commands[${index}]`); unknown(item, new Set(['name', 'target', 'component', 'cwd', 'argv', 'requires']), `verifiedBundle.commands[${index}]`); text(item.name, `verifiedBundle.commands[${index}].name`); text(item.target, `verifiedBundle.commands[${index}].target`); text(item.component, `verifiedBundle.commands[${index}].component`); safePath(item.cwd, `verifiedBundle.commands[${index}].cwd`); array(item.argv, `verifiedBundle.commands[${index}].argv`); if (item.argv.length === 0) fail('schema_invalid', 'command argv must not be empty', `verifiedBundle.commands[${index}].argv`); item.argv.forEach((arg, argIndex) => text(arg, `verifiedBundle.commands[${index}].argv[${argIndex}]`)); const requires = record(item.requires, `verifiedBundle.commands[${index}].requires`); unknown(requires, new Set(['facts', 'needs', 'unchecked']), `verifiedBundle.commands[${index}].requires`); if (hasOwn(requires, 'facts')) requires.facts.forEach((fact, factIndex) => validateFactRequirement(fact, `verifiedBundle.commands[${index}].requires.facts[${factIndex}]`)); if (hasOwn(requires, 'needs')) requires.needs.forEach((need, needIndex) => validateTargetNeed(need, `verifiedBundle.commands[${index}].requires.needs[${needIndex}]`)); if (hasOwn(requires, 'unchecked')) requires.unchecked.forEach((item, itemIndex) => validateUncheckedRequirement(item, `verifiedBundle.commands[${index}].requires.unchecked[${itemIndex}]`)); });
   const requirements = hasOwn(proof, 'requirements') ? record(proof.requirements, 'verifiedBundle.requirements') : {};
-  unknown(requirements, new Set(['facts', 'needs']), 'verifiedBundle.requirements');
+  unknown(requirements, new Set(['facts', 'needs', 'unchecked']), 'verifiedBundle.requirements');
   if (hasOwn(requirements, 'facts')) requirements.facts.forEach((fact, index) => validateFactRequirement(fact, `verifiedBundle.requirements.facts[${index}]`));
-  if (hasOwn(requirements, 'needs')) requirements.needs.forEach((need, index) => validateTargetNeed(need, `verifiedBundle.requirements.needs[${index}]`));
+  if (hasOwn(requirements, 'needs')) requirements.needs.forEach((need, index) => validateTargetNeed(need, `verifiedBundle.requirements.needs[${index}]`)); if (hasOwn(requirements, 'unchecked')) requirements.unchecked.forEach((item, index) => validateUncheckedRequirement(item, `verifiedBundle.requirements.unchecked[${index}]`));
   return proof;
 }
