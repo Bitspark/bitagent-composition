@@ -80,3 +80,39 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('shipped v2 refuses a Git submodule before copying the source workspace', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-need12-gitlink-'));
+  const nested = path.join(root, 'nested');
+  const source = path.join(root, 'source');
+  try {
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(path.join(nested, 'README.md'), 'nested\n');
+    git(nested, ['init', '--quiet']);
+    git(nested, ['config', 'user.email', 'need12@example.invalid']);
+    git(nested, ['config', 'user.name', 'Need 12']);
+    git(nested, ['add', '.']);
+    git(nested, ['commit', '--quiet', '-m', 'nested']);
+    const nestedCommit = git(nested, ['rev-parse', 'HEAD']);
+
+    mkdirSync(source, { recursive: true });
+    writeFileSync(path.join(source, 'README.md'), 'source\n');
+    git(source, ['init', '--quiet']);
+    git(source, ['config', 'user.email', 'need12@example.invalid']);
+    git(source, ['config', 'user.name', 'Need 12']);
+    git(source, ['add', '.']);
+    git(source, ['commit', '--quiet', '-m', 'source']);
+    git(source, ['update-index', '--add', '--cacheinfo', `160000,${nestedCommit},vendor`]);
+    git(source, ['commit', '--quiet', '-m', 'gitlink']);
+    const commit = git(source, ['rev-parse', 'HEAD']);
+    const pick = { id: 'component', role: 'implementation', kind: 'repository', source: { repository: 'fixture/repository', commit } };
+    const provider = createShippedRepositoryProvider({
+      request: { lock: { picks: [pick] } },
+      sources: { sources: [{ pickId: pick.id, root: source }] },
+      outDirectory: path.join(root, 'output'),
+    });
+    await assert.rejects(() => provider.compose({ node: { kind: repositoryProviderBundleKind, facts: [], slots: {} } }), (error) => error?.code === 'source_symlink');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
