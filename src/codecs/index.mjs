@@ -13,3 +13,4 @@ export {
   createRepositoryBundleProvider,
   repositoryBundleContract,
 } from './repository-bundle-provider.mjs';
+export * from './repository-reader.mjs';

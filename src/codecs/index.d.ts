@@ -7,3 +7,4 @@ export {
   repositoryManifestKind, repositoryComponentKind, artifactReference,
   createRepositoryBundleCodec, createRepositoryBundleProvider, repositoryBundleContract,
 } from './repository-bundle-provider.js';
+export * from './repository-reader.js';
