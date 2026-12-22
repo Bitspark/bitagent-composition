@@ -42,6 +42,7 @@ function verifyArchiveEntries(entries, expected = {}) {
   for (const entrypoint of manifest.entrypoints) if (!entries.some((entry) => entry.name === entrypoint.path)) fail('archive_invalid', `entrypoint is missing from archive ${entrypoint.path}`);
   for (const command of manifest.commands ?? []) {
     const cwd = command.cwd.replace(/\/$/, '');
+    if (rootDirectory && cwd !== rootDirectory && !cwd.startsWith(`${rootDirectory}/`)) fail('archive_invalid', `command working directory escapes the bundle root ${command.cwd}`);
     if (!entries.some((entry) => entry.name === cwd || entry.name.startsWith(`${cwd}/`))) fail('archive_invalid', `command working directory is missing from archive ${command.cwd}`);
   }
   return { manifest, lock, manifestEntry, lockEntry, rootDirectory, manifestDigest, lockDigest };
