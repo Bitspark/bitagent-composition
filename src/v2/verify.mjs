@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../data/json.mjs';
 import { DataPackError } from '../core/registry.mjs';
 import { bundleManifestV2Form } from './registry.mjs';
+import { normalizeBundleSteps } from './steps.mjs';
 
 const fail = (message, details = undefined) => { throw new DataPackError('manifest_invalid', message, details); };
 const digestBytes = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
@@ -24,6 +25,9 @@ export function verifyBundleManifestV2(manifest, entries) {
   if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest) || manifest.form !== bundleManifestV2Form) fail('manifest.form must be bitspark.bundle-manifest/2');
   if (!/^sha256:[0-9a-f]{64}$/.test(manifest.root) || !/^sha256:[0-9a-f]{64}$/.test(manifest.lockDigest)) fail('manifest root and lockDigest must be sha256 digests');
   if (!Array.isArray(manifest.kinds) || !Array.isArray(manifest.files)) fail('manifest kinds and files must be arrays');
+  const steps = normalizeBundleSteps(manifest.steps ?? []);
+  const kinds = new Set(manifest.kinds.map((kind) => kind?.name));
+  for (const step of steps) if (!kinds.has(step.kind)) fail(`manifest step kind is absent from manifest kinds: ${step.kind}`);
   const descriptors = new Map();
   let previous;
   for (const [index, descriptor] of manifest.files.entries()) {

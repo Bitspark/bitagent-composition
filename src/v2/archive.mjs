@@ -49,7 +49,7 @@ function publishArchive(archivePath, bytes) {
 }
 
 /** Write a deterministic v2 archive from a registered declaration and caller-owned file entries. */
-export async function composeBundleV2Archive({ declaration, registry, files = [], outDirectory = process.cwd(), archiveName = 'bundle.zip', sourceDateEpoch = 0, preArchive = undefined, postArchive = undefined } = {}) {
+export async function composeBundleV2Archive({ declaration, registry, files = [], steps = [], outDirectory = process.cwd(), archiveName = 'bundle.zip', sourceDateEpoch = 0, preArchive = undefined, postArchive = undefined } = {}) {
   if (!registry || typeof registry.compose !== 'function' || typeof registry.createLock !== 'function' || typeof registry.createManifest !== 'function') throw new TypeError('registry must be a RegisteredDataPackRegistry');
   const canonicalDeclaration = registry.canonicalize(declaration, 'logical');
   const lock = registry.createLock(canonicalDeclaration);
@@ -59,12 +59,12 @@ export async function composeBundleV2Archive({ declaration, registry, files = []
     return { path: file.path, bytes: Buffer.from(file.bytes), kind: file.kind ?? 'data', type: file.type ?? 'file', executable: file.executable === true, ...(file.target === undefined ? {} : { target: file.target }) };
   }).sort((left, right) => compareUtf16(left.path, right.path));
   const descriptors = normalizedFiles.map((file) => ({ path: file.path, size: file.bytes.length, sha256: digestBytes(file.bytes), kind: file.kind, type: file.type, executable: file.executable, ...(file.target === undefined ? {} : { target: file.target }) }));
-  const manifest = registry.createManifest({ lock, root: registry.hash(materialized, 'materialized'), files: descriptors });
+  const manifest = registry.createManifest({ lock, root: registry.hash(materialized, 'materialized'), files: descriptors, steps });
   if (typeof preArchive === 'function') await preArchive(Object.freeze({ declaration: canonicalDeclaration, materialized, lock, manifest, files: Object.freeze(normalizedFiles.map((file) => Object.freeze({ ...file }))) }));
   const declarationEntry = archiveEntry('bundle-declaration.json', canonical(canonicalDeclaration));
   const manifestEntry = archiveEntry('bundle-manifest.json', canonical(manifest));
   const fileEntries = normalizedFiles.map((file) => archiveEntry(`bundle/${file.path}`, file.bytes, file.executable));
-  const archive = [archiveEntry('bundle-archive.json', canonical({ form: bundleArchiveV2Form, format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: descriptors, policy: { compression: 'store', deterministic: true, sourceDateEpoch } })), declarationEntry, manifestEntry, ...fileEntries];
+  const archive = [archiveEntry('bundle-archive.json', canonical({ form: bundleArchiveV2Form, format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: descriptors, ...(manifest.steps === undefined ? {} : { steps: manifest.steps }), policy: { compression: 'store', deterministic: true, sourceDateEpoch } })), declarationEntry, manifestEntry, ...fileEntries];
   const bytes = writeZip(archive, sourceDateEpoch);
   const archivePath = path.resolve(outDirectory, archiveName);
   const removePublishedArchive = publishArchive(archivePath, bytes);
@@ -95,7 +95,7 @@ export function verifyBundleV2Archive({ archivePath, into = undefined, expectedB
   if (declaration.form !== bundleDeclarationV2Form || Buffer.compare(canonical(declaration), declarationEntry.bytes) !== 0) throw new Error('v2 declaration is not canonical');
   const manifest = JSON.parse(manifestEntry.bytes.toString('utf8'));
   if (manifest.form !== bundleManifestV2Form || Buffer.compare(canonical(manifest), manifestEntry.bytes) !== 0) throw new Error('v2 manifest is not canonical');
-  if (archive.root !== manifest.root || archive.lockDigest !== manifest.lockDigest || canonicalJson(archive.files) !== canonicalJson(manifest.files)) throw new Error('v2 archive metadata does not match its manifest');
+  if (archive.root !== manifest.root || archive.lockDigest !== manifest.lockDigest || canonicalJson(archive.files) !== canonicalJson(manifest.files) || canonicalJson(archive.steps ?? []) !== canonicalJson(manifest.steps ?? [])) throw new Error('v2 archive metadata does not match its manifest');
   for (const entry of entries) if (!['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'].includes(entry.name) && !entry.name.startsWith('bundle/')) throw new Error(`v2 archive contains an unexpected entry: ${entry.name}`);
   const fileEntries = entries.filter((entry) => entry.name.startsWith('bundle/')).map((entry) => ({ ...entry, path: entry.name.slice('bundle/'.length) }));
   const actual = new Map(fileEntries.map((entry) => [entry.path, { bytes: entry.bytes, executable: entry.executable, type: entry.type, target: entry.linkTarget }]));
