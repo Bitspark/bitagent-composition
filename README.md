@@ -98,6 +98,14 @@ The existing v1 `BundleRegistry`, repository composer, and v1 archive forms
 remain callable. The v2 CLI is additive and loads a consumer module exporting
 `dataPackExtension` with form `bitspark.composition.extension/2`.
 
+The repository provider also has a v2 adapter at
+`@bitspark/bitagent-composition/providers/repository`. Its
+`createRepositoryRegistryV2` registers the repository bundle and its lock,
+pick, artifact, manifest, and component child kinds through the same registry
+boundary. The caller supplies the provider implementation and its digest, so
+Git, workspace, command, archive, and artifact capabilities remain replaceable
+and owned by the embedding environment.
+
 The data layer is split by ownership. `src/data/pack` contains the agnostic
 recursive pack model, slot normalization, and recipe hashing. `src/data/composition`
 contains lock, request, manifest, result, audit, repository-target, and machine

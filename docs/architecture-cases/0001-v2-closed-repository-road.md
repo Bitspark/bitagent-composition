@@ -37,12 +37,13 @@ The repository lock-and-picks behavior then becomes a provider composed from reg
 
 ## Correction and qualification status
 
-The v2 contract, external consumer fixture, extension loader, and registered-kind
-registry are landed. They establish independent registration, recursive
-identity, cycle refusal, and consumer cleanup through the single generic
-registry. The v1 repository composer still owns its lock, Git, lifecycle, and
-archive policy. Migrating those provider policies and adding a registry-free v2
-archive verifier remain explicitly pending.
+The v2 contract, external consumer fixture, extension loader, registered-kind
+registry, registry-free archive verifier, and repository provider adapter are
+landed. They establish independent registration, recursive identity, cycle
+refusal, consumer cleanup, and explicit repository child-kind registration
+through the single generic registry. The v1 repository composer still owns its
+lock, Git, lifecycle, runtime-output, test-report, platform, and archive policy.
+Moving those policies into independently registered v2 kinds remains pending.
 
 ## Assessment lesson
 

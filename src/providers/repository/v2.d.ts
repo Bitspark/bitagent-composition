@@ -1,0 +1,6 @@
+import type { DataPackRegistryOptions } from '../../spi/registry.js';
+import type { BundleKindRegistrationV2, RegisteredDataPackRegistry } from '../../v2/registry.js';
+export interface RepositoryV2Provider { compose(input: unknown): unknown; decompose(input: unknown): unknown }
+export function createRepositoryRegistryV2(options: { provider: RepositoryV2Provider; implementationDigest: string; options?: DataPackRegistryOptions }): RegisteredDataPackRegistry;
+export const repositoryV2Kinds: readonly string[];
+export const repositoryV2Registration: BundleKindRegistrationV2;
