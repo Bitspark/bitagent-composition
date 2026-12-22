@@ -160,7 +160,11 @@ function parseZipUnchecked(bytes, options = {}) {
     const compressedData = bytes.subarray(dataOffset, dataOffset + compressedSize);
     if (compressedData.length !== compressedSize) fail('archive_invalid', `archive entry ${name} data exceeds the data region`);
     let entryBytes;
-    try { entryBytes = method === 8 ? inflateRawSync(compressedData) : Buffer.from(compressedData); }
+    // The central directory's uncompressed size is a bounded declaration that
+    // has already been checked against the archive limits above.  Pass it to
+    // zlib so malformed deflate streams cannot expand past the declared size
+    // while being read.
+    try { entryBytes = method === 8 ? inflateRawSync(compressedData, { maxOutputLength: size }) : Buffer.from(compressedData); }
     catch (error) { fail('archive_invalid', `archive entry ${name} could not be decompressed`, { cause: error }); }
     if (entryBytes.length !== size || crc32(entryBytes) !== crc) fail('archive_invalid', `archive entry ${name} failed its CRC`);
     if (type === 'symlink') safeSymlinkTarget(entryBytes.toString('utf8'), `archive entry ${name} symlink target`);
