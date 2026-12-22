@@ -11,15 +11,22 @@ const cli = path.join(root, 'bin', 'bitagent-bundle.mjs');
 function extension(directory) {
   const file = path.join(directory, 'extension.mjs');
   writeFileSync(file, `
+import { appendFileSync } from 'node:fs';
 const leaf = 'consumer.cli.leaf/2';
 const group = 'consumer.cli.group/2';
+const step = 'consumer.cli.step/2';
+const boundStep = 'consumer.cli.bound-step/2';
+const stepCapability = Object.freeze({ id: Symbol('consumer.cli.step-capability'), name: 'consumer.cli.step-capability' });
 const contract = (kind, ports = {}) => ({ form: 'bitspark.bundle-kind-contract/1', kind, logical: { ports, unknownPorts: 'reject' }, materialized: { ports, unknownPorts: 'reject' } });
 export const dataPackExtension = {
   form: 'bitspark.composition.extension/2', name: 'cli-fixture', version: '1.0.0',
-  kinds: [{ kind: leaf, version: '1.0.0', digest: 'sha256:${'a'.repeat(64)}' }, { kind: group, version: '1.0.0', digest: 'sha256:${'b'.repeat(64)}' }],
+  kinds: [{ kind: leaf, version: '1.0.0', digest: 'sha256:${'a'.repeat(64)}' }, { kind: group, version: '1.0.0', digest: 'sha256:${'b'.repeat(64)}' }, { kind: step, version: '1.0.0', digest: 'sha256:${'c'.repeat(64)}' }, { kind: boundStep, version: '1.0.0', digest: 'sha256:${'d'.repeat(64)}' }],
+  capabilityBindings: [{ capability: stepCapability, acquire: () => ({ run: (name) => { if (process.env.CLI_STEP_MARKER) appendFileSync(process.env.CLI_STEP_MARKER, String(name)); } }) }],
   register(registry) {
     registry.register(leaf, { createComposeContext: () => undefined, compose: (node) => ({ kind: node.kind, facts: node.facts, slots: {} }), createDecomposeContext: () => undefined, decompose: (node) => ({ kind: node.kind, facts: node.facts, slots: {} }) }, contract(leaf));
     registry.register(group, { createComposeContext: () => undefined, compose: (node) => ({ kind: node.kind, facts: node.facts, slots: node.slots }), createDecomposeContext: () => undefined, decompose: (node) => ({ kind: node.kind, facts: node.facts, slots: node.slots }) }, contract(group, { members: { min: 0, max: 'many', ordering: 'ordered' } }));
+    registry.register(step, { createComposeContext: () => undefined, compose: (node) => { const name = node.facts.find(([key]) => key === 'name')?.[1]; if (name === 'reject') throw Object.assign(new Error('step refused'), { code: 'step_refused' }); if (process.env.CLI_STEP_MARKER) appendFileSync(process.env.CLI_STEP_MARKER, String(name)); return { kind: node.kind, facts: node.facts, slots: {} }; }, createDecomposeContext: () => undefined, decompose: (node) => ({ kind: node.kind, facts: node.facts, slots: {} }) }, contract(step));
+    registry.register(boundStep, { createComposeContext: (scope) => scope, compose: (node, context) => { const name = node.facts.find(([key]) => key === 'name')?.[1]; context.acquire(stepCapability).run(name); return { kind: node.kind, facts: node.facts, slots: {} }; }, createDecomposeContext: () => undefined, decompose: (node) => ({ kind: node.kind, facts: node.facts, slots: {} }) }, contract(boundStep));
   },
 };
 `);
@@ -124,6 +131,30 @@ test('v2 CLI emits a lock, manifest, and archive for consumer-owned steps', () =
         evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } },
       },
     ]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('v2 CLI executes named registered steps and propagates their refusal', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-v2-steps-'));
+  try {
+    const extensionFile = extension(directory);
+    const declarationFile = path.join(directory, 'declaration.json');
+    const markerFile = path.join(directory, 'step-marker.txt');
+    const declaration = { form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.group/2', facts: [['name', 'root']], slots: {} };
+    writeFileSync(declarationFile, JSON.stringify(declaration));
+    const composed = spawnSync(process.execPath, [cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile, '--steps', 'check=consumer.cli.step/2'], { cwd: root, encoding: 'utf8', env: { ...process.env, CLI_STEP_MARKER: markerFile } });
+    assert.equal(composed.status, 0, composed.stderr);
+    assert.equal(readFileSync(markerFile, 'utf8'), 'check');
+    writeFileSync(markerFile, '');
+    const bound = spawnSync(process.execPath, [cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile, '--steps', 'bound=consumer.cli.bound-step/2'], { cwd: root, encoding: 'utf8', env: { ...process.env, CLI_STEP_MARKER: markerFile } });
+    assert.equal(bound.status, 0, bound.stderr);
+    assert.equal(readFileSync(markerFile, 'utf8'), 'bound');
+    const refused = spawnSync(process.execPath, [cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile, '--steps', 'reject=consumer.cli.step/2'], { cwd: root, encoding: 'utf8', env: { ...process.env, CLI_STEP_MARKER: path.join(directory, 'refused-marker.txt') } });
+    assert.notEqual(refused.status, 0);
+    assert.equal(JSON.parse(refused.stdout).code, 'step_refused');
+    assert.match(refused.stderr, /step refused/);
   } finally {
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

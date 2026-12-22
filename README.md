@@ -168,13 +168,38 @@ available in this contract uses 9. The failed bundle result still carries the
 versioned diagnostic code, such as `not-available-yet`.
 
 The v2 command loads one or more consumer extensions and invokes only the
-registered kinds in the declaration. `--lock`, `--manifest`, and `--archive`
+registered kinds in the declaration. Entries supplied with `--steps` are
+executed in their declared order through the same registered-kind boundary
+before the bundle is composed. A step codec may return normally or raise its
+own refusal code, which the CLI preserves in its machine-readable failure.
+Extensions may also provide operation-scoped `capabilityBindings`; this keeps
+capability providers in the consumer module while the CLI supplies the
+registry's generic traversal and cleanup. `--lock`, `--manifest`, and `--archive`
 write the corresponding v2 outputs. `--files` is a JSON array (or an object
 with a `files` array) supplied by the consumer. Each entry has an archive
 relative `path` and one of `bytesBase64`, `bytes`, `content`, or `source`, plus
 an optional producer `kind`, type, executable mark, and symlink target. The
 extension remains the owner of the step implementation. The CLI only loads
 the extension, runs the registry, and publishes these requested artifacts.
+
+The extension boundary for capability-backed steps is:
+
+```ts
+type DataPackExtension = {
+  form: 'bitspark.composition.extension/2';
+  name: string;
+  version: string;
+  kinds?: readonly { kind: string; version: string; digest?: string }[];
+  capabilityBindings?: Iterable<{
+    capability: Capability<unknown>;
+    acquire: (scope: ManagedScope) => unknown;
+  }>;
+  register: (registry: RegisteredDataPackRegistry) => void | Promise<void>;
+};
+```
+
+The CLI gathers bindings from all loaded extensions before opening registry
+operations. It does not interpret capability names or provide domain services.
 
 The manifest `tool.version` is read from the installed package metadata. Release
 automation can provide `BITAGENT_TOOL_VERSION` when packaging from a source tree,
