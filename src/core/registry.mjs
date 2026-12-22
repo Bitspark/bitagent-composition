@@ -24,6 +24,12 @@ export class DataPackRegistryError extends Error {
 export const DataPackError = DataPackRegistryError;
 
 const fail = (code, message, details = undefined) => { throw new DataPackRegistryError(code, message, details); };
+/** Preserve a consumer codec's named refusal. Uncoded failures remain registry failures. */
+function throwCodecFailure(error, phase, kind, nodePath) {
+  if (error instanceof DataPackRegistryError) throw error;
+  if (error !== null && (typeof error === 'object' || typeof error === 'function') && typeof error.code === 'string' && error.code.trim() !== '') throw error;
+  fail(phase === 'compose' ? 'materialization_failed' : 'decomposition_failed', `kind ${kind} failed: ${error?.message ?? String(error)}`, { kind, path: nodePath, cause: error });
+}
 const abortIfNeeded = (scope) => { if (scope.signal.aborted) fail('operation_cancelled', 'data-pack operation was cancelled'); };
 const CACHE_POLICIES = new Set(['none', 'operation', 'session', 'persistent']);
 const CACHE_RECORD_FORM = 'bitspark.bundle-cache-record/1';
@@ -322,7 +328,7 @@ export class DataPackRegistry {
       let context;
       let output;
       try { context = await registration.codec.createComposeContext(contextScope, metadata); output = await registration.codec.compose({ kind: declaration.kind, facts: declaration.facts, slots: childSlots }, context, metadata); }
-      catch (error) { if (error instanceof DataPackRegistryError) throw error; fail('materialization_failed', `kind ${declaration.kind} failed: ${error?.message ?? String(error)}`, { kind: declaration.kind, path: nodePath, cause: error }); }
+      catch (error) { throwCodecFailure(error, 'compose', declaration.kind, nodePath); }
       abortIfNeeded(scope);
       if (!isRecord(output) || output.kind !== declaration.kind) fail('materialization_invalid', `codec changed kind from ${declaration.kind}`, { kind: declaration.kind, path: nodePath });
       const materialized = freezeTree(this.canonicalize(output, 'materialized'));
@@ -357,7 +363,7 @@ export class DataPackRegistry {
       let context;
       let output;
       try { context = await registration.codec.createDecomposeContext(contextScope, metadata); output = await registration.codec.decompose({ kind: materialized.kind, facts: canonicalizeBundleFacts(materialized.facts), slots: childSlots }, context, metadata); }
-      catch (error) { if (error instanceof DataPackRegistryError) throw error; fail('decomposition_failed', `kind ${materialized.kind} failed: ${error?.message ?? String(error)}`, { kind: materialized.kind, path: nodePath, cause: error }); }
+      catch (error) { throwCodecFailure(error, 'decompose', materialized.kind, nodePath); }
       abortIfNeeded(scope);
       if (!isRecord(output) || output.kind !== materialized.kind) fail('decomposition_invalid', `codec changed kind from ${materialized.kind}`, { kind: materialized.kind, path: nodePath });
       const logical = freezeTree(this.canonicalize(output, 'logical'));

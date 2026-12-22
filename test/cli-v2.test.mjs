@@ -63,6 +63,26 @@ test('v2 CLI refuses an extension without the versioned descriptor form', () => 
   }
 });
 
+test('v2 CLI preserves a registered kind refusal code', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-v2-refusal-'));
+  try {
+    const extensionFile = path.join(directory, 'extension.mjs');
+    const declarationFile = path.join(directory, 'declaration.json');
+    writeFileSync(extensionFile, `
+const kind = 'consumer.cli.refusing/2';
+const contract = { form: 'bitspark.bundle-kind-contract/1', kind, logical: { ports: {}, unknownPorts: 'reject' }, materialized: { ports: {}, unknownPorts: 'reject' } };
+export const dataPackExtension = { form: 'bitspark.composition.extension/2', name: 'refusal-fixture', version: '1.0.0', kinds: [{ kind, version: '1.0.0', digest: 'sha256:${'c'.repeat(64)}' }], register(registry) { registry.register(kind, { createComposeContext: () => undefined, compose: () => { throw Object.assign(new Error('consumer refused'), { code: 'consumer_refused' }); }, createDecomposeContext: () => undefined, decompose: (node) => node }, contract); } };
+`);
+    writeFileSync(declarationFile, JSON.stringify({ form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.refusing/2', facts: [], slots: {} }));
+    const result = spawnSync(process.execPath, [cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile], { cwd: root, encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.equal(JSON.parse(result.stdout).code, 'consumer_refused');
+    assert.match(result.stderr, /consumer refused/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 test('v2 CLI emits a lock, manifest, and archive for consumer-owned steps', () => {
   const directory = mkdtempSync(path.join(root, 'test', '.cli-v2-archive-'));
   try {
@@ -74,7 +94,7 @@ test('v2 CLI emits a lock, manifest, and archive for consumer-owned steps', () =
     const declaration = { form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.group/2', facts: [['name', 'root']], slots: { members: [{ form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.leaf/2', facts: [['name', 'child']], slots: {} }] } };
     writeFileSync(declarationFile, JSON.stringify(declaration));
     const filesFile = path.join(directory, 'files.json');
-    writeFileSync(filesFile, JSON.stringify([{ path: 'run.sh', content: '#!/bin/sh\necho cli\n', kind: 'consumer.cli.leaf/2', executable: true }]));
+    writeFileSync(filesFile, JSON.stringify([{ path: 'run.sh', content: '#!/bin/sh\necho cli\n', producer: ['members', 0], executable: true }]));
     const composed = spawnSync(process.execPath, [
       cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile,
       '--files', filesFile, '--lock', lockFile, '--manifest', manifestFile, '--archive', archiveFile,

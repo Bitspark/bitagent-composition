@@ -120,7 +120,7 @@ function readV2Files(file) {
     return Object.freeze({
       path: entry.path,
       bytes,
-      kind: entry.kind,
+      ...(Array.isArray(entry.producer) ? { producer: entry.producer } : {}),
       type: entry.type,
       executable: entry.executable === true,
       ...(entry.target === undefined ? {} : { target: entry.target }),
@@ -142,6 +142,7 @@ function v2ManifestFiles(files) {
 
 function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
+  if (error?.name === 'DataPackRegistryError' && code !== '') return code;
   if (code === 'not-available-yet') return 'unavailable';
   if (code === 'source_selection_invalid') return 'schema';
   if (code === 'source_symlink') return 'output';
@@ -155,6 +156,7 @@ function errorCode(error, fallback = 'schema') {
   if (code.includes('policy') || code.includes('execution')) return 'policy';
   if (code.includes('output')) return 'output';
   if (code.includes('build') || code.includes('test')) return 'build';
+  if (code !== '') return code;
   return fallback;
 }
 

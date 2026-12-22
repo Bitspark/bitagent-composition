@@ -47,7 +47,7 @@ export function createConsumerRegistry({ cleanup = () => {} } = {}) {
       scope.defer(async () => cleanup());
       return undefined;
     },
-    compose: () => { throw new Error('consumer refusal'); },
+    compose: () => { throw Object.assign(new Error('consumer refusal'), { code: 'consumer_refused' }); },
     createDecomposeContext: () => undefined,
     decompose: (node) => node,
   }, contract(failingKind));

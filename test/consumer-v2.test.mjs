@@ -34,7 +34,7 @@ test('external consumer fixture reports named refusal and cleans up after failur
   let cleanups = 0;
   const registry = createConsumerRegistry({ cleanup: () => { cleanups += 1; } });
   await assert.rejects(registry.compose(declaration(failingKind)), (error) => {
-    assert.equal(error.code, 'materialization_failed');
+    assert.equal(error.code, 'consumer_refused');
     return /consumer refusal/.test(error.message);
   });
   assert.equal(cleanups, 1);
@@ -63,7 +63,7 @@ test('external consumer fixture models source-only folders beside runnable parts
 test('external consumer fixture refuses missing and old target declarations by named extension errors', async () => {
   for (const status of ['missing', 'old']) {
     const registry = createWorkflowRegistry();
-    await assert.rejects(registry.compose(workflowDeclaration(status)), (error) => error.code === 'materialization_failed' && error.message.includes(`targets declaration ${status === 'missing' ? 'missing' : 'is older'}`));
+    await assert.rejects(registry.compose(workflowDeclaration(status)), (error) => error.code === `targets_${status}` && error.message.includes(`targets declaration ${status === 'missing' ? 'missing' : 'is older'}`));
     registry.close();
   }
 });
