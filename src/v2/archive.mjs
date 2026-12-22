@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { compareUtf16, digestBytes, safeArchivePath, writeZip, parseZip, extractEntries } from '../providers/zip-format.mjs';
 import { canonicalJson } from '../data/json.mjs';
@@ -13,6 +13,40 @@ function archiveEntry(name, bytes, executable = false) {
 }
 
 function canonical(value) { return Buffer.from(canonicalJson(value), 'utf8'); }
+
+/**
+ * Publish an archive through a same-directory temporary file. The temporary
+ * path is never exposed as a completed archive. A post-publish step may still
+ * refuse the result, in which case the newly published file is removed so a
+ * failed run cannot leave a finished-looking artifact behind.
+ */
+function publishArchive(archivePath, bytes) {
+  mkdirSync(path.dirname(archivePath), { recursive: true });
+  const temporaryPath = `${archivePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  let published = false;
+  try {
+    writeFileSync(temporaryPath, bytes, { flag: 'wx' });
+    // Preserve the v2 create-only contract. A failed run must not replace an
+    // archive another run already published at this destination.
+    try { lstatSync(archivePath); } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      renameSync(temporaryPath, archivePath);
+      published = true;
+    }
+    if (!published) {
+      const error = new Error(`archive already exists: ${archivePath}`);
+      error.code = 'EEXIST';
+      throw error;
+    }
+  } catch (error) {
+    try { rmSync(temporaryPath, { force: true }); } catch { /* preserve original failure */ }
+    throw error;
+  }
+  return () => {
+    if (!published) return;
+    try { rmSync(archivePath, { force: true }); } catch { /* preserve the post-archive failure */ }
+  };
+}
 
 /** Write a deterministic v2 archive from a registered declaration and caller-owned file entries. */
 export async function composeBundleV2Archive({ declaration, registry, files = [], outDirectory = process.cwd(), archiveName = 'bundle.zip', sourceDateEpoch = 0, preArchive = undefined, postArchive = undefined } = {}) {
@@ -33,10 +67,14 @@ export async function composeBundleV2Archive({ declaration, registry, files = []
   const archive = [archiveEntry('bundle-archive.json', canonical({ form: bundleArchiveV2Form, format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: descriptors, policy: { compression: 'store', deterministic: true, sourceDateEpoch } })), declarationEntry, manifestEntry, ...fileEntries];
   const bytes = writeZip(archive, sourceDateEpoch);
   const archivePath = path.resolve(outDirectory, archiveName);
-  mkdirSync(path.dirname(archivePath), { recursive: true });
-  writeFileSync(archivePath, bytes, { flag: 'wx' });
+  const removePublishedArchive = publishArchive(archivePath, bytes);
   const result = Object.freeze({ archivePath, bundleDigest: digestBytes(bytes), bytes: bytes.length, declaration: canonicalDeclaration, materialized, lock, manifest });
-  if (typeof postArchive === 'function') await postArchive(result);
+  try {
+    if (typeof postArchive === 'function') await postArchive(result);
+  } catch (error) {
+    removePublishedArchive();
+    throw error;
+  }
   return result;
 }
 

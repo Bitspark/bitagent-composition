@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {
   RegisteredDataPackRegistry,
@@ -88,7 +91,7 @@ test('v2 archive is deterministic, runs a pre-archive refusal, and verifies with
   const registry = new RegisteredDataPackRegistry();
   registry.register(registration('consumer.v2.file/2'), codec(), contract('consumer.v2.file/2'));
   const input = declaration('consumer.v2.file/2', [['path', 'run.sh']]);
-  const directory = (await import('node:fs')).mkdtempSync((await import('node:os')).tmpdir() + '/v2-archive-');
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'v2-archive-'));
   try {
     let postRan = false;
     const result = await composeBundleV2Archive({
@@ -103,7 +106,28 @@ test('v2 archive is deterministic, runs a pre-archive refusal, and verifies with
     const checked = verifyBundleV2Archive({ archivePath: result.archivePath });
     assert.equal(checked.manifest.files[0].kind, 'consumer.extension.script/1');
   } finally {
-    (await import('node:fs')).rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
+    registry.close();
+  }
+});
+
+test('v2 post-archive refusal removes the newly published archive', async () => {
+  const registry = new RegisteredDataPackRegistry();
+  registry.register(registration('consumer.v2.file/2'), codec(), contract('consumer.v2.file/2'));
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'v2-archive-post-failure-'));
+  const archivePath = path.join(directory, 'bundle.zip');
+  try {
+    await assert.rejects(composeBundleV2Archive({
+      declaration: declaration('consumer.v2.file/2', [['path', 'run.sh']]),
+      registry,
+      outDirectory: directory,
+      files: [{ path: 'run.sh', bytes: Buffer.from('run\n'), kind: 'consumer.extension.script/1', executable: true }],
+      postArchive: () => { throw Object.assign(new Error('post step refused'), { code: 'post_refused' }); },
+    }), (error) => error?.code === 'post_refused');
+    assert.equal(existsSync(archivePath), false);
+    assert.deepEqual(readdirSync(directory), []);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
     registry.close();
   }
 });
