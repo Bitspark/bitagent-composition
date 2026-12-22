@@ -46,10 +46,12 @@ export function validateDataPackExtension(value) {
 export async function loadDataPackExtension(specifier, base = import.meta.url) {
   if (typeof specifier !== 'string' || specifier.trim() === '') fail('extension specifier must be a non-empty string');
   const isWindowsPath = path.win32.isAbsolute(specifier) || /^[A-Za-z]:[\\/]/.test(specifier);
-  const resolved = !isWindowsPath && (specifier.startsWith('file:') || specifier.startsWith('node:') || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(specifier))
-    ? specifier
-    : pathToFileURL(specifier).href;
-  const module = await import(new URL(resolved, base).href);
+  const isAbsolutePath = isWindowsPath || path.posix.isAbsolute(specifier);
+  const isRelativePath = specifier.startsWith('./') || specifier.startsWith('../') || specifier === '.' || specifier === '..';
+  const moduleSpecifier = isAbsolutePath
+    ? pathToFileURL(specifier).href
+    : isRelativePath ? new URL(specifier, base).href : specifier;
+  const module = await import(moduleSpecifier);
   return validateDataPackExtension(module.dataPackExtension ?? module.default ?? module);
 }
 
