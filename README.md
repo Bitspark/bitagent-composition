@@ -183,10 +183,22 @@ interface DataPackCodec<C, D> {
   decompose(node: DecomposeNode, context: D, meta: NodeMetadata): DataPackDeclaration | PromiseLike<DataPackDeclaration>;
 }
 
-interface RegistryOptions { readonly signal?: AbortSignal; }
+interface CapabilityBinding<T> {
+  readonly capability: Capability<T>;
+  readonly acquire: (scope: ManagedScope) => T;
+}
+
+interface RegistryOptions {
+  readonly signal?: AbortSignal;
+  readonly capabilityBindings?: Iterable<CapabilityBinding<unknown>>;
+  readonly environmentFingerprint?: string;
+}
 interface DataPackRegistryOptions extends RegistryOptions {
   readonly scopeFactory?: OperationScopeFactory;
   readonly operationScopeFactory?: OperationScopeFactory;
+  readonly cachePolicy?: 'none' | 'operation' | 'session' | 'persistent';
+  readonly codecVersion?: string;
+  readonly cacheStore?: { get(key: string): unknown; set(key: string, value: DataPackDeclaration | DataPackMaterialization): unknown };
 }
 
 interface DataPackRegistrySurface {
@@ -206,10 +218,15 @@ declare const DataPackRegistry: {
 ```
 
 `DataPackRegistry` invokes `createComposeContext` and `compose` on the way down,
-then `createDecomposeContext` and `decompose` on the way back up. Capability
-factories are supplied through the generic `capability(name, factory)`
-constructor. The operation scope caches each capability value and closes
-registered cleanup callbacks once the whole recursive operation settles.
+then `createDecomposeContext` and `decompose` on the way back up. Providers bind
+capabilities through `CapabilityBinding` values. A binding is selected by token
+identity, acquired lazily, cached for the operation, and owned by the operation
+scope. The token factory form remains available for small in-memory codecs.
+
+The registry cache defaults to `operation` scope. `session` and `persistent`
+reuse are opt-in. Reuse keys include the phase, recipe or materialization hash,
+codec version, and environment fingerprint. A persistent cache must be supplied
+by the embedding environment through `cacheStore`.
 
 The package's `BundleRegistry` is a filesystem adapter layered beside this
 agnostic registry. It adds session-local directories, `BundleOutput` and
