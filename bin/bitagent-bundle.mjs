@@ -77,6 +77,22 @@ function parseArgs(argv) {
   return { help: false, positionals, options };
 }
 
+function validateOptions(positionals, options) {
+  const [command, subcommand, action] = positionals;
+  let allowed;
+  if (command === 'lock' && subcommand === 'verify') allowed = ['file'];
+  else if (command === 'plan') allowed = ['options'];
+  else if (command === 'compose') allowed = ['options', 'sources', 'out'];
+  else if (command === 'verify') allowed = ['tree', 'archive', 'into', 'result', 'request', 'expect-bundle-digest', 'expect-lock-digest', 'expect-manifest-digest', 'max-archive-bytes', 'manifest'];
+  else if (command === 'inspect') allowed = ['manifest'];
+  else if (command === 'audit') allowed = ['config'];
+  else if (command === 'v2' && subcommand === 'pack' && (action === 'compose' || action === 'decompose')) allowed = action === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files'] : ['declaration', 'extension', 'output'];
+  else if (command === 'v2' && (subcommand === 'compose' || subcommand === 'decompose')) allowed = subcommand === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files'] : ['declaration', 'extension', 'output'];
+  else return;
+  const accepted = new Set(allowed);
+  for (const name of Object.keys(options)) if (!accepted.has(name)) throw Object.assign(new Error(`unknown option --${name}`), { code: 'schema' });
+}
+
 function readJson(file) {
   const resolved = path.resolve(file);
   return parseJson(readFileSync(resolved, 'utf8'), resolved);
@@ -107,7 +123,10 @@ function readV2Files(file) {
     if (!Array.isArray(entry.producer)) throw Object.assign(new Error(`files[${index}].producer must be a slot path`), { code: 'schema' });
     if (entry.origin === null || typeof entry.origin !== 'object' || Array.isArray(entry.origin)) throw Object.assign(new Error(`files[${index}].origin must be an origin record`), { code: 'schema' });
     let bytes;
-    if (typeof entry.bytesBase64 === 'string') {
+    const isSymlink = entry.type === 'symlink';
+    if (isSymlink && typeof entry.target === 'string' && entry.bytesBase64 === undefined && entry.bytes === undefined && entry.content === undefined && entry.source === undefined) {
+      bytes = Buffer.from(entry.target, 'utf8');
+    } else if (typeof entry.bytesBase64 === 'string') {
       bytes = Buffer.from(entry.bytesBase64, 'base64');
     } else if (Array.isArray(entry.bytes)) {
       if (entry.bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)) throw Object.assign(new Error(`files[${index}].bytes must contain octets`), { code: 'schema' });
@@ -119,6 +138,7 @@ function readV2Files(file) {
     } else {
       throw Object.assign(new Error(`files[${index}] must provide bytesBase64, bytes, content, or source`), { code: 'schema' });
     }
+    if (isSymlink && typeof entry.target !== 'string') throw Object.assign(new Error(`files[${index}].target is required for a symlink`), { code: 'schema' });
     return Object.freeze({
       path: entry.path,
       bytes,
@@ -323,6 +343,7 @@ function runAudit(options) {
 
 try {
   const { help, positionals, options } = parseArgs(process.argv.slice(2));
+  if (!help) validateOptions(positionals, options);
   if (help || positionals.length === 0) {
     process.stdout.write(`${usage}\n`);
     if (!help) process.exitCode = EXIT.schema;

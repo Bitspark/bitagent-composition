@@ -8,9 +8,10 @@ import { verifyBundleManifestV2 } from './verify.mjs';
 export const bundleArchiveV2Form = 'bitspark.bundle-archive/2';
 export const bundlePostArchiveResultV2Form = 'bitspark.bundle-post-archive-result/2';
 
-function archiveEntry(name, bytes, executable = false) {
+function archiveEntry(name, bytes, executable = false, type = 'file', linkTarget = undefined) {
   safeArchivePath(name);
-  return { name, bytes: Buffer.from(bytes), executable: executable === true };
+  if (type !== 'file' && type !== 'symlink') throw new TypeError(`archive entry ${name} has an invalid type`);
+  return { name, bytes: Buffer.from(bytes), executable: executable === true, type, ...(type === 'symlink' ? { linkTarget: linkTarget ?? Buffer.from(bytes).toString('utf8') } : {}) };
 }
 
 function canonical(value) { return Buffer.from(canonicalJson(value), 'utf8'); }
@@ -93,14 +94,18 @@ export async function composeBundleV2Archive({ declaration, registry, files = []
     const producer = producerPath(file.producer, `files[${index}].producer`);
     const producerValue = producerNode(canonicalDeclaration, producer);
     if (file.origin === null || typeof file.origin !== 'object') throw new TypeError(`files[${index}] must contain an origin record`);
-    return { path: file.path, bytes: Buffer.from(file.bytes), producer: { path: producer, kind: producerValue.kind }, origin: Object.freeze({ ...file.origin }), type: file.type ?? 'file', executable: file.executable === true, ...(file.target === undefined ? {} : { target: file.target }) };
+    const type = file.type ?? 'file';
+    if (type !== 'file' && type !== 'symlink') throw new TypeError(`files[${index}].type must be file or symlink`);
+    if (type === 'symlink' && typeof file.target !== 'string') throw new TypeError(`files[${index}].target is required for a symlink`);
+    const bytes = type === 'symlink' ? Buffer.from(file.target, 'utf8') : Buffer.from(file.bytes);
+    return { path: file.path, bytes, producer: { path: producer, kind: producerValue.kind }, origin: Object.freeze({ ...file.origin }), type, executable: file.executable === true, ...(type === 'symlink' ? { target: file.target } : {}) };
   }).sort((left, right) => compareUtf16(left.path, right.path));
   const descriptors = normalizedFiles.map((file) => ({ path: file.path, size: file.bytes.length, sha256: digestBytes(file.bytes), kind: file.producer.kind, producer: file.producer, origin: file.origin, type: file.type, executable: file.executable, ...(file.target === undefined ? {} : { target: file.target }) }));
   const manifest = registry.createManifest({ lock, root: registry.hash(materialized, 'materialized'), files: descriptors, packages, steps });
   if (typeof preArchive === 'function') await preArchive(Object.freeze({ declaration: canonicalDeclaration, materialized, lock, manifest, files: Object.freeze(normalizedFiles.map((file) => Object.freeze({ ...file }))) }));
   const declarationEntry = archiveEntry('bundle-declaration.json', canonical(canonicalDeclaration));
   const manifestEntry = archiveEntry('bundle-manifest.json', canonical(manifest));
-  const fileEntries = normalizedFiles.map((file) => archiveEntry(`bundle/${file.path}`, file.bytes, file.executable));
+  const fileEntries = normalizedFiles.map((file) => archiveEntry(`bundle/${file.path}`, file.bytes, file.executable, file.type, file.target));
   const entryPolicy = { payloadPrefix: 'bundle/', outsideManifest: ['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'] };
   const archive = [archiveEntry('bundle-archive.json', canonical({ form: bundleArchiveV2Form, format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: descriptors, ...(manifest.packages === undefined ? {} : { packages: manifest.packages }), ...(manifest.steps === undefined ? {} : { steps: manifest.steps }), entryPolicy, policy: { compression: 'store', deterministic: true, sourceDateEpoch } })), declarationEntry, manifestEntry, ...fileEntries];
   const bytes = writeZip(archive, sourceDateEpoch);

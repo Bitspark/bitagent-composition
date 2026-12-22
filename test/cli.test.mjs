@@ -45,6 +45,14 @@ test('lock verify prints the canonical versioned digest', () => {
   assert.match(output.lockDigest, /^sha256:[0-9a-f]{64}$/);
 });
 
+test('CLI refuses an unknown option by name', () => {
+  const result = run('plan', '--options', fixture('valid-request.json'), '--pre-archive', 'hook.mjs');
+  assert.equal(result.status, 2);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.code, 'schema');
+  assert.match(output.message, /unknown option --pre-archive/);
+});
+
 test('plan is pure and returns deterministic dependency layers', () => {
   const result = run('plan', '--options', fixture('valid-request.json'));
   assert.equal(result.status, 0, result.stderr);

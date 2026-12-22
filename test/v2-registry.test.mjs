@@ -209,3 +209,25 @@ test('v2 post-archive refusal removes the newly published archive', async () => 
     registry.close();
   }
 });
+
+test('v2 archives preserve caller-declared symbolic links as links', async () => {
+  const registry = new RegisteredDataPackRegistry();
+  registry.register(registration('consumer.v2.link/2'), codec(), contract('consumer.v2.link/2'));
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'v2-archive-link-'));
+  try {
+    const result = await composeBundleV2Archive({
+      declaration: declaration('consumer.v2.link/2'),
+      registry,
+      outDirectory: directory,
+      files: [{ path: 'bin/current', bytes: Buffer.from('ignored'), type: 'symlink', target: 'release/run', producer: [], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' } }],
+    });
+    const checked = verifyBundleV2Archive({ archivePath: result.archivePath });
+    assert.equal(checked.files[0].type, 'symlink');
+    assert.equal(checked.files[0].linkTarget, 'release/run');
+    assert.equal(checked.manifest.files[0].type, 'symlink');
+    assert.equal(checked.manifest.files[0].target, 'release/run');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+    registry.close();
+  }
+});
