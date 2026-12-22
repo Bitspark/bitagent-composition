@@ -370,6 +370,7 @@ async function runTargetCommand({ pickId, targetName, target, command, workspace
   const exitCode = result.exitCode === null || result.exitCode === undefined ? 1 : result.exitCode;
   const error = result.status === 'passed' ? undefined : Object.assign(new Error(result.errorMessage ?? `command ${result.status}`), { code: result.errorCode ?? result.status });
   return {
+    name: targetName,
     status,
     operation: `${targetName}: ${command.join(' ')}`,
     exitCode,
@@ -393,6 +394,19 @@ function lifecycleStep(steps, operation) {
     stdoutDigest: digestBytes(Buffer.concat(steps.map((step) => step.stdout))),
     stderrDigest: digestBytes(Buffer.concat(steps.map((step) => step.stderr))),
     durationMs: steps.reduce((total, step) => total + step.durationMs, 0),
+  };
+}
+
+function resultStep(step, order) {
+  return {
+    name: step.name ?? step.targetName ?? step.operation,
+    order,
+    status: step.status,
+    operation: step.operation,
+    ...(step.exitCode === undefined ? {} : { exitCode: step.exitCode }),
+    stdoutDigest: digestBytes(step.stdout),
+    stderrDigest: digestBytes(step.stderr),
+    durationMs: step.durationMs,
   };
 }
 
@@ -457,7 +471,12 @@ async function lifecycleForPick({ pick, targets, workspace, request, facts, sign
     if (testName === undefined) fail('build_target_missing', `pick ${pick.id} has no test target`, { pickId: pick.id, target: 'test' });
     testSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: testName, workspace, request, facts, state, allowTestFailure: request.build?.failOnTestFailure !== true, signal }));
   }
-  return { build: lifecycleStep(buildSteps, 'build'), tests: lifecycleStep(testSteps, 'test') };
+  const executedSteps = [...buildSteps, ...testSteps];
+  return {
+    build: lifecycleStep(buildSteps, 'build'),
+    tests: lifecycleStep(testSteps, 'test'),
+    steps: executedSteps.map((step, index) => resultStep(step, index + 1)),
+  };
 }
 
 function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId, executablePaths = new Set()) {
@@ -572,6 +591,7 @@ function componentResult(pick, files, lifecycle = {}, outputEvidence = []) {
     status: 'succeeded',
     ...(lifecycle.build ? { build: lifecycle.build } : {}),
     ...(lifecycle.tests ? { tests: lifecycle.tests } : {}),
+    ...(lifecycle.steps?.length ? { steps: lifecycle.steps } : {}),
     outputs: [...outputEvidence, ...files.filter((file) => file.component === pick.id && file.outputName === undefined).map((file) => ({ name: file.relative, path: file.name, sha256: digestBytes(file.bytes), bytes: file.bytes.length, present: true }))],
   };
 }
