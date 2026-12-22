@@ -69,6 +69,12 @@ function sortedRegistrations(values) {
   return [...values].sort((left, right) => compareText(left.name, right.name) || compareText(left.version, right.version) || compareText(left.digest, right.digest));
 }
 
+function collectKinds(pack, result = new Set()) {
+  result.add(pack.kind);
+  for (const children of Object.values(pack.slots)) for (const child of children) collectKinds(child, result);
+  return result;
+}
+
 /** Registry that binds v2 kind identities to the generic recursive traversal engine. */
 export class RegisteredDataPackRegistry {
   #registry;
@@ -112,7 +118,12 @@ export class RegisteredDataPackRegistry {
     const form = phase === 'logical' ? bundleDeclarationV2Form : bundleMaterializedV2Form;
     const internal = stripForm(pack, form);
     const canonical = this.#registry.canonicalize(internal, phase);
-    return digest({ form, pack: canonical, kinds: this.registrations.map(registrationWire) });
+    const identities = sortedRegistrations([...collectKinds(canonical)].map((kind) => {
+      const registration = this.#registrations.get(kind);
+      if (registration === undefined) fail('kind_unknown', `no v2 registration exists for ${kind}`);
+      return registration;
+    })).map(registrationWire);
+    return digest({ form, pack: canonical, kinds: identities });
   }
 
   recipeHash(pack) { return this.hash(pack, 'logical'); }
@@ -134,7 +145,12 @@ export class RegisteredDataPackRegistry {
   }
 
   createLock(root) {
-    const lock = { form: bundleLockV2Form, root: this.hash(root, 'logical'), kinds: this.registrations.map(registrationWire) };
+    const canonical = stripForm(root, bundleDeclarationV2Form);
+    const lock = { form: bundleLockV2Form, root: this.hash(root, 'logical'), kinds: sortedRegistrations([...collectKinds(canonical)].map((kind) => {
+      const registration = this.#registrations.get(kind);
+      if (registration === undefined) fail('kind_unknown', `no v2 registration exists for ${kind}`);
+      return registration;
+    })).map(registrationWire) };
     return Object.freeze({ ...lock, digest: digest(lock) });
   }
 
@@ -145,7 +161,8 @@ export class RegisteredDataPackRegistry {
       if (!isRecord(file)) fail('manifest_invalid', `files[${index}] must be an object`);
       return { ...file, path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: text(file.kind, `files[${index}].kind`), type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
     }).sort((left, right) => compareText(left.path, right.path));
-    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: this.registrations.map(registrationWire), files: Object.freeze(normalizedFiles), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
+    const kindIdentities = isRecord(lock) && Array.isArray(lock.kinds) ? [...lock.kinds] : (typeof root === 'string' ? [] : sortedRegistrations([...collectKinds(stripForm(root, bundleMaterializedV2Form))].map((kind) => this.#registrations.get(kind))).map(registrationWire));
+    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: Object.freeze(kindIdentities), files: Object.freeze(normalizedFiles), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
   }
 
   close() { if (this.#closed) return; this.#closed = true; this.#registry.close(); }

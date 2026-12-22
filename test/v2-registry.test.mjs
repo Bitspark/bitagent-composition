@@ -50,6 +50,17 @@ test('v2 lock identity includes registered implementation identities and open ma
   registry.close();
 });
 
+test('v2 identity records only kinds used by the root recipe', () => {
+  const registry = new RegisteredDataPackRegistry();
+  registry.register(registration('consumer.v2.used/2', 'a'), codec(), contract('consumer.v2.used/2'));
+  const input = declaration('consumer.v2.used/2');
+  const before = registry.hash(input);
+  registry.register(registration('consumer.v2.unused/2', 'b'), codec(), contract('consumer.v2.unused/2'));
+  assert.equal(registry.hash(input), before);
+  assert.deepEqual(registry.createLock(input).kinds.map((kind) => kind.name), ['consumer.v2.used/2']);
+  registry.close();
+});
+
 test('v2 registry rejects a declaration cycle before invoking codecs', async () => {
   const registry = new RegisteredDataPackRegistry();
   registry.register(registration('consumer.v2.cycle/2'), codec(), contract('consumer.v2.cycle/2'));
