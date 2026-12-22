@@ -32,6 +32,20 @@ Deterministic archive bytes are an independent property. They do not imply
 that a later build, or a consumer process, has the same operating system,
 toolchain, dependency cache, network, or external programs.
 
+## Runtime platform scope
+
+The current runtime contract describes one observed host in
+`runtime-platform.json`. Linux x64 is the exercised runtime target. Windows
+x64 can use the Node and Git composition path, but native dependencies must be
+built for Windows and a Unix executable bit does not make a Windows file
+runnable. macOS x64, macOS arm64, and Linux arm64 require matching toolchains
+and native dependencies and are not exercised by the runtime fixture.
+
+Runtime archives therefore target one operating-system and architecture pair.
+The v1 manifest has no variant-selection field for a single archive containing
+several platform builds. A producer that needs several targets should publish
+one runtime archive per target and may attach the same source bundle to each.
+
 ## Source-only declarations
 
 The v1 lock has no separate source-only declaration form. Every selected Git

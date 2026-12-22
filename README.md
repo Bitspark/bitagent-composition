@@ -150,6 +150,27 @@ Every entry in `manifest.files` carries a required boolean `executable` field.
 Archive verification compares that declaration with the ZIP entry mode, so a
 consumer can diagnose mode loss after extraction from the manifest itself.
 
+### Runtime platform scope
+
+`source` bundles contain committed blobs and are suitable for reading on any
+platform with a contract reader. `runtime` and `runtime-and-source` bundles are
+`host-runtime` artifacts. Their `runtime-platform.json` records the composing
+host's operating system, CPU architecture, Node version, Git version, and npm
+version when available.
+
+| Platform | Composition and consumer conditions |
+| --- | --- |
+| Linux x64 | The exercised runtime path. A consumer needs the declared Node, external programs, and any native dependencies for Linux x64. |
+| Windows x64 | The Node and Git composition path is designed to run on Windows. A consumer needs Windows-built dependencies. POSIX executable bits do not make a Windows file runnable. |
+| macOS x64 or arm64 | Source reading is portable. Runtime composition and consumption require a matching macOS toolchain and native dependencies. These targets are not exercised by this repository's runtime fixture. |
+| Linux arm64 | Source reading is portable. Runtime composition and consumption require a matching arm64 toolchain and native dependencies. This target is not exercised by this repository's runtime fixture. |
+
+Runtime bundles are single-platform artifacts. The manifest has no selection
+contract for several platform variants in one archive, so a multi-platform
+archive would leave the consumer without a defined choice of files and command.
+Publish one runtime archive per operating-system and architecture pair. A
+source bundle can accompany each archive when a consumer also needs the source.
+
 `includeEvidence` and `includeTestReports` are currently refused because the
 bundle manifest has no defined archive placement or report representation for
 them. Directory outputs do not by themselves define a consumer command, so
