@@ -144,8 +144,8 @@ test('shipped repository builds receive a handed repository through the declared
   writeFileSync(path.join(handoff, 'handed.txt'), 'handed\n');
   writeFileSync(path.join(source, 'run.mjs'), "import { readFileSync } from 'node:fs'; if (readFileSync('generated.txt', 'utf8') !== 'used\\n') process.exit(1);\n");
   writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
-    sources: [{ id: 'dependency', repository: 'fixture/dependency', role: 'interface', pathVariable: 'DEP_REPO' }],
-    targets: { build: { commands: { any: [process.execPath, '-e', "const fs=require('node:fs'); const path=require('node:path'); if (fs.readFileSync(path.join(process.env.DEP_REPO,'dep.txt'),'utf8') !== 'dependency\\n') process.exit(1); fs.writeFileSync('generated.txt','used\\n')"] } } },
+    sources: [{ id: 'dependency', repository: 'fixture/dependency', role: 'interface', pathVariable: 'DEP_REPO' }, { id: 'handed-repository', pathVariable: 'HANDOFF' }],
+    targets: { build: { commands: { any: [process.execPath, '-e', "const fs=require('node:fs'); const path=require('node:path'); if (fs.readFileSync(path.join(process.env.DEP_REPO,'dep.txt'),'utf8') !== 'dependency\\n' || fs.readFileSync(path.join(process.env.HANDOFF,'handed.txt'),'utf8') !== 'handed\\n') process.exit(1); fs.writeFileSync('generated.txt','used\\n')"] } } },
   }));
   const init = (directory) => { git(directory, ['init', '--quiet']); git(directory, ['config', 'user.email', 'need12@example.invalid']); git(directory, ['config', 'user.name', 'Need 12']); git(directory, ['add', '.']); git(directory, ['commit', '--quiet', '-m', 'fixture']); return git(directory, ['rev-parse', 'HEAD']); };
   try {
