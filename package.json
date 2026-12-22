@@ -54,6 +54,10 @@
     "./providers/repository": {
       "types": "./src/providers/repository/index.d.ts",
       "import": "./src/providers/repository/index.mjs"
+    },
+    "./cli": {
+      "types": "./src/cli/index.d.ts",
+      "import": "./src/cli/index.mjs"
     }
   },
   "bin": {

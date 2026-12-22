@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import test from 'node:test';
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const cli = path.join(root, 'bin', 'bitagent-bundle.mjs');
+
+function extension(directory) {
+  const file = path.join(directory, 'extension.mjs');
+  writeFileSync(file, `
+const leaf = 'consumer.cli.leaf/2';
+const group = 'consumer.cli.group/2';
+const contract = (kind, ports = {}) => ({ form: 'bitspark.bundle-kind-contract/1', kind, logical: { ports, unknownPorts: 'reject' }, materialized: { ports, unknownPorts: 'reject' } });
+export const dataPackExtension = {
+  form: 'bitspark.composition.extension/2', name: 'cli-fixture', version: '1.0.0',
+  kinds: [{ kind: leaf, version: '1.0.0', digest: 'sha256:${'a'.repeat(64)}' }, { kind: group, version: '1.0.0', digest: 'sha256:${'b'.repeat(64)}' }],
+  register(registry) {
+    registry.register(leaf, { createComposeContext: () => undefined, compose: (node) => ({ kind: node.kind, facts: node.facts, slots: {} }), createDecomposeContext: () => undefined, decompose: (node) => ({ kind: node.kind, facts: node.facts, slots: {} }) }, contract(leaf));
+    registry.register(group, { createComposeContext: () => undefined, compose: (node) => ({ kind: node.kind, facts: node.facts, slots: node.slots }), createDecomposeContext: () => undefined, decompose: (node) => ({ kind: node.kind, facts: node.facts, slots: node.slots }) }, contract(group, { members: { min: 0, max: 'many', ordering: 'ordered' } }));
+  },
+};
+`);
+  return file;
+}
+
+test('v2 CLI loads a consumer extension and composes/decomposes recursive packs', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-v2-'));
+  try {
+    const extensionFile = extension(directory);
+    const declarationFile = path.join(directory, 'declaration.json');
+    const declaration = { form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.group/2', facts: [['name', 'root']], slots: { members: [{ form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.leaf/2', facts: [['name', 'child']], slots: {} }] } };
+    writeFileSync(declarationFile, JSON.stringify(declaration));
+    const composed = spawnSync(process.execPath, [cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile], { cwd: root, encoding: 'utf8' });
+    assert.equal(composed.status, 0, composed.stderr);
+    const materialized = JSON.parse(composed.stdout);
+    assert.equal(materialized.form, 'bitspark.bundle-materialized/2');
+    assert.equal(materialized.slots.members[0].kind, 'consumer.cli.leaf/2');
+    const materializedFile = path.join(directory, 'materialized.json');
+    writeFileSync(materializedFile, JSON.stringify(materialized));
+    const decomposed = spawnSync(process.execPath, [cli, 'v2', 'pack', 'decompose', '--declaration', materializedFile, '--extension', extensionFile], { cwd: root, encoding: 'utf8' });
+    assert.equal(decomposed.status, 0, decomposed.stderr);
+    assert.deepEqual(JSON.parse(decomposed.stdout), declaration);
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('v2 CLI refuses an extension without the versioned descriptor form', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-v2-invalid-'));
+  try {
+    const extensionFile = path.join(directory, 'extension.mjs');
+    const declarationFile = path.join(directory, 'declaration.json');
+    writeFileSync(extensionFile, `export default { name: 'invalid', version: '1.0.0', register() {} };`);
+    writeFileSync(declarationFile, JSON.stringify({ form: 'bitspark.bundle-declaration/2', kind: 'missing/2', facts: [], slots: {} }));
+    const result = spawnSync(process.execPath, [cli, 'v2', 'compose', '--declaration', declarationFile, '--extension', extensionFile], { cwd: root, encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /extension\.form/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});

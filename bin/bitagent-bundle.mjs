@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   auditReportForm,
   bundleManifestForm,
@@ -19,6 +20,8 @@ import {
 } from '../src/data/model.mjs';
 import { composeBundle, verifyArchiveFile } from '../src/providers/repository-composition.mjs';
 import { verifyMaterializedTree } from '../src/providers/repository/tree-verification.mjs';
+import { DataPackRegistry } from '../src/core/registry.mjs';
+import { loadDataPackExtension, registerDataPackExtension } from '../src/cli/extension-loader.mjs';
 
 const EXIT = Object.freeze({
   ok: 0,
@@ -41,7 +44,9 @@ const usage = `Usage:
   bitagent-bundle verify --tree directory
   bitagent-bundle verify --manifest manifest.json [--result result.json] [--request request.json]
   bitagent-bundle inspect --manifest manifest.json
-  bitagent-bundle audit --config audit.json`;
+  bitagent-bundle audit --config audit.json
+  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json]
+  bitagent-bundle v2 pack decompose --declaration pack.json --extension consumer-extension.mjs [--output declaration.json]`;
 
 function fail(code, message, details = undefined) {
   const result = { ok: false, code, message };
@@ -125,6 +130,41 @@ async function runCompose(options) {
   }
 }
 
+function withoutForm(value) {
+  if (Array.isArray(value)) return value.map(withoutForm);
+  if (value !== null && typeof value === 'object') {
+    const output = {};
+    for (const [key, item] of Object.entries(value)) if (key !== 'form') output[key] = withoutForm(item);
+    return output;
+  }
+  return value;
+}
+
+function withForm(value, form) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw Object.assign(new Error('v2 registry returned an invalid pack'), { code: 'schema' });
+  const slots = {};
+  for (const [name, children] of Object.entries(value.slots ?? {})) slots[name] = children.map((child) => withForm(child, form));
+  return { form, ...value, slots };
+}
+
+async function runV2Pack(operation, options) {
+  const declarationFile = requireOption(options, 'declaration');
+  const extensionFiles = requireOption(options, 'extension').split(',').map((item) => item.trim()).filter(Boolean);
+  if (extensionFiles.length === 0) throw Object.assign(new Error('--extension is required'), { code: 'schema' });
+  const registry = new DataPackRegistry();
+  for (const extensionFile of extensionFiles) {
+    const extension = await loadDataPackExtension(extensionFile, pathToFileURL(process.cwd() + path.sep).href);
+    await registerDataPackExtension(registry, extension);
+  }
+  const input = withoutForm(readJson(declarationFile));
+  const output = operation === 'compose' ? await registry.compose(input) : await registry.decompose(input);
+  const result = withForm(output, operation === 'compose' ? 'bitspark.bundle-materialized/2' : 'bitspark.bundle-declaration/2');
+  const encoded = `${JSON.stringify(result)}\n`;
+  if (options.output !== undefined) writeFileSync(path.resolve(options.output), encoded);
+  process.stdout.write(encoded);
+  registry.close();
+}
+
 function runVerify(options) {
   if (options.tree !== undefined) {
     if (options.archive !== undefined || options.manifest !== undefined) throw Object.assign(new Error('--tree cannot be combined with --archive or --manifest'), { code: 'tree_invalid' });
@@ -186,13 +226,15 @@ try {
     process.stdout.write(`${usage}\n`);
     if (!help) process.exitCode = EXIT.schema;
   } else {
-    const [command, subcommand] = positionals;
+    const [command, subcommand, action] = positionals;
     if (command === 'lock' && subcommand === 'verify') runLockVerify(options);
     else if (command === 'plan') runPlan(options);
     else if (command === 'compose') await runCompose(options);
     else if (command === 'verify') runVerify(options);
     else if (command === 'inspect') runInspect(options);
     else if (command === 'audit') runAudit(options);
+    else if (command === 'v2' && subcommand === 'pack' && (action === 'compose' || action === 'decompose')) await runV2Pack(action, options);
+    else if (command === 'v2' && (subcommand === 'compose' || subcommand === 'decompose')) await runV2Pack(subcommand, options);
     else throw new Error(`unknown command: ${positionals.join(' ')}`);
   }
 } catch (error) {
