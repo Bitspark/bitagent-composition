@@ -39,7 +39,9 @@ export function validateDataPackExtension(value) {
     if (seen.has(item.kind)) fail(`extension declares duplicate kind ${item.kind}`);
     seen.add(item.kind);
   }
-  return Object.freeze({ form: dataPackExtensionForm, name, version, ...(value.digest === undefined ? {} : { digest: value.digest }), kinds: Object.freeze(normalizedKinds), register: value.register });
+  const capabilityBindings = value.capabilityBindings === undefined ? undefined : value.capabilityBindings;
+  if (capabilityBindings !== undefined && (capabilityBindings === null || typeof capabilityBindings[Symbol.iterator] !== 'function')) fail('extension.capabilityBindings must be an iterable capability binding list');
+  return Object.freeze({ form: dataPackExtensionForm, name, version, ...(value.digest === undefined ? {} : { digest: value.digest }), kinds: Object.freeze(normalizedKinds), ...(capabilityBindings === undefined ? {} : { capabilityBindings: Object.freeze([...capabilityBindings]) }), register: value.register });
 }
 
 /** Resolve and validate a consumer extension module. */

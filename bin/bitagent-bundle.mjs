@@ -199,6 +199,16 @@ function readV2Steps(value) {
   return result;
 }
 
+/** Execute ordered consumer-owned step kinds before composing or publishing the bundle. */
+async function executeV2Steps(registry, steps) {
+  for (const [index, step] of steps.entries()) {
+    if (step === null || typeof step !== 'object' || Array.isArray(step) || typeof step.name !== 'string' || step.name.trim() === '' || typeof step.kind !== 'string' || step.kind.trim() === '') {
+      throw Object.assign(new Error(`steps[${index}] must contain non-empty name and kind`), { code: 'schema' });
+    }
+    await registry.compose({ form: 'bitspark.bundle-declaration/2', kind: step.kind, facts: [['name', step.name]], slots: {} });
+  }
+}
+
 function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
   if (error?.name === 'DataPackRegistryError' && code !== '') return code;
@@ -266,12 +276,12 @@ async function runV2Pack(operation, options) {
     .map((item) => item.trim())
     .filter(Boolean);
   if (extensionFiles.length === 0) throw Object.assign(new Error('--extension is required'), { code: 'schema' });
-  const registry = new RegisteredDataPackRegistry();
+  const extensions = [];
+  for (const extensionFile of extensionFiles) extensions.push(await loadDataPackExtension(extensionFile, pathToFileURL(process.cwd() + path.sep).href));
+  const capabilityBindings = extensions.flatMap((extension) => extension.capabilityBindings ?? []);
+  const registry = new RegisteredDataPackRegistry({ capabilityBindings });
   try {
-    for (const extensionFile of extensionFiles) {
-      const extension = await loadDataPackExtension(extensionFile, pathToFileURL(process.cwd() + path.sep).href);
-      await registerDataPackExtension(registry, extension);
-    }
+    for (const extension of extensions) await registerDataPackExtension(registry, extension);
     const input = readJson(declarationFile);
     if (operation === 'decompose') {
       const output = await registry.decompose(input);
@@ -286,6 +296,7 @@ async function runV2Pack(operation, options) {
     const files = readV2Files(options.outputs ?? options.files, 'output');
     const inputs = readV2Files(options.inputs, 'input');
     const steps = readV2Steps(options.steps ?? options.step);
+    await executeV2Steps(registry, steps);
     const archivePath = options.archive === undefined ? undefined : path.resolve(options.archive);
     let materialized;
     let lock;

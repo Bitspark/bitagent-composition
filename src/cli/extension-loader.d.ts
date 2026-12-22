@@ -1,5 +1,6 @@
 import type { DataPackRegistry } from '../spi/registry.js';
 import type { RegisteredDataPackRegistry } from '../v2/registry.js';
+import type { CapabilityBindings } from '../spi/scope.js';
 
 export interface DataPackExtensionKind {
   readonly kind: string;
@@ -13,6 +14,8 @@ export interface DataPackExtension {
   readonly version: string;
   readonly digest?: string;
   readonly kinds?: readonly DataPackExtensionKind[];
+  /** Operation-scoped capability bindings supplied by this consumer extension. */
+  readonly capabilityBindings?: CapabilityBindings;
   readonly register: (registry: DataPackRegistry) => void | Promise<void>;
 }
 
