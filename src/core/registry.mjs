@@ -117,11 +117,13 @@ export class DataPackRegistry {
   #cachePolicy;
   #environmentFingerprint;
   #codecVersion;
+  #providerIdentity;
+  #executionPolicy;
   #cacheStore;
   #sessionCompose = new Map();
   #sessionDecompose = new Map();
 
-  constructor({ signal = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityBindings = undefined, cachePolicy = 'operation', environmentFingerprint = 'default', codecVersion = '1', cacheStore = undefined } = {}) {
+  constructor({ signal = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityBindings = undefined, cachePolicy = 'operation', environmentFingerprint = 'default', codecVersion = '1', providerIdentity = 'generic', executionPolicy = 'default', cacheStore = undefined } = {}) {
     this.#defaultSignal = signal;
     this.#capabilityBindings = normalizeCapabilityBindings(capabilityBindings);
     this.#scopeFactory = operationScopeFactory ?? scopeFactory ?? { openOperation: (options = {}) => managedScope(options.signal ?? this.#defaultSignal, [], normalizeCapabilityBindings(options.capabilityBindings ?? this.#capabilityBindings)) };
@@ -130,9 +132,13 @@ export class DataPackRegistry {
     if (cachePolicy === 'persistent' && (!isRecord(cacheStore) || typeof cacheStore.get !== 'function' || typeof cacheStore.set !== 'function')) fail('cache_store_invalid', 'persistent cache policy requires a cacheStore with get and set methods');
     if (typeof environmentFingerprint !== 'string' || environmentFingerprint.length === 0) fail('environment_invalid', 'environmentFingerprint must be a non-empty string');
     if (typeof codecVersion !== 'string' || codecVersion.length === 0) fail('codec_version_invalid', 'codecVersion must be a non-empty string');
+    if (typeof providerIdentity !== 'string' || providerIdentity.length === 0) fail('provider_identity_invalid', 'providerIdentity must be a non-empty string');
+    if (typeof executionPolicy !== 'string' || executionPolicy.length === 0) fail('execution_policy_invalid', 'executionPolicy must be a non-empty string');
     this.#cachePolicy = cachePolicy;
     this.#environmentFingerprint = environmentFingerprint;
     this.#codecVersion = codecVersion;
+    this.#providerIdentity = providerIdentity;
+    this.#executionPolicy = executionPolicy;
     this.#cacheStore = cacheStore;
   }
 
@@ -231,7 +237,7 @@ export class DataPackRegistry {
   }
 
   #cacheKey(hash, phase, environmentFingerprint = this.#environmentFingerprint) {
-    return digestText(canonicalJson({ phase, recipeHash: hash, environmentFingerprint, codecVersion: this.#codecVersion }));
+    return digestText(canonicalJson({ phase, recipeHash: hash, environmentFingerprint, codecVersion: this.#codecVersion, providerIdentity: this.#providerIdentity, executionPolicy: this.#executionPolicy }));
   }
 
   async #getCached(key, operationCache, phase) {

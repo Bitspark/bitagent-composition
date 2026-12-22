@@ -26,6 +26,8 @@ export interface DataPackRegistryOptions extends RegistryOptions {
   readonly cachePolicy?: CachePolicy;
   readonly environmentFingerprint?: string;
   readonly codecVersion?: string;
+  readonly providerIdentity?: string;
+  readonly executionPolicy?: string;
   readonly cacheStore?: DataPackCacheStore;
 }
 
