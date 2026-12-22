@@ -72,4 +72,8 @@ It cannot enforce network isolation for a later consumer process. Runtime
 manifests therefore state the network and host limitations instead of claiming
 that the unpacked program is sandboxed. External programs, consumer commands,
 and post-extraction test runs are likewise limitations unless they are
-represented by an explicit contract field and verified operation.
+represented by an explicit contract field and verified operation. Bundle
+results record the effective network policy and target command names for each
+build and test step. The repository provider reports `enforced: false`, because
+its package-manager switches are advisory and it does not provide an
+operating-system network sandbox.

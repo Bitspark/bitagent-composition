@@ -223,6 +223,8 @@ test('compose builds a self-contained offline runtime and preserves executable m
     assert.equal(composed.result.status, 'succeeded');
     assert.equal(composed.result.components[0].build.status, 'passed');
     assert.equal(composed.result.components[0].tests.status, 'passed');
+    assert.deepEqual(composed.result.components[0].build.network, { policy: 'off', enforced: false, commands: ['install', 'build'] });
+    assert.deepEqual(composed.result.components[0].tests.network, { policy: 'off', enforced: false, commands: ['test'] });
     assert.equal(composed.manifest.mode, 'runtime');
     assert.ok(composed.manifest.files.some((file) => file.path.endsWith('/runtime-platform.json')));
     assert.ok(composed.manifest.files.every((file) => typeof file.executable === 'boolean'));

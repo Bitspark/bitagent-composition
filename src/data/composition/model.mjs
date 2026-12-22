@@ -246,9 +246,17 @@ export function validateBundleManifest(value) {
 export function createBundleManifest(input = {}) { return validateBundleManifest({ ...input, form: input.form ?? bundleManifestForm }); }
 
 function validateStep(value, path) {
-  const step = record(value, path); unknown(step, new Set(['status', 'operation', 'exitCode', 'stdoutDigest', 'stderrDigest', 'durationMs']), path);
+  const step = record(value, path); unknown(step, new Set(['status', 'operation', 'exitCode', 'stdoutDigest', 'stderrDigest', 'durationMs', 'network']), path);
   if (!['passed', 'failed', 'skipped'].includes(step.status)) fail('schema_invalid', 'invalid step status', `${path}.status`); text(step.operation, `${path}.operation`);
-  if (hasOwn(step, 'exitCode')) integer(step.exitCode, `${path}.exitCode`); for (const key of ['stdoutDigest', 'stderrDigest']) if (hasOwn(step, key)) digest(step[key], `${path}.${key}`); if (hasOwn(step, 'durationMs')) integer(step.durationMs, `${path}.durationMs`); return step;
+  if (hasOwn(step, 'exitCode')) integer(step.exitCode, `${path}.exitCode`); for (const key of ['stdoutDigest', 'stderrDigest']) if (hasOwn(step, key)) digest(step[key], `${path}.${key}`); if (hasOwn(step, 'durationMs')) integer(step.durationMs, `${path}.durationMs`);
+  if (hasOwn(step, 'network')) {
+    const network = record(step.network, `${path}.network`);
+    unknown(network, new Set(['policy', 'enforced', 'commands']), `${path}.network`);
+    if (!['off', 'allowlist', 'required'].includes(network.policy)) fail('policy_invalid', 'invalid network policy', `${path}.network.policy`);
+    if (typeof network.enforced !== 'boolean') fail('schema_invalid', 'must be boolean', `${path}.network.enforced`);
+    array(network.commands, `${path}.network.commands`); if (network.commands.length === 0) fail('schema_invalid', 'must contain at least one command', `${path}.network.commands`); uniqueStrings(network.commands, `${path}.network.commands`);
+  }
+  return step;
 }
 
 export function validateBundleResult(value) {

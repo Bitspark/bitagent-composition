@@ -295,9 +295,13 @@ function commandForTarget(target, targetName) {
   fail('build_target_unavailable', `target ${targetName} has no command for ${process.platform}`);
 }
 
+function effectiveNetworkPolicy(request) {
+  return request.execution?.network ?? request.lock.policy?.network ?? 'off';
+}
+
 function lifecycleEnvironment(request) {
   const environment = { ...process.env, ...(request.execution?.environment ?? {}) };
-  if (request.execution?.network === 'off') {
+  if (effectiveNetworkPolicy(request) === 'off') {
     // npm honours this switch before it resolves a package. This is an
     // advisory tool setting, not a kernel-enforced network sandbox.
     environment.npm_config_offline = 'true';
@@ -379,13 +383,15 @@ async function runTargetCommand({ pickId, targetName, target, command, workspace
     ...(error ? { error } : {}),
     commandStatus: result.status,
     targetPurpose: target.purpose,
+    targetName,
     pickId,
   };
 }
 
-function lifecycleStep(steps, operation) {
+function lifecycleStep(steps, operation, request) {
   if (steps.length === 0) return undefined;
   const failed = steps.find((step) => step.status === 'failed');
+  const commands = [...new Set(steps.map((step) => step.targetName).filter((name) => typeof name === 'string'))];
   return {
     status: failed ? 'failed' : 'passed',
     operation,
@@ -393,6 +399,7 @@ function lifecycleStep(steps, operation) {
     stdoutDigest: digestBytes(Buffer.concat(steps.map((step) => step.stdout))),
     stderrDigest: digestBytes(Buffer.concat(steps.map((step) => step.stderr))),
     durationMs: steps.reduce((total, step) => total + step.durationMs, 0),
+    network: { policy: effectiveNetworkPolicy(request), enforced: false, commands },
   };
 }
 
@@ -457,7 +464,7 @@ async function lifecycleForPick({ pick, targets, workspace, request, facts, sign
     if (testName === undefined) fail('build_target_missing', `pick ${pick.id} has no test target`, { pickId: pick.id, target: 'test' });
     testSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: testName, workspace, request, facts, state, allowTestFailure: request.build?.failOnTestFailure !== true, signal }));
   }
-  return { build: lifecycleStep(buildSteps, 'build'), tests: lifecycleStep(testSteps, 'test') };
+  return { build: lifecycleStep(buildSteps, 'build', request), tests: lifecycleStep(testSteps, 'test', request) };
 }
 
 function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId, executablePaths = new Set()) {

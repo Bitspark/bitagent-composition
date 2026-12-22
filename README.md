@@ -152,7 +152,10 @@ mismatch and refusing to unpack. The lock and request network policies apply onl
 commands. Offline settings such as npm's offline mode are advisory. The archive
 does not provide an operating-system network sandbox and cannot enforce network
 policy for a later consumer process. Consumers that require network isolation
-must enforce it at their execution boundary.
+must enforce it at their execution boundary. The result records the effective
+network policy for every build and test step, the target commands covered by the
+step, and `enforced: false` to make clear that the current provider did not
+install an operating-system network boundary.
 
 Every entry in `manifest.files` carries a required boolean `executable` field.
 Archive verification compares that declaration with the ZIP entry mode, so a
