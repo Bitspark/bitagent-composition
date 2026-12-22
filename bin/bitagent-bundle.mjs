@@ -104,6 +104,8 @@ function readV2Files(file) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.path !== 'string' || entry.path.trim() === '') {
       throw Object.assign(new Error(`files[${index}] must contain a non-empty path`), { code: 'schema' });
     }
+    if (!Array.isArray(entry.producer)) throw Object.assign(new Error(`files[${index}].producer must be a slot path`), { code: 'schema' });
+    if (entry.origin === null || typeof entry.origin !== 'object' || Array.isArray(entry.origin)) throw Object.assign(new Error(`files[${index}].origin must be an origin record`), { code: 'schema' });
     let bytes;
     if (typeof entry.bytesBase64 === 'string') {
       bytes = Buffer.from(entry.bytesBase64, 'base64');
@@ -121,6 +123,7 @@ function readV2Files(file) {
       path: entry.path,
       bytes,
       ...(Array.isArray(entry.producer) ? { producer: entry.producer } : {}),
+      ...(entry.origin === null || typeof entry.origin !== 'object' ? {} : { origin: entry.origin }),
       type: entry.type,
       executable: entry.executable === true,
       ...(entry.target === undefined ? {} : { target: entry.target }),
@@ -128,12 +131,20 @@ function readV2Files(file) {
   });
 }
 
-function v2ManifestFiles(files) {
+function v2ManifestFiles(files, declaration) {
+  const producerKind = (producer) => {
+    let node = declaration;
+    for (let index = 0; index < producer.length; index += 2) node = node?.slots?.[producer[index]]?.[producer[index + 1]];
+    if (node === undefined || producer.length % 2 !== 0) throw Object.assign(new Error('v2 file producer does not identify a declaration node'), { code: 'schema' });
+    return node.kind;
+  };
   return files.map((file) => ({
     path: file.path,
     size: file.bytes.length,
     sha256: digestBytes(file.bytes),
-    kind: file.kind ?? 'data',
+    kind: producerKind(file.producer),
+    producer: { kind: producerKind(file.producer), path: file.producer },
+    origin: file.origin,
     type: file.type === 'symlink' ? 'symlink' : 'file',
     executable: file.executable === true,
     ...(file.target === undefined ? {} : { target: file.target }),
@@ -240,7 +251,7 @@ async function runV2Pack(operation, options) {
     } else {
       materialized = await registry.compose(input);
       lock = registry.createLock(input);
-      manifest = registry.createManifest({ root: materialized, lock, files: v2ManifestFiles(files) });
+      manifest = registry.createManifest({ root: materialized, lock, files: v2ManifestFiles(files, input) });
     }
     const pack = withForm(materialized, 'bitspark.bundle-materialized/2');
     if (options.output !== undefined) writeJson(options.output, pack);

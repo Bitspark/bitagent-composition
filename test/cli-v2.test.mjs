@@ -94,7 +94,7 @@ test('v2 CLI emits a lock, manifest, and archive for consumer-owned steps', () =
     const declaration = { form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.group/2', facts: [['name', 'root']], slots: { members: [{ form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.leaf/2', facts: [['name', 'child']], slots: {} }] } };
     writeFileSync(declarationFile, JSON.stringify(declaration));
     const filesFile = path.join(directory, 'files.json');
-    writeFileSync(filesFile, JSON.stringify([{ path: 'run.sh', content: '#!/bin/sh\necho cli\n', producer: ['members', 0], executable: true }]));
+    writeFileSync(filesFile, JSON.stringify([{ path: 'run.sh', content: '#!/bin/sh\necho cli\n', producer: ['members', 0], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' }, executable: true }]));
     const composed = spawnSync(process.execPath, [
       cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile,
       '--files', filesFile, '--lock', lockFile, '--manifest', manifestFile, '--archive', archiveFile,

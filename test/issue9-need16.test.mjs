@@ -16,7 +16,7 @@ test('v2 archive explicitly accounts for metadata outside the manifest', async (
   registry.register(registration, codec, contract);
   const directory = mkdtempSync(path.join(os.tmpdir(), 'issue9-need16-'));
   try {
-    const result = await composeBundleV2Archive({ declaration: { form: bundleDeclarationV2Form, kind: registration.name, facts: [], slots: {} }, registry, outDirectory: directory, files: [{ path: 'output.txt', bytes: Buffer.from('ok'), producer: [] }] });
+    const result = await composeBundleV2Archive({ declaration: { form: bundleDeclarationV2Form, kind: registration.name, facts: [], slots: {} }, registry, outDirectory: directory, files: [{ path: 'output.txt', bytes: Buffer.from('ok'), producer: [], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' } }] });
     const entries = parseZip(readFileSync(result.archivePath));
     const archive = JSON.parse(entries.find((entry) => entry.name === 'bundle-archive.json').bytes.toString('utf8'));
     assert.deepEqual(archive.entryPolicy, { payloadPrefix: 'bundle/', outsideManifest: ['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'] });
@@ -29,7 +29,7 @@ test('v2 archive rejects an entry outside the declared accounting rule', async (
   registry.register(registration, codec, contract);
   const directory = mkdtempSync(path.join(os.tmpdir(), 'issue9-need16-extra-'));
   try {
-    const result = await composeBundleV2Archive({ declaration: { form: bundleDeclarationV2Form, kind: registration.name, facts: [], slots: {} }, registry, outDirectory: directory, files: [{ path: 'output.txt', bytes: Buffer.from('ok'), producer: [] }] });
+    const result = await composeBundleV2Archive({ declaration: { form: bundleDeclarationV2Form, kind: registration.name, facts: [], slots: {} }, registry, outDirectory: directory, files: [{ path: 'output.txt', bytes: Buffer.from('ok'), producer: [], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' } }] });
     const entries = parseZip(readFileSync(result.archivePath));
     writeFileSync(result.archivePath, writeZip([...entries, { name: 'unaccounted.txt', bytes: Buffer.from('unexpected') }]));
     assert.throws(() => verifyBundleV2Archive({ archivePath: result.archivePath }), /unaccounted entry/);

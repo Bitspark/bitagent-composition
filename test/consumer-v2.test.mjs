@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { composeBundleV2Archive, DataPackError, verifyBundleV2Archive } from '@bitspark/bitagent-composition';
-import { createConsumerRegistry, createWorkflowRegistry, declaration, groupKind, isNamedRegistryError, leafKind, failingKind, workflowDeclaration } from './consumer-v2/consumer.mjs';
+import { createConsumerRegistry, createWorkflowRegistry, declaration, groupKind, isNamedRegistryError, leafKind, failingKind, workflowDeclaration, runnableKind, reportKind } from './consumer-v2/consumer.mjs';
 
 const leaf = (name) => declaration(leafKind, [['name', name]]);
 const group = (...members) => declaration(groupKind, [['name', 'consumer-root']], { members });
@@ -77,8 +77,8 @@ test('external consumer fixture keeps build-only handoffs out of the archive and
       registry,
       outDirectory: directory,
       files: [
-        { path: 'bin/run.mjs', bytes: Buffer.from('console.log("ok")\n'), producer: ['runnable', 0], executable: true },
-        { path: 'reports/tests.json', bytes: Buffer.from('{"passed":3,"failed":1,"skipped":0}\n'), producer: ['report', 0] },
+        { path: 'bin/run.mjs', bytes: Buffer.from('console.log("ok")\n'), producer: ['runnable', 0], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' }, executable: true },
+        { path: 'reports/tests.json', bytes: Buffer.from('{"passed":3,"failed":1,"skipped":0}\n'), producer: ['report', 0], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'ghi789' } },
       ],
     });
     const paths = result.manifest.files.map((file) => file.path);
@@ -96,13 +96,13 @@ test('external consumer fixture can refuse in a pre-archive step and unpack/run 
   try {
     await assert.rejects(composeBundleV2Archive({
       declaration: workflowDeclaration(), registry, outDirectory: directory,
-      files: [{ path: 'secret.txt', bytes: Buffer.from('refuse-me'), producer: ['runnable', 0] }],
+      files: [{ path: 'secret.txt', bytes: Buffer.from('refuse-me'), producer: ['runnable', 0], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' } }],
       preArchive: ({ files }) => { if (files.some((file) => file.bytes.toString().includes('refuse-me'))) throw Object.assign(new Error('pattern refused'), { code: 'pattern_refused' }); },
     }), (error) => error.code === 'pattern_refused');
     const output = path.join(directory, 'post');
     const result = await composeBundleV2Archive({
       declaration: workflowDeclaration(), registry, outDirectory: directory,
-      files: [{ path: 'bin/run.mjs', bytes: Buffer.from('console.log("post")\n'), producer: ['runnable', 0], executable: true }],
+      files: [{ path: 'bin/run.mjs', bytes: Buffer.from('console.log("post")\n'), producer: ['runnable', 0], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' }, executable: true }],
       postArchive: ({ archivePath }) => verifyBundleV2Archive({ archivePath, into: output }),
     });
     const checked = verifyBundleV2Archive({ archivePath: result.archivePath, into: path.join(directory, 'checked') });
