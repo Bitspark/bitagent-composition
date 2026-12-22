@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto';
+import { CompositionValidationError, fail } from './errors.mjs';
+import { canonicalJson, parseJson } from './json.mjs';
+export { CompositionValidationError } from './errors.mjs';
+export { canonicalJson, parseJson } from './json.mjs';
 
 export const lockForm = 'bitagent.composition.lock/1';
 export const bundleRequestForm = 'bitagent.composition.bundle-request/1';
@@ -23,16 +27,6 @@ const AUDIT_STATUSES = new Set(['passed', 'failed', 'inconclusive']);
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-export class CompositionValidationError extends TypeError {
-  constructor(code, message, path) {
-    super(path ? `${path}: ${message}` : message);
-    this.name = 'CompositionValidationError';
-    this.code = code;
-    if (path) this.path = path;
-  }
-}
-
-const fail = (code, message, path) => { throw new CompositionValidationError(code, message, path); };
 const record = (value, path) => { if (!isRecord(value)) fail('schema_invalid', 'must be an object', path); return value; };
 const array = (value, path) => { if (!Array.isArray(value)) fail('schema_invalid', 'must be an array', path); return value; };
 const text = (value, path) => { if (typeof value !== 'string' || value.trim() === '') fail('schema_invalid', 'must be a non-empty string', path); return value; };
@@ -67,70 +61,6 @@ const compareCodeUnits = (left, right) => {
   return left.length - right.length;
 };
 const sortSet = (values) => [...values].sort((left, right) => compareCodeUnits(canonicalJson(left), canonicalJson(right)));
-
-// JSON.parse discards duplicate keys. This scanner rejects them before parsing.
-function scanJson(source, name) {
-  let index = 0;
-  const whitespace = () => { while (index < source.length && /\s/.test(source[index])) index += 1; };
-  const scanString = () => {
-    const start = index++;
-    while (index < source.length) {
-      const character = source[index++];
-      if (character === '\\') { if (index >= source.length) fail('json_invalid', 'unterminated escape', name); index += source[index] === 'u' ? 5 : 1; }
-      else if (character === '"') { try { return JSON.parse(source.slice(start, index)); } catch { fail('json_invalid', 'invalid string escape', name); } }
-      else if (character < ' ') fail('json_invalid', 'control character in string', name);
-    }
-    fail('json_invalid', 'unterminated string', name);
-  };
-  const scanValue = () => {
-    whitespace();
-    const character = source[index];
-    if (character === '"') { scanString(); return; }
-    if (character === '{') { scanObject(); return; }
-    if (character === '[') { scanArray(); return; }
-    if (source.startsWith('true', index)) { index += 4; return; }
-    if (source.startsWith('false', index)) { index += 5; return; }
-    if (source.startsWith('null', index)) { index += 4; return; }
-    const match = source.slice(index).match(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/);
-    if (!match) fail('json_invalid', 'invalid JSON value', name);
-    index += match[0].length;
-  };
-  const scanObject = () => {
-    index += 1; whitespace(); const keys = new Set();
-    if (source[index] === '}') { index += 1; return; }
-    while (index < source.length) {
-      whitespace(); if (source[index] !== '"') fail('json_invalid', 'object key must be a string', name);
-      const key = scanString(); if (keys.has(key)) fail('duplicate_key', `duplicate object key ${key}`, name); keys.add(key);
-      whitespace(); if (source[index++] !== ':') fail('json_invalid', 'expected colon after object key', name); scanValue(); whitespace();
-      if (source[index] === '}') { index += 1; return; }
-      if (source[index++] !== ',') fail('json_invalid', 'expected comma in object', name);
-    }
-    fail('json_invalid', 'unterminated object', name);
-  };
-  const scanArray = () => {
-    index += 1; whitespace(); if (source[index] === ']') { index += 1; return; }
-    while (index < source.length) { scanValue(); whitespace(); if (source[index] === ']') { index += 1; return; } if (source[index++] !== ',') fail('json_invalid', 'expected comma in array', name); }
-    fail('json_invalid', 'unterminated array', name);
-  };
-  scanValue(); whitespace(); if (index !== source.length) fail('json_invalid', 'unexpected trailing JSON', name);
-}
-
-export function parseJson(source, name = 'JSON') {
-  if (typeof source !== 'string') fail('json_invalid', 'must be text', name);
-  scanJson(source, name);
-  try { return JSON.parse(source); } catch (error) { fail('json_invalid', error.message, name); }
-}
-
-export function canonicalJson(value) {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
-  if (typeof value === 'number') { if (!Number.isFinite(value)) fail('schema_invalid', 'canonical values require finite numbers'); return JSON.stringify(value); }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (isRecord(value)) {
-    const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort(compareCodeUnits);
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
-  }
-  fail('schema_invalid', `canonical values cannot contain ${typeof value}`);
-}
 
 function validateBundleFactValue(value, path, active = new Set()) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
