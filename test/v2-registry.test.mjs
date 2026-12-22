@@ -175,6 +175,9 @@ test('v2 archive is deterministic, runs a pre-archive refusal, and verifies with
       registry,
       outDirectory: directory,
       files: [{ path: 'run.sh', bytes: Buffer.from('run\n'), producer: [], origin: { type: 'step', name: 'verify', kind: 'consumer.v2.file/2' }, executable: true }],
+      commands: [{ name: 'verify', argv: ['node', 'verify.mjs'] }],
+      requirements: { facts: [{ name: 'node', equals: '24' }] },
+      metadata: { tool: { name: 'fixture', version: '1.0.0' } },
       steps: [{ name: 'verify', kind: 'consumer.v2.file/2' }],
       preArchive: ({ files }) => assert.equal(files[0].path, 'run.sh'),
       postArchive: ({ archivePath }) => { postRan = archivePath.endsWith('bundle.zip'); },
@@ -182,6 +185,9 @@ test('v2 archive is deterministic, runs a pre-archive refusal, and verifies with
     assert.equal(postRan, true);
     const checked = verifyBundleV2Archive({ archivePath: result.archivePath });
     assert.equal(checked.manifest.files[0].kind, 'consumer.v2.file/2');
+    assert.deepEqual(checked.manifest.commands, [{ name: 'verify', argv: ['node', 'verify.mjs'] }]);
+    assert.deepEqual(checked.manifest.requirements, { facts: [{ name: 'node', equals: '24' }] });
+    assert.deepEqual(checked.manifest.metadata, { tool: { name: 'fixture', version: '1.0.0' } });
     assert.deepEqual(checked.manifest.steps, [{ name: 'verify', kind: 'consumer.v2.file/2', evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } }]);
   } finally {
     rmSync(directory, { recursive: true, force: true });

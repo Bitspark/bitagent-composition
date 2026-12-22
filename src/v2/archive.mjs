@@ -15,6 +15,7 @@ function archiveEntry(name, bytes, executable = false, type = 'file', linkTarget
 }
 
 function canonical(value) { return Buffer.from(canonicalJson(value), 'utf8'); }
+function equalOptional(left, right) { return left === undefined && right === undefined || left !== undefined && right !== undefined && canonicalJson(left) === canonicalJson(right); }
 
 const SHA256 = /^sha256:[0-9a-f]{64}$/;
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -100,7 +101,7 @@ function publishArchive(archivePath, bytes) {
 }
 
 /** Write a deterministic v2 archive from a registered declaration and caller-owned file entries. */
-export async function composeBundleV2Archive({ declaration, registry, files = [], outputs = undefined, inputs = [], packages = [], steps = [], outDirectory = process.cwd(), archiveName = 'bundle.zip', sourceDateEpoch = 0, preArchive = undefined, postArchive = undefined, postArchiveResultPath = undefined } = {}) {
+export async function composeBundleV2Archive({ declaration, registry, files = [], outputs = undefined, inputs = [], packages = [], entrypoints = [], commands = [], steps = [], requirements = undefined, metadata = undefined, outDirectory = process.cwd(), archiveName = 'bundle.zip', sourceDateEpoch = 0, preArchive = undefined, postArchive = undefined, postArchiveResultPath = undefined } = {}) {
   if (!registry || typeof registry.compose !== 'function' || typeof registry.createLock !== 'function' || typeof registry.createManifest !== 'function') throw new TypeError('registry must be a RegisteredDataPackRegistry');
   const canonicalDeclaration = registry.canonicalize(declaration, 'logical');
   const lock = registry.createLock(canonicalDeclaration);
@@ -112,14 +113,14 @@ export async function composeBundleV2Archive({ declaration, registry, files = []
   for (const file of normalizedInputs) if (outputPaths.has(file.path)) throw new TypeError(`input/output path collision: ${file.path}`);
   const descriptors = normalizedFiles.map((file) => ({ path: file.path, size: file.bytes.length, sha256: digestBytes(file.bytes), kind: file.producer.kind, producer: file.producer, origin: file.origin, type: file.type, executable: file.executable, ...(file.target === undefined ? {} : { target: file.target }) }));
   const inputDescriptors = normalizedInputs.map((file) => ({ path: file.path, size: file.bytes.length, sha256: digestBytes(file.bytes), kind: file.producer.kind, producer: file.producer, origin: file.origin, type: file.type, executable: file.executable, ...(file.target === undefined ? {} : { target: file.target }) }));
-  const manifest = registry.createManifest({ lock, root: registry.hash(materialized, 'materialized'), files: descriptors, inputs: inputDescriptors, packages, steps });
+  const manifest = registry.createManifest({ lock, root: registry.hash(materialized, 'materialized'), files: descriptors, inputs: inputDescriptors, packages, entrypoints, commands, steps, requirements, metadata });
   if (typeof preArchive === 'function') await preArchive(Object.freeze({ declaration: canonicalDeclaration, materialized, lock, manifest, files: Object.freeze(normalizedFiles.map((file) => Object.freeze({ ...file }))), outputs: Object.freeze(normalizedFiles.map((file) => Object.freeze({ ...file }))), inputs: Object.freeze(normalizedInputs.map((file) => Object.freeze({ ...file }))) }));
   const declarationEntry = archiveEntry('bundle-declaration.json', canonical(canonicalDeclaration));
   const manifestEntry = archiveEntry('bundle-manifest.json', canonical(manifest));
   const fileEntries = normalizedFiles.map((file) => archiveEntry(`bundle/${file.path}`, file.bytes, file.executable, file.type, file.target));
   const inputEntries = normalizedInputs.map((file) => archiveEntry(`bundle-inputs/${file.path}`, file.bytes, file.executable, file.type, file.target));
   const entryPolicy = { payloadPrefix: 'bundle/', ...(inputDescriptors.length ? { inputPrefix: 'bundle-inputs/' } : {}), outsideManifest: ['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'] };
-  const archive = [archiveEntry('bundle-archive.json', canonical({ form: bundleArchiveV2Form, format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: manifest.files, ...(manifest.inputs === undefined ? {} : { inputs: manifest.inputs }), ...(manifest.packages === undefined ? {} : { packages: manifest.packages }), ...(manifest.steps === undefined ? {} : { steps: manifest.steps }), entryPolicy, policy: { compression: 'store', deterministic: true, sourceDateEpoch } })), declarationEntry, manifestEntry, ...fileEntries, ...inputEntries];
+  const archive = [archiveEntry('bundle-archive.json', canonical({ form: bundleArchiveV2Form, format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: manifest.files, ...(manifest.inputs === undefined ? {} : { inputs: manifest.inputs }), ...(manifest.packages === undefined ? {} : { packages: manifest.packages }), ...(manifest.entrypoints === undefined ? {} : { entrypoints: manifest.entrypoints }), ...(manifest.commands === undefined ? {} : { commands: manifest.commands }), ...(manifest.steps === undefined ? {} : { steps: manifest.steps }), ...(manifest.requirements === undefined ? {} : { requirements: manifest.requirements }), ...(manifest.metadata === undefined ? {} : { metadata: manifest.metadata }), entryPolicy, policy: { compression: 'deflate', deterministic: true, sourceDateEpoch } })), declarationEntry, manifestEntry, ...fileEntries, ...inputEntries];
   const bytes = writeZip(archive, sourceDateEpoch);
   const archivePath = path.resolve(outDirectory, archiveName);
   const removePublishedArchive = publishArchive(archivePath, bytes);
@@ -184,7 +185,7 @@ export function verifyBundleV2Archive({ archivePath, into = undefined, expectedB
   if (manifest.form !== bundleManifestV2Form || Buffer.compare(canonical(manifest), manifestEntry.bytes) !== 0) throw new Error('v2 manifest is not canonical');
   const entryPolicy = archive.entryPolicy;
   if (entryPolicy === null || typeof entryPolicy !== 'object' || entryPolicy.payloadPrefix !== 'bundle/' || (entryPolicy.inputPrefix !== undefined && entryPolicy.inputPrefix !== 'bundle-inputs/') || !Array.isArray(entryPolicy.outsideManifest) || canonicalJson(entryPolicy.outsideManifest) !== canonicalJson(['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'])) throw new Error('v2 archive entry accounting policy is invalid');
-  if (archive.root !== manifest.root || archive.lockDigest !== manifest.lockDigest || canonicalJson(archive.files) !== canonicalJson(manifest.files) || canonicalJson(archive.inputs ?? []) !== canonicalJson(manifest.inputs ?? []) || canonicalJson(archive.packages ?? []) !== canonicalJson(manifest.packages ?? []) || canonicalJson(archive.steps ?? []) !== canonicalJson(manifest.steps ?? [])) throw new Error('v2 archive metadata does not match its manifest');
+  if (archive.root !== manifest.root || archive.lockDigest !== manifest.lockDigest || canonicalJson(archive.files) !== canonicalJson(manifest.files) || canonicalJson(archive.inputs ?? []) !== canonicalJson(manifest.inputs ?? []) || canonicalJson(archive.packages ?? []) !== canonicalJson(manifest.packages ?? []) || canonicalJson(archive.entrypoints ?? []) !== canonicalJson(manifest.entrypoints ?? []) || canonicalJson(archive.commands ?? []) !== canonicalJson(manifest.commands ?? []) || canonicalJson(archive.steps ?? []) !== canonicalJson(manifest.steps ?? []) || !equalOptional(archive.requirements, manifest.requirements) || !equalOptional(archive.metadata, manifest.metadata)) throw new Error('v2 archive metadata does not match its manifest');
   for (const descriptor of [...manifest.files, ...(manifest.inputs ?? [])]) {
     const producer = descriptor.producer;
     if (producer === null || typeof producer !== 'object' || !Array.isArray(producer.path) || producer.kind !== descriptor.kind) throw new Error(`v2 archive file producer metadata is invalid: ${descriptor.path}`);
@@ -200,6 +201,6 @@ export function verifyBundleV2Archive({ archivePath, into = undefined, expectedB
   const outputs = new Map(fileEntries.map((entry) => [entry.path, { bytes: entry.bytes, executable: entry.executable, type: entry.type, target: entry.linkTarget }]));
   const inputs = new Map(inputEntries.map((entry) => [entry.path, { bytes: entry.bytes, executable: entry.executable, type: entry.type, target: entry.linkTarget }]));
   verifyBundleManifestV2(manifest, { outputs, inputs });
-  if (into !== undefined) extractEntries([...fileEntries, ...inputEntries], path.resolve(into));
+  if (into !== undefined) extractEntries([archiveEntryValue, declarationEntry, manifestEntry, ...fileEntries, ...inputEntries], path.resolve(into));
   return Object.freeze({ archivePath: path.resolve(archivePath), bundleDigest, bytes: bytes.length, declaration, manifest, files: fileEntries, outputs: fileEntries, inputs: inputEntries, ...(into === undefined ? {} : { into: path.resolve(into) }) });
 }

@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseZip } from '../src/providers/zip-format.mjs';
-import { verifyBundleManifestV2 } from '../src/v2/index.mjs';
+import { verifyBundleManifestV2, verifyBundleV2Archive } from '../src/v2/index.mjs';
 import { createRepositoryRegistryV2, createShippedRepositoryProvider } from '../src/providers/repository/v2.mjs';
 import { repositoryArtifactKind, repositoryLockKind, repositoryManifestKind, repositoryPickKind, repositoryProviderBundleKind } from '../src/codecs/repository-bundle-provider.mjs';
 
@@ -58,6 +59,8 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     const archivePath = archive.facts.find(([name]) => name === 'uri')[1];
     const parsedEntries = parseZip(readFileSync(archivePath));
     const entries = parsedEntries.map((entry) => entry.name);
+    const archiveMetadata = JSON.parse(parsedEntries.find((entry) => entry.name === 'bundle-archive.json').bytes.toString('utf8'));
+    assert.equal(archiveMetadata.policy.compression, 'deflate');
     assert.ok(entries.includes('bundle/components/component/README.md'));
     assert.ok(entries.includes('bundle/components/component/.gitignore'));
     assert.ok(!entries.includes('bundle-inputs/components/component/.env.local'));
@@ -65,8 +68,11 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     assert.ok(entries.includes('bundle/components/component/generated.txt'));
     const manifest = manifestPack.facts.find(([name]) => name === 'json')[1];
     assert.equal(manifest.components[0].id, 'component');
-    assert.ok(manifest.files.every((file) => file.producer?.kind === 'bitspark.repository.bundle/1'));
+    assert.ok(manifest.files.every((file) => file.producer?.kind === repositoryPickKind && file.producer.path.length === 2));
     assert.ok(!manifest.inputs || manifest.inputs.length === 0);
+    assert.doesNotThrow(() => verifyBundleV2Archive({ archivePath }));
+    const cliProof = execFileSync(process.execPath, [path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/bitagent-bundle.mjs'), 'verify', '--archive', archivePath], { encoding: 'utf8' });
+    assert.equal(JSON.parse(cliProof).form, 'bitspark.bundle-archive/2');
     assert.deepEqual(manifest.commands.map((command) => command.name), ['component/build/build', 'component/test/test']);
     assert.ok(manifest.commands.every((command) => command.limits.timeoutMs === 2000 && command.limits.maxStdoutBytes === 32 * 1024 * 1024 && command.limits.network === 'off'));
     assert.deepEqual(manifest.requirements, { facts: [{ name: 'node', version: '24' }], needs: ['node >=24'] });
