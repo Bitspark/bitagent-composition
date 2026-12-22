@@ -228,7 +228,7 @@ Git pick.
     "install": { "purpose": "build", "commands": { "any": ["npm", "ci"] } },
     "build": { "purpose": "build", "commands": { "any": ["npm", "run", "build"] } },
     "test": { "purpose": "test", "commands": { "any": ["npm", "test"] } },
-    "run": { "purpose": "run", "commands": { "any": ["node", "launch.mjs"] }, "requires": { "needs": [{ "program": "node" }] } }
+    "run": { "purpose": "run", "commands": { "any": ["node", "launch.mjs"] }, "requires": { "facts": [{ "name": "node", "atLeast": "20.0.0", "optional": true }], "needs": [{ "program": "node", "version": "20.0.0" }] } }
   },
   "sources": []
 }
@@ -237,7 +237,12 @@ Git pick.
 `buildProfile` selects the build or test target for a pick. The request's
 `installDependencies` flag runs the `install` target. `runTests` runs the
 selected test target. A target's `children` are expanded in declaration order,
-and target machine-fact requirements are checked before a command runs.
+and target machine-fact requirements are checked before a command runs. A fact
+requirement may set `optional` to `true` when the command can run without that
+fact. Program needs may carry a non-empty consumer-defined `version` string
+alongside the program name. These declarations are retained in the manifest so
+a reader can distinguish an optional machine fact from a versioned program
+need.
 
 Runtime output selections use paths relative to the isolated workspace. A
 selection with path `.` carries the complete workspace, including installed

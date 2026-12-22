@@ -22,8 +22,8 @@ export interface BundleTool { repository: string; commit: Sha1; version: string 
 export interface BundledComponent { pickId: string; role: string; kind: string; repository?: string; commit?: Sha1; sourceDigest?: Sha256; artifactDigest?: Sha256; subdirectory?: string; buildProfile?: string; outputRoots: readonly string[] }
 export interface BundledFile { path: string; size: number; sha256: Sha256; executable: boolean; component?: string; kind: 'runtime' | 'source' | 'input' | 'metadata' | 'evidence' | 'test-report' | 'manifest'; type?: 'file' | 'symlink'; target?: string }
 export interface BundleEntrypoint { name: string; path: string; component: string }
-export interface FactRequirement { name: string; atLeast?: string; equals?: string }
-export type TargetNeed = { program: string } | { repository: string; commit: Sha1 } | { address: string } | { secret: string }
+export interface FactRequirement { name: string; atLeast?: string; equals?: string; optional?: boolean }
+export type TargetNeed = { program: string; version?: string; optional?: boolean } | { repository: string; commit: Sha1; optional?: boolean } | { address: string; optional?: boolean } | { secret: string; optional?: boolean }
 export interface BundleCommand { name: string; target: string; component: string; cwd: string; argv: readonly string[]; requires: { facts?: readonly FactRequirement[]; needs?: readonly TargetNeed[] } }
 export interface BundleRequirements { facts?: readonly FactRequirement[]; needs?: readonly TargetNeed[] }
 export interface BundleManifest { form: 'bitagent.composition.bundle/1'; bundleId: string; compositionId: string; family: string; product: string; title?: string; lockDigest: Sha256; tool: BundleTool; mode: BundleMode; components: readonly BundledComponent[]; files: readonly BundledFile[]; entrypoints: readonly BundleEntrypoint[]; commands?: readonly BundleCommand[]; requirements?: BundleRequirements; reproducibility: { mode: 'portable-source' | 'host-runtime' | 'pinned-runtime'; deterministicArchive: boolean; sourceDateEpoch: number; environmentPinned: boolean; limitations: readonly string[] } }

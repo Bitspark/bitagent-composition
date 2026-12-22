@@ -103,3 +103,21 @@ test('runner target requirement extensions match the shared form', () => {
   assert.doesNotThrow(() => validateRepositoryTargets(targets));
   assert.throws(() => validateRepositoryTargets({ ...targets, targets: { build: { ...target, argsRequired: true, args: false } } }), (error) => error?.code === 'schema_invalid');
 });
+
+test('requirements accept optional facts and versioned program needs', () => {
+  const target = {
+    purpose: 'test',
+    commands: { any: ['node', '--version'] },
+    requires: {
+      facts: [{ name: 'node', atLeast: '20.0.0', optional: true }],
+      needs: [{ program: 'node', version: '20.0.0', optional: true }],
+    },
+  };
+  const targets = { form: 'bitspark.repository-targets/v1', sources: [], targets: { test: target } };
+  assert.doesNotThrow(() => validateRepositoryTargets(targets));
+  assert.equal(targetRequirementsSatisfied(target, {}), true);
+  assert.equal(targetRequirementsSatisfied(target, { node: '20.0.0' }), true);
+  assert.equal(targetRequirementsSatisfied({ ...target, requires: { ...target.requires, facts: [{ name: 'node', atLeast: '20.0.0' }] } }, {}), false);
+  assert.throws(() => validateRepositoryTargets({ ...targets, targets: { test: { ...target, requires: { facts: [{ name: 'node', atLeast: '20.0.0', optional: 'yes' }] } } } }), (error) => error?.code === 'schema_invalid');
+  assert.throws(() => validateRepositoryTargets({ ...targets, targets: { test: { ...target, requires: { needs: [{ program: 'node', version: '' }] } } } }), (error) => error?.code === 'schema_invalid');
+});
