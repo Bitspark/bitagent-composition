@@ -61,6 +61,7 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       const signal = context?.signal ?? meta?.signal;
       const temporary = mkdtempSync(path.join(os.tmpdir(), 'bitagent-v2-repository-'));
       if (context?.defer) context.defer(() => rmSync(temporary, { recursive: true, force: true }));
+      const rootKind = node?.kind ?? repositoryProviderBundleKind;
       const files = [];
       const components = [];
       const lifecycle = [];
@@ -74,22 +75,31 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         const targets = (() => { try { return JSON.parse(readFileSync(targetsPath, 'utf8')); } catch { return undefined; } })();
         const buildSteps = await runLifecycleTarget(targets, pick.buildProfile, workspace, signal);
         const testSteps = await runLifecycleTarget(targets, pick.runProfile, workspace, signal);
-        lifecycle.push(...buildSteps, ...testSteps);
+        const pickSteps = [...buildSteps, ...testSteps].map((step) => ({ ...step, name: `${pick.id}/${step.name}` }));
+        lifecycle.push(...pickSteps);
         const entries = filesInWorkspace(workspace, `components/${pick.id}`);
         const sourceFiles = new Set(tracked(source));
+        const generatedOriginStep = pickSteps.findLast((step) => buildSteps.some((buildStep) => `${pick.id}/${buildStep.name}` === step.name))?.name
+          ?? pickSteps.at(-1)?.name
+          ?? `${pick.id}/repository`;
         for (const entry of entries) {
           const relative = entry.path.slice(`components/${pick.id}/`.length);
-          const origin = sourceFiles.has(relative) ? { type: 'committed', pick: pick.id, commit: head, blob: blobOf(source, relative) } : { type: 'step', name: pick.buildProfile ?? 'repository', kind: repositoryProviderBundleKind };
+          const origin = sourceFiles.has(relative) ? { type: 'committed', pick: pick.id, commit: head, blob: blobOf(source, relative) } : { type: 'step', name: generatedOriginStep, kind: rootKind };
           files.push({ ...entry, origin, producer: ['picks', index] });
         }
-        components.push({ id: pick.id, pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source?.repository ? { repository: pick.source.repository } : {}), commit: head, outputRoots: [`components/${pick.id}`], steps: lifecycle.filter((step) => step.name?.startsWith?.(`${pick.id}/`) === true) });
+        components.push({ id: pick.id, pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source?.repository ? { repository: pick.source.repository } : {}), commit: head, outputRoots: [`components/${pick.id}`], steps: pickSteps.map(({ name, operation, status, exitCode }) => ({ name, operation, status, exitCode })) });
       }
-      const rootKind = node?.kind ?? repositoryProviderBundleKind;
       const declarationValue = { form: 'bitspark.bundle-declaration/2', kind: rootKind, facts: node?.facts ?? [], slots: node?.slots ?? {} };
       const declaration = canonicalJson(declarationValue);
-      const manifest = { form: 'bitspark.bundle-manifest/2', root: textDigest(declarationValue), lockDigest: textDigest(request.lock ?? {}), kinds: [{ name: rootKind, version: '2.0.0', digest: digest(`bitspark.repository.v2:${rootKind}`) }], steps: lifecycle.length === 0 ? [] : [{ name: 'repository', kind: rootKind, evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } }], components, files: files.map((file) => ({ path: file.path, size: file.bytes.length, sha256: byteDigest(file.bytes), kind: rootKind, producer: { path: file.producer, kind: rootKind }, origin: file.origin, role: 'output', type: 'file', executable: file.executable })) };
+      const manifestSteps = [...lifecycle.map(({ name }) => ({ name, kind: rootKind, evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } }))];
+      for (const file of files) {
+        if (file.origin.type === 'step' && !manifestSteps.some((step) => step.name === file.origin.name)) manifestSteps.push({ name: file.origin.name, kind: rootKind, evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } });
+      }
+      const byPath = (left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
+      const manifestFiles = files.map((file) => ({ path: file.path, size: file.bytes.length, sha256: byteDigest(file.bytes), kind: rootKind, producer: { path: file.producer, kind: rootKind }, origin: file.origin, role: 'output', type: 'file', executable: file.executable })).sort(byPath);
+      const manifest = { form: 'bitspark.bundle-manifest/2', root: textDigest(declarationValue), lockDigest: textDigest(request.lock ?? {}), kinds: [{ name: rootKind, version: '2.0.0', digest: digest(`bitspark.repository.v2:${rootKind}`) }], steps: manifestSteps, components, files: manifestFiles };
       const archiveMetadata = { form: 'bitspark.bundle-archive/2', format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: manifest.files, steps: manifest.steps, entryPolicy: { payloadPrefix: 'bundle/', outsideManifest: ['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'] }, policy: { compression: 'store', deterministic: true, sourceDateEpoch: 0 } };
-      const archiveBytes = writeZip([{ name: 'bundle-archive.json', bytes: Buffer.from(canonicalJson(archiveMetadata)) }, { name: 'bundle-declaration.json', bytes: Buffer.from(declaration) }, { name: 'bundle-manifest.json', bytes: Buffer.from(canonicalJson(manifest)) }, ...files.map((file) => ({ name: `bundle/${file.path}`, bytes: file.bytes, executable: file.executable }))], 0);
+      const archiveBytes = writeZip([{ name: 'bundle-archive.json', bytes: Buffer.from(canonicalJson(archiveMetadata)) }, { name: 'bundle-declaration.json', bytes: Buffer.from(declaration) }, { name: 'bundle-manifest.json', bytes: Buffer.from(canonicalJson(manifest)) }, ...[...files].sort(byPath).map((file) => ({ name: `bundle/${file.path}`, bytes: file.bytes, executable: file.executable }))], 0);
       mkdirSync(outDirectory, { recursive: true });
       const archivePath = path.resolve(outDirectory, 'bundle.zip');
       writeFileSync(archivePath, archiveBytes, { flag: 'wx' });

@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { parseZip } from '../src/providers/zip-format.mjs';
+import { verifyBundleManifestV2 } from '../src/v2/index.mjs';
 import { createRepositoryRegistryV2, createShippedRepositoryProvider } from '../src/providers/repository/v2.mjs';
 import { repositoryArtifactKind, repositoryLockKind, repositoryManifestKind, repositoryPickKind, repositoryProviderBundleKind } from '../src/codecs/repository-bundle-provider.mjs';
 
@@ -52,12 +53,15 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     assert.equal(manifestPack.kind, repositoryManifestKind);
     assert.equal(result.slots.components[0].facts.find(([name]) => name === 'id')[1], 'component');
     const archivePath = archive.facts.find(([name]) => name === 'uri')[1];
-    const entries = parseZip(readFileSync(archivePath)).map((entry) => entry.name);
+    const parsedEntries = parseZip(readFileSync(archivePath));
+    const entries = parsedEntries.map((entry) => entry.name);
     assert.ok(entries.includes('bundle/components/component/README.md'));
     assert.ok(entries.includes('bundle/components/component/generated.txt'));
     const manifest = manifestPack.facts.find(([name]) => name === 'json')[1];
     assert.equal(manifest.components[0].id, 'component');
     assert.ok(manifest.files.every((file) => file.producer?.kind === 'bitspark.repository.bundle/1'));
+    const payload = new Map(parsedEntries.filter((entry) => entry.name.startsWith('bundle/')).map((entry) => [entry.name.slice('bundle/'.length), entry]));
+    assert.deepEqual(verifyBundleManifestV2(manifest, payload), manifest);
     assert.doesNotMatch(readFileSync(new URL('../src/providers/repository/v2.mjs', import.meta.url), 'utf8'), /composeBundle|verifyArchiveFile/);
     registry.close();
   } finally {
