@@ -58,6 +58,17 @@ test('v2 manifest rejects unsafe and duplicate role paths', () => {
   }
 });
 
+test('v2 manifests preserve safe parent-relative symlink targets', () => {
+  const value = registry();
+  try {
+    const lock = value.createLock(declaration);
+    const manifest = value.createManifest({ root: lock.root, lock, files: [{ path: 'bin/current', size: 4, sha256: digest('b'), producer: { kind, path: [] }, origin, role: 'output', type: 'symlink', target: '../release/run', executable: false }] });
+    assert.equal(manifest.files[0].target, '../release/run');
+  } finally {
+    value.close();
+  }
+});
+
 test('v2 archive refuses an input/output collision and a role mismatch', async () => {
   const value = registry();
   const directory = mkdtempSync(path.join(os.tmpdir(), 'issue9-need4-'));

@@ -249,7 +249,7 @@ export class RegisteredDataPackRegistry {
       const producer = { kind: text(file.producer.kind, `${location}.producer.kind`), path: producerPath(file.producer.path, `${location}.producer.path`) };
       if (isRecord(lock) && Array.isArray(lock.kinds) && !lock.kinds.some((kind) => kind?.name === producer.kind)) fail('manifest_invalid', `${location}.producer.kind is not in the lock`);
       const origin = normalizeOrigin(file.origin, `${location}.origin`, knownKinds, normalizedSteps);
-      return { path: manifestPath(file.path, `${location}.path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `${location}.size must be a non-negative integer`), sha256: sha256(file.sha256, `${location}.sha256`), kind: producer.kind, producer, origin, role, type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: manifestPath(file.target, `${location}.target`) } : {}) };
+      return { path: manifestPath(file.path, `${location}.path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `${location}.size must be a non-negative integer`), sha256: sha256(file.sha256, `${location}.sha256`), kind: producer.kind, producer, origin, role, type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `${location}.target`) } : {}) };
     }).sort((left, right) => compareText(left.path, right.path));
     if (outputs !== undefined && files.length > 0) fail('manifest_invalid', 'provide outputs or files, not both');
     const normalizedFiles = normalizeFiles(outputs ?? files, 'files', 'output');
