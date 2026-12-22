@@ -52,6 +52,13 @@ export function renderBundleReaderPage(manifest, { rootDirectory = undefined } =
   }
   output.push(line());
 
+  output.push(line('## Unpack'));
+  output.push(line('- The manifest records executable bits and symbolic-link targets for every archive entry.'));
+  output.push(line('- A plain unzip may drop executable modes or symbolic links. Restore them from `manifest.json`, or use the composition tool to extract the archive so these records are applied.'));
+  if (rootDirectory) output.push(line(`- After unpacking, check the tree with \`node ${rootDirectory}/verify-tree.mjs\` (the dependency-free checker embedded in this archive), or with \`bitagent-bundle verify --tree <folder>\`.`));
+  else output.push(line('- After unpacking, run the embedded `verify-tree.mjs` checker from the archive root, or use `bitagent-bundle verify --tree <folder>`.'));
+  output.push(line());
+
   output.push(line('## Run'));
   if (!manifest.commands || manifest.commands.length === 0) {
     output.push(line('- No consumer command is recorded.'));
@@ -70,7 +77,8 @@ export function renderBundleReaderPage(manifest, { rootDirectory = undefined } =
   output.push(line());
 
   output.push(line('## Verification'));
-  output.push(line('- The embedded manifest is checked against lock.json and every listed archive file.'));
+  output.push(line('- `bitagent-bundle verify --archive <archive> --into <folder>` checks the embedded manifest against lock.json and every listed archive file before extraction.'));
+  output.push(line('- `bitagent-bundle verify --tree <folder>` or the embedded `verify-tree.mjs` checks an unpacked tree against its manifest.'));
   output.push(line('- File size, SHA-256 digest, type, link target, and executable mode are checked.'));
   output.push(line('- The recorded consumer command and machine requirements are metadata. The consumer must enforce them before running.'));
   for (const limitation of manifest.reproducibility.limitations) output.push(line(`- Limitation: ${limitation}`));

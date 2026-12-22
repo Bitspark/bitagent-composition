@@ -62,9 +62,16 @@ test('source archives include a deterministic reader page generated from the man
     const text = reader.bytes.toString('utf8');
     assert.match(text, /## Contents/);
     assert.match(text, /## Components/);
+    assert.match(text, /## Unpack/);
+    assert.match(text, /executable bits/);
+    assert.match(text, /symbolic-link targets/);
+    assert.match(text, /plain unzip/);
+    assert.match(text, /node reader-bundle\/verify-tree\.mjs/);
     assert.match(text, /## Run/);
     assert.match(text, /## Machine requirements/);
     assert.match(text, /## Verification/);
+    assert.match(text, /verify --archive <archive> --into <folder>/);
+    assert.match(text, /verify --tree <folder>/);
     assert.match(text, /reader-page-composition/);
     assert.match(text, new RegExp(repository.commit));
     assert.match(text, /reader-bundle\/components\/source\/questions\.txt/);
