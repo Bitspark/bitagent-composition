@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, lstatSync, mkdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, lstatSync, mkdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeZip } from '../zip-format.mjs';
@@ -56,6 +56,89 @@ function workspaceSnapshot(root) {
   visit(root, '');
   return result;
 }
+const versionParts = (value) => {
+  const match = String(value ?? '').match(/\d+(?:\.\d+)*/);
+  return match === null ? undefined : match[0].split('.').map(Number);
+};
+const compareVersions = (actual, required) => {
+  const left = versionParts(actual);
+  const right = versionParts(required);
+  if (left === undefined || right === undefined) return undefined;
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+};
+const machineFacts = () => ({
+  os: process.platform,
+  architecture: process.arch,
+  node: process.versions.node,
+  ...(findProgram('npm') === undefined ? {} : { npm: programVersion(findProgram('npm')) }),
+  ...(findProgram('git') === undefined ? {} : { git: programVersion(findProgram('git'))?.replace(/^git version\s+/iu, '') }),
+  executor: process.env.BITAGENT_EXECUTOR ?? 'local',
+});
+function findProgram(program) {
+  if (typeof program !== 'string' || program.trim() === '') return undefined;
+  if (path.isAbsolute(program) || program.includes('/') || program.includes('\\')) return existsSync(program) ? program : undefined;
+  try {
+    const resolver = process.platform === 'win32' ? 'where.exe' : 'which';
+    const output = execFileSync(resolver, [program], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const candidate = output.split(/\r?\n/u).find(Boolean);
+    return candidate === undefined || !existsSync(candidate) ? undefined : candidate;
+  } catch {
+    return undefined;
+  }
+}
+function programVersion(program) {
+  try {
+    return execFileSync(program, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return undefined;
+  }
+}
+function requirementFailure(targetName, requirement, details = {}) {
+  const error = new Error(`target ${targetName} requirement is not satisfied`);
+  error.code = 'build_requirements_unsatisfied';
+  error.details = { target: targetName, requirement, ...details };
+  throw error;
+}
+function checkTargetRequirements(target, targetName) {
+  const facts = machineFacts();
+  for (const requirement of target?.requires?.facts ?? []) {
+    const actual = facts[requirement?.name];
+    if (typeof actual !== 'string') {
+      if (requirement?.optional === true) continue;
+      requirementFailure(targetName, requirement, { category: 'fact', actual });
+    }
+    const requiredVersion = requirement?.atLeast ?? requirement?.version;
+    const comparison = requirement?.equals !== undefined
+      ? actual === requirement.equals ? 0 : undefined
+      : compareVersions(actual, requiredVersion);
+    if (comparison === undefined || comparison < 0) requirementFailure(targetName, requirement, { category: 'fact', actual });
+  }
+  for (const rawNeed of target?.requires?.needs ?? []) {
+    const need = typeof rawNeed === 'string'
+      ? (() => { const match = rawNeed.trim().match(/^([^\s]+)(?:\s*>=\s*(\S+))?$/u); return match === null ? { value: rawNeed } : { program: match[1], version: match[2] }; })()
+      : rawNeed;
+    if (need?.program !== undefined) {
+      const executable = findProgram(need.program);
+      if (executable === undefined) {
+        if (need.optional === true) continue;
+        requirementFailure(targetName, rawNeed, { category: 'program', program: need.program, reason: 'missing' });
+      }
+      if (need.version !== undefined) {
+        const actual = programVersion(executable);
+        const comparison = compareVersions(actual, need.version);
+        if (comparison === undefined || comparison < 0) requirementFailure(targetName, rawNeed, { category: 'program', program: need.program, requiredVersion: need.version, actualVersion: actual });
+      }
+      continue;
+    }
+    if (need?.optional === true) continue;
+    requirementFailure(targetName, rawNeed, { category: 'need', reason: 'unsupported' });
+}
+}
 
 async function runLifecycleTarget(targets, name, workspace, signal, limits, environment = {}) {
   if (name === undefined) return [];
@@ -65,6 +148,7 @@ async function runLifecycleTarget(targets, name, workspace, signal, limits, envi
   for (const child of target.children ?? []) steps.push(...await runLifecycleTarget(targets, child, workspace, signal, limits, environment));
   const command = commandFor(target);
   if (command === undefined) return steps;
+  checkTargetRequirements(target, name);
   const argv = Array.isArray(command) ? command : [command];
   const before = workspaceSnapshot(workspace);
   const startedAt = Date.now();

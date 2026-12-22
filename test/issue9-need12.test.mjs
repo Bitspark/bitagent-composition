@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -171,6 +171,68 @@ test('shipped repository builds receive a handed repository through the declared
     assert.ok(entries.includes('bundle/components/component/run.mjs'));
     assert.ok(entries.includes('bundle-inputs/handed-repository/handed.txt'));
     registry.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shipped v2 checks machine facts before running a target command', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-need12-requirements-'));
+  const source = path.join(root, 'source');
+  const output = path.join(root, 'output');
+  mkdirSync(path.join(source, '.bitagent'), { recursive: true });
+  writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
+    targets: {
+      build: { commands: { any: [process.execPath, '-e', "require('node:fs').writeFileSync('ran.txt','wrong\n')"] }, requires: { facts: [{ name: 'node', atLeast: '999.0.0' }] } },
+    },
+  }));
+  try {
+    git(source, ['init', '--quiet']);
+    git(source, ['config', 'user.email', 'need12@example.invalid']);
+    git(source, ['config', 'user.name', 'Need 12']);
+    git(source, ['add', '.']);
+    git(source, ['commit', '--quiet', '-m', 'fixture']);
+    const commit = git(source, ['rev-parse', 'HEAD']);
+    const pick = { id: 'component', role: 'implementation', kind: 'repository', source: { repository: 'fixture/repository', commit }, buildProfile: 'build' };
+    const provider = createShippedRepositoryProvider({ request: { lock: { picks: [pick] } }, sources: { sources: [{ pickId: pick.id, root: source }] }, outDirectory: output });
+    await assert.rejects(() => provider.compose({ node: { kind: repositoryProviderBundleKind, facts: [], slots: {} } }), (error) => {
+      assert.equal(error.code, 'build_requirements_unsatisfied');
+      assert.equal(error.details.category, 'fact');
+      assert.equal(error.details.requirement.name, 'node');
+      return true;
+    });
+    assert.equal(existsSync(path.join(source, 'ran.txt')), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shipped v2 checks program needs before spawning a target command', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-need12-needs-'));
+  const source = path.join(root, 'source');
+  const output = path.join(root, 'output');
+  mkdirSync(path.join(source, '.bitagent'), { recursive: true });
+  writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
+    targets: {
+      build: { commands: { any: [process.execPath, '-e', "require('node:fs').writeFileSync('ran.txt','wrong\n')"] }, requires: { needs: [{ program: 'bitagent-command-that-does-not-exist' }] } },
+    },
+  }));
+  try {
+    git(source, ['init', '--quiet']);
+    git(source, ['config', 'user.email', 'need12@example.invalid']);
+    git(source, ['config', 'user.name', 'Need 12']);
+    git(source, ['add', '.']);
+    git(source, ['commit', '--quiet', '-m', 'fixture']);
+    const commit = git(source, ['rev-parse', 'HEAD']);
+    const pick = { id: 'component', role: 'implementation', kind: 'repository', source: { repository: 'fixture/repository', commit }, buildProfile: 'build' };
+    const provider = createShippedRepositoryProvider({ request: { lock: { picks: [pick] } }, sources: { sources: [{ pickId: pick.id, root: source }] }, outDirectory: output });
+    await assert.rejects(() => provider.compose({ node: { kind: repositoryProviderBundleKind, facts: [], slots: {} } }), (error) => {
+      assert.equal(error.code, 'build_requirements_unsatisfied');
+      assert.equal(error.details.category, 'program');
+      assert.equal(error.details.program, 'bitagent-command-that-does-not-exist');
+      return true;
+    });
+    assert.equal(existsSync(path.join(source, 'ran.txt')), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
