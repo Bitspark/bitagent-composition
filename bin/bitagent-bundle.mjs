@@ -87,8 +87,8 @@ function validateOptions(positionals, options) {
   else if (command === 'verify') allowed = ['tree', 'archive', 'into', 'result', 'request', 'expect-bundle-digest', 'expect-lock-digest', 'expect-manifest-digest', 'max-archive-bytes', 'manifest'];
   else if (command === 'inspect') allowed = ['manifest'];
   else if (command === 'audit') allowed = ['config'];
-  else if (command === 'v2' && subcommand === 'pack' && (action === 'compose' || action === 'decompose')) allowed = action === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files'] : ['declaration', 'extension', 'output'];
-  else if (command === 'v2' && (subcommand === 'compose' || subcommand === 'decompose')) allowed = subcommand === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files'] : ['declaration', 'extension', 'output'];
+  else if (command === 'v2' && subcommand === 'pack' && (action === 'compose' || action === 'decompose')) allowed = action === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'steps'] : ['declaration', 'extension', 'output'];
+  else if (command === 'v2' && (subcommand === 'compose' || subcommand === 'decompose')) allowed = subcommand === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'steps'] : ['declaration', 'extension', 'output'];
   else return;
   const accepted = new Set(allowed);
   for (const name of Object.keys(options)) if (!accepted.has(name)) throw Object.assign(new Error(`unknown option --${name}`), { code: 'schema' });
