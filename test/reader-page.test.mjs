@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { composeBundle, parseZip } from '../src/providers/repository-composition.mjs';
+import { createBundleRequest, createLock, digestLock } from '../src/data/composition/model.mjs';
+
+function git(root, ...args) {
+  return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function readerRepository(parent) {
+  const root = path.join(parent, 'reader-source');
+  mkdirSync(path.join(root, '.bitagent'), { recursive: true });
+  writeFileSync(path.join(root, 'repository-role.json'), JSON.stringify({ schema: 'bitspark.repository-role/v1', role: 'reader-source', serves: [], uses: [] }));
+  writeFileSync(path.join(root, '.bitagent', 'targets.json'), JSON.stringify({ form: 'bitspark.repository-targets/v1', sources: [], targets: { test: { purpose: 'test', commands: { any: ['node', '--version'] } } } }));
+  writeFileSync(path.join(root, 'questions.txt'), 'Which facts are in this bundle?\n');
+  git(root, 'init');
+  git(root, 'config', 'user.email', 'reader@example.invalid');
+  git(root, 'config', 'user.name', 'reader fixture');
+  git(root, 'add', '.');
+  git(root, 'commit', '-m', 'reader fixture');
+  return { root, commit: git(root, 'rev-parse', 'HEAD') };
+}
+
+function readerRequest(repository, archivePath) {
+  const lock = createLock({
+    compositionId: 'reader-page-composition',
+    family: 'reader-page',
+    product: 'reader-page-product',
+    picks: [{
+      id: 'source',
+      role: 'source',
+      kind: 'interface',
+      version: '1.0.0',
+      exclusive: true,
+      source: { type: 'git', repository: 'example.invalid/reader-source', url: 'https://example.invalid/reader-source.git', commit: repository.commit },
+    }],
+  });
+  return createBundleRequest({
+    lock,
+    expectedLockDigest: digestLock(lock),
+    output: { archivePath, format: 'zip', mode: 'source', includeEvidence: false, includeTestReports: false, rootDirectory: 'reader-bundle' },
+    build: { installDependencies: false, runTests: false, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 },
+    verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true },
+    execution: { network: 'off' },
+  });
+}
+
+test('source archives include a deterministic reader page generated from the manifest', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-reader-page-'));
+  try {
+    const repository = readerRepository(directory);
+    const request = readerRequest(repository, 'bundle.zip');
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'source', root: repository.root }] };
+    const first = await composeBundle({ request, sources, outDirectory: path.join(directory, 'first') });
+    const firstEntries = parseZip(readFileSync(first.archivePath));
+    const reader = firstEntries.find((entry) => entry.name === 'reader-bundle/README.md');
+    assert.ok(reader);
+    const text = reader.bytes.toString('utf8');
+    assert.match(text, /## Contents/);
+    assert.match(text, /## Components/);
+    assert.match(text, /## Run/);
+    assert.match(text, /## Machine requirements/);
+    assert.match(text, /## Verification/);
+    assert.match(text, /reader-page-composition/);
+    assert.match(text, new RegExp(repository.commit));
+    assert.match(text, /reader-bundle\/components\/source\/questions\.txt/);
+
+    const manifestEntry = firstEntries.find((entry) => entry.name === 'reader-bundle/manifest.json');
+    const manifest = JSON.parse(manifestEntry.bytes.toString('utf8'));
+    const descriptor = manifest.files.find((file) => file.path === 'reader-bundle/README.md');
+    assert.deepEqual(descriptor, {
+      path: 'reader-bundle/README.md',
+      size: reader.bytes.length,
+      sha256: first.manifest.files.find((file) => file.path === 'reader-bundle/README.md').sha256,
+      executable: false,
+      kind: 'metadata',
+      type: 'file',
+    });
+
+    const second = await composeBundle({ request, sources, outDirectory: path.join(directory, 'second') });
+    assert.deepEqual(readFileSync(first.archivePath), readFileSync(second.archivePath));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
