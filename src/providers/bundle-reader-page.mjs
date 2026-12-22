@@ -24,6 +24,7 @@ export function renderBundleReaderPage(manifest, { rootDirectory = undefined } =
   output.push(line(`- Composition: ${manifest.compositionId}`));
   output.push(line(`- Family: ${manifest.family}`));
   output.push(line(`- Product: ${manifest.product}`));
+  if (manifest.title) output.push(line(`- Title: ${manifest.title}`));
   output.push(line(`- Mode: ${manifest.mode}`));
   output.push(line(`- Lock digest: ${manifest.lockDigest}`));
   if (rootDirectory) output.push(line(`- Archive root: ${rootDirectory}/`));

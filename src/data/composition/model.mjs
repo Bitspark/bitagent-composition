@@ -79,8 +79,8 @@ function validatePolicy(value, path) {
 }
 
 function validateLockInternal(value, checkEmbeddedDigest) {
-  const lock = record(value, 'lock'); unknown(lock, new Set(['form', 'compositionId', 'family', 'product', 'profile', 'picks', 'inputs', 'policy', 'digest']), 'lock');
-  if (lock.form !== lockForm) fail('schema_invalid', `must be ${lockForm}`, 'lock.form'); text(lock.compositionId, 'lock.compositionId'); text(lock.family, 'lock.family'); text(lock.product, 'lock.product'); if (hasOwn(lock, 'profile')) text(lock.profile, 'lock.profile');
+  const lock = record(value, 'lock'); unknown(lock, new Set(['form', 'compositionId', 'family', 'product', 'title', 'profile', 'picks', 'inputs', 'policy', 'digest']), 'lock');
+  if (lock.form !== lockForm) fail('schema_invalid', `must be ${lockForm}`, 'lock.form'); text(lock.compositionId, 'lock.compositionId'); text(lock.family, 'lock.family'); text(lock.product, 'lock.product'); if (hasOwn(lock, 'title')) text(lock.title, 'lock.title'); if (hasOwn(lock, 'profile')) text(lock.profile, 'lock.profile');
   const picks = array(lock.picks, 'lock.picks'); if (picks.length === 0) fail('schema_invalid', 'must contain at least one pick', 'lock.picks');
   const ids = new Set(); const roles = new Map();
   const normalizedPicks = picks.map((value, index) => {
@@ -187,9 +187,10 @@ export function planComposition(lock) {
 
 export function validateBundleManifest(value) {
   const manifest = record(value, 'manifest');
-  unknown(manifest, new Set(['form', 'bundleId', 'compositionId', 'family', 'product', 'lockDigest', 'tool', 'mode', 'components', 'files', 'entrypoints', 'commands', 'requirements', 'reproducibility']), 'manifest');
+  unknown(manifest, new Set(['form', 'bundleId', 'compositionId', 'family', 'product', 'title', 'lockDigest', 'tool', 'mode', 'components', 'files', 'entrypoints', 'commands', 'requirements', 'reproducibility']), 'manifest');
   if (manifest.form !== bundleManifestForm) fail('schema_invalid', `must be ${bundleManifestForm}`, 'manifest.form');
   for (const key of ['bundleId', 'compositionId', 'family', 'product']) text(manifest[key], `manifest.${key}`);
+  if (hasOwn(manifest, 'title')) text(manifest.title, 'manifest.title');
   digest(manifest.lockDigest, 'manifest.lockDigest'); validateTool(manifest.tool, 'manifest.tool');
   if (!MODES.has(manifest.mode)) fail('schema_invalid', 'unknown bundle mode', 'manifest.mode');
   const components = array(manifest.components, 'manifest.components'); const componentIds = new Set();

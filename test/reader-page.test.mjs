@@ -30,6 +30,7 @@ function readerRequest(repository, archivePath) {
     compositionId: 'reader-page-composition',
     family: 'reader-page',
     product: 'reader-page-product',
+    title: 'Reader page fixture',
     picks: [{
       id: 'source',
       role: 'source',
@@ -73,11 +74,13 @@ test('source archives include a deterministic reader page generated from the man
     assert.match(text, /verify --archive <archive> --into <folder>/);
     assert.match(text, /verify --tree <folder>/);
     assert.match(text, /reader-page-composition/);
+  assert.match(text, /Title: Reader page fixture/);
     assert.match(text, new RegExp(repository.commit));
     assert.match(text, /reader-bundle\/components\/source\/questions\.txt/);
 
     const manifestEntry = firstEntries.find((entry) => entry.name === 'reader-bundle/manifest.json');
     const manifest = JSON.parse(manifestEntry.bytes.toString('utf8'));
+  assert.equal(manifest.title, 'Reader page fixture');
     const descriptor = manifest.files.find((file) => file.path === 'reader-bundle/README.md');
     assert.deepEqual(descriptor, {
       path: 'reader-bundle/README.md',
