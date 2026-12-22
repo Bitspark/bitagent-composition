@@ -40,6 +40,22 @@ function validateByForm(value) {
     case 'bitspark.machine-facts/v1': return validateMachineFacts(value);
     case 'bitspark.machine-fact-values/v1': return validateMachineFactValues(value);
     case 'bitspark.bundle-kind-contract/1': return validateDataPackContract(value);
+    case 'bitspark.bundle-manifest/2':
+      if (!Array.isArray(value.kinds) || !Array.isArray(value.files) || !/^sha256:[0-9a-f]{64}$/.test(value.root) || !/^sha256:[0-9a-f]{64}$/.test(value.lockDigest)) throw new Error('invalid bundle manifest v2 fixture');
+      return value;
+    case 'bitspark.bundle-archive/2':
+      if (value.format !== 'zip' || !Array.isArray(value.files) || value.entryPolicy?.payloadPrefix !== 'bundle/' || !Array.isArray(value.entryPolicy?.outsideManifest)) throw new Error('invalid bundle archive v2 fixture');
+      return value;
+    case 'bitspark.bundle-declaration/2':
+    case 'bitspark.bundle-materialized/2':
+      if (typeof value.kind !== 'string' || !Array.isArray(value.facts) || value.slots === null || typeof value.slots !== 'object' || Array.isArray(value.slots)) throw new Error('invalid recursive v2 pack fixture');
+      return value;
+    case 'bitspark.bundle-kind-registration/2':
+      if (typeof value.name !== 'string' || typeof value.version !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(value.digest)) throw new Error('invalid v2 kind registration fixture');
+      return value;
+    case 'bitspark.bundle-lock/2':
+      if (!/^sha256:[0-9a-f]{64}$/.test(value.root) || !Array.isArray(value.kinds) || !/^sha256:[0-9a-f]{64}$/.test(value.digest)) throw new Error('invalid v2 lock fixture');
+      return value;
     default: throw new Error(`no reader for ${value.form ?? value.schema}`);
   }
 }
