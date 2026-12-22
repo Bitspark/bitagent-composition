@@ -26,11 +26,11 @@ origins. Files produced by a target receive step origins. Component packs carry
 an `id` fact, so they satisfy the registered repository bundle contract.
 
 Each executed target step also records provider-neutral evidence in the
-manifest. A target with declared secret requirements records `credential:
-used` and its declared `reach` addresses when all reaches are present. An
-explicit empty secret list records `not-used` with a known empty address list.
-When the provider cannot infer credential use or reached addresses, it writes
-the explicit `unknown` state and never copies secret values into the manifest.
+manifest. This provider has no command tracing or network observation surface,
+so it records the explicit `unknown` state for credential use and reached
+addresses, regardless of the target's declared secret requirements. Declarations
+are inputs to planning and do not become claims about runtime behavior. Secret
+values are never copied into the manifest.
 
 The implementation does not import or call the version-one repository
 composer or verifier. A consumer can replace this provider or bind a different

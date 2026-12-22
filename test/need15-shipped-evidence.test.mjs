@@ -9,7 +9,7 @@ import { repositoryLockKind, repositoryPickKind, repositoryProviderBundleKind } 
 
 const git = (root, args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 
-test('shipped repository steps record declared credential and address evidence without secrets', async () => {
+test('shipped repository steps keep credential and address evidence unknown without observation', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-need15-'));
   const source = path.join(root, 'source');
   const output = path.join(root, 'output');
@@ -48,8 +48,8 @@ test('shipped repository steps record declared credential and address evidence w
     });
     const manifest = result.slots.manifest[0].facts.find(([name]) => name === 'json')[1];
     assert.deepEqual(manifest.steps.map((step) => [step.name, step.evidence]), [
-      ['component/build/build', { credential: 'used', addresses: { status: 'known', values: ['npm.pkg.github.com:443'] } }],
-      ['component/test/test', { credential: 'not-used', addresses: { status: 'known', values: [] } }],
+      ['component/build/build', { credential: 'unknown', addresses: { status: 'unknown', values: [] } }],
+      ['component/test/test', { credential: 'unknown', addresses: { status: 'unknown', values: [] } }],
     ]);
     assert.equal(JSON.stringify(manifest).includes('packages'), false);
     registry.close();
