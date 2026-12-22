@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, lstatSync, readFileSync, writeFileSync, symlinkSync, chmodSync, existsSync, statSync } from 'node:fs';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { canonicalJson } from '../data/json.mjs';
 import { BundleOperationError, fail } from './archive-errors.mjs';
@@ -48,6 +49,8 @@ function crc32(bytes) {
 
 export function writeZip(entries, sourceDateEpoch = 0, options = {}) {
   const limits = archiveLimits(options);
+  const compression = options.compression ?? 'deflate';
+  if (compression !== 'deflate' && compression !== 'store') fail('archive_invalid', 'compression must be deflate or store');
   const ordered = [...entries].sort((left, right) => compareUtf16(left.name, right.name));
   if (ordered.length > limits.maxEntries) fail('archive_invalid', `archive has ${ordered.length} entries, exceeding ${limits.maxEntries}`);
   const names = new Set();
@@ -68,13 +71,15 @@ export function writeZip(entries, sourceDateEpoch = 0, options = {}) {
     if (type !== 'file' && type !== 'symlink') fail('archive_invalid', `archive entry ${entry.name} has an unknown type`);
     if (type === 'symlink') safeSymlinkTarget(entry.linkTarget ?? data.toString('utf8'), `archive entry ${entry.name} symlink target`);
     const crc = crc32(data);
+    const compressed = compression === 'deflate' ? deflateRawSync(data, { level: 9, memLevel: 8, strategy: 0, windowBits: 15 }) : data;
+    const method = compression === 'deflate' ? 8 : 0;
     const header = Buffer.alloc(30 + name.length);
-    header.writeUInt32LE(ZIP_LOCAL, 0); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x800, 6); header.writeUInt16LE(0, 8); header.writeUInt16LE(date.time, 10); header.writeUInt16LE(date.date, 12); header.writeUInt32LE(crc, 14); header.writeUInt32LE(data.length, 18); header.writeUInt32LE(data.length, 22); header.writeUInt16LE(name.length, 26); header.writeUInt16LE(0, 28); name.copy(header, 30);
-    local.push(header, data);
+    header.writeUInt32LE(ZIP_LOCAL, 0); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x800, 6); header.writeUInt16LE(method, 8); header.writeUInt16LE(date.time, 10); header.writeUInt16LE(date.date, 12); header.writeUInt32LE(crc, 14); header.writeUInt32LE(compressed.length, 18); header.writeUInt32LE(data.length, 22); header.writeUInt16LE(name.length, 26); header.writeUInt16LE(0, 28); name.copy(header, 30);
+    local.push(header, compressed);
     const centralHeader = Buffer.alloc(46 + name.length);
-    centralHeader.writeUInt32LE(ZIP_CENTRAL, 0); centralHeader.writeUInt16LE(ZIP_UNIX_VERSION_MADE, 4); centralHeader.writeUInt16LE(20, 6); centralHeader.writeUInt16LE(0x800, 8); centralHeader.writeUInt16LE(0, 10); centralHeader.writeUInt16LE(date.time, 12); centralHeader.writeUInt16LE(date.date, 14); centralHeader.writeUInt32LE(crc, 16); centralHeader.writeUInt32LE(data.length, 20); centralHeader.writeUInt32LE(data.length, 24); centralHeader.writeUInt16LE(name.length, 28); centralHeader.writeUInt16LE(0, 30); centralHeader.writeUInt16LE(0, 32); centralHeader.writeUInt16LE(0, 34); centralHeader.writeUInt16LE(0, 36); centralHeader.writeUInt32LE(((type === 'symlink' ? 0o120777 : (entry.executable ? 0o100755 : 0o100644)) << 16) >>> 0, 38); centralHeader.writeUInt32LE(offset, 42); name.copy(centralHeader, 46);
+    centralHeader.writeUInt32LE(ZIP_CENTRAL, 0); centralHeader.writeUInt16LE(ZIP_UNIX_VERSION_MADE, 4); centralHeader.writeUInt16LE(20, 6); centralHeader.writeUInt16LE(0x800, 8); centralHeader.writeUInt16LE(method, 10); centralHeader.writeUInt16LE(date.time, 12); centralHeader.writeUInt16LE(date.date, 14); centralHeader.writeUInt32LE(crc, 16); centralHeader.writeUInt32LE(compressed.length, 20); centralHeader.writeUInt32LE(data.length, 24); centralHeader.writeUInt16LE(name.length, 28); centralHeader.writeUInt16LE(0, 30); centralHeader.writeUInt16LE(0, 32); centralHeader.writeUInt16LE(0, 34); centralHeader.writeUInt16LE(0, 36); centralHeader.writeUInt32LE(((type === 'symlink' ? 0o120777 : (entry.executable ? 0o100755 : 0o100644)) << 16) >>> 0, 38); centralHeader.writeUInt32LE(offset, 42); name.copy(centralHeader, 46);
     central.push(centralHeader);
-    offset += header.length + data.length;
+    offset += header.length + compressed.length;
     totalBytes += data.length;
     if (totalBytes > limits.maxTotalBytes || offset > ZIP32_MAX) fail('archive_invalid', 'archive exceeds ZIP32 size limits');
   }
@@ -124,7 +129,7 @@ function parseZipUnchecked(bytes, options = {}) {
     if (size > limits.maxEntryBytes || totalBytes + size > limits.maxTotalBytes) fail('archive_invalid', 'archive exceeds entry or total size limits');
     const name = bytes.subarray(cursor + 46, cursor + 46 + nameLength).toString('utf8');
     safeArchivePath(name);
-    if (flags & 1 || method !== 0 || compressedSize !== size) fail('archive_invalid', `archive entry ${name} is compressed or encrypted`);
+    if (flags & 1 || (method !== 0 && method !== 8)) fail('archive_invalid', `archive entry ${name} uses an unsupported compression method`);
     if (localOffset + 30 > centralOffset) fail('archive_invalid', `archive entry ${name} local header is outside the data region`);
     if (bytes.readUInt32LE(localOffset) !== ZIP_LOCAL) fail('archive_invalid', `archive entry ${name} has no local header`);
     const localVersion = bytes.readUInt16LE(localOffset + 4);
@@ -146,15 +151,18 @@ function parseZipUnchecked(bytes, options = {}) {
     if (unixType !== 0x8000 && unixType !== 0xA000) fail('archive_invalid', `archive entry ${name} has an unsupported Unix file mode`);
     const type = unixType === 0xA000 ? 'symlink' : 'file';
     const versionMadeIsSupported = centralVersionMade === ZIP_UNIX_VERSION_MADE || centralVersionMade === ZIP_LEGACY_VERSION_MADE;
-    if (localVersion !== 20 || !versionMadeIsSupported || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || method !== 0 || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0 || diskNumberStart !== 0 || internalAttributes !== 0 || (externalAttributes & 0xFFFF) !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
+    if (localVersion !== 20 || !versionMadeIsSupported || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || (method !== 0 && method !== 8) || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0 || diskNumberStart !== 0 || internalAttributes !== 0 || (externalAttributes & 0xFFFF) !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
-    const dataEnd = dataOffset + size;
+    const dataEnd = dataOffset + compressedSize;
     if (dataEnd > centralOffset || dataEnd > bytes.length) fail('archive_invalid', `archive entry ${name} data exceeds the data region`);
     for (const [rangeStart, rangeEnd] of localRanges) if (localOffset < rangeEnd && dataEnd > rangeStart) fail('archive_invalid', `archive entry ${name} overlaps another local record`);
     localRanges.push([localOffset, dataEnd]);
-    const data = bytes.subarray(dataOffset, dataOffset + size);
-    if (data.length !== size || crc32(data) !== crc) fail('archive_invalid', `archive entry ${name} failed its CRC`);
-    const entryBytes = Buffer.from(data);
+    const compressedData = bytes.subarray(dataOffset, dataOffset + compressedSize);
+    if (compressedData.length !== compressedSize) fail('archive_invalid', `archive entry ${name} data exceeds the data region`);
+    let entryBytes;
+    try { entryBytes = method === 8 ? inflateRawSync(compressedData) : Buffer.from(compressedData); }
+    catch (error) { fail('archive_invalid', `archive entry ${name} could not be decompressed`, { cause: error }); }
+    if (entryBytes.length !== size || crc32(entryBytes) !== crc) fail('archive_invalid', `archive entry ${name} failed its CRC`);
     if (type === 'symlink') safeSymlinkTarget(entryBytes.toString('utf8'), `archive entry ${name} symlink target`);
     entries.push({ name, bytes: entryBytes, type, linkTarget: type === 'symlink' ? entryBytes.toString('utf8') : undefined, executable: type === 'file' && (unixMode & 0o111) !== 0 });
     totalBytes += size;
