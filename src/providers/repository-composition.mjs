@@ -51,6 +51,7 @@ const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 const GIT_BLOB_MAX_BUFFER = 256 * 1024 * 1024;
 const MAX_SOURCE_FILES = 0xFFFF;
 const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
+const TREE_CHECKER_BYTES = readFileSync(new URL('./repository/verify-tree-standalone.mjs', import.meta.url));
 
 
 const fail = (code, message, details = undefined) => {
@@ -666,9 +667,11 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const lockEntry = { name: lockName, bytes: lockBytes, executable: false, kind: 'metadata' };
     const platformName = `${rootDirectory}/runtime-platform.json`;
     const platformEntry = request.output.mode === 'source' ? undefined : { name: platformName, bytes: bytesOf(buildFacts), executable: false, kind: 'metadata' };
+    const checkerEntry = { name: `${rootDirectory}/verify-tree.mjs`, bytes: TREE_CHECKER_BYTES, executable: false, kind: 'metadata' };
     const manifestFiles = [
       { path: lockName, size: lockBytes.length, sha256: digestBytes(lockBytes), executable: lockEntry.executable, kind: 'metadata', type: 'file' },
       ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), executable: platformEntry.executable, kind: 'metadata', type: 'file' }] : []),
+      { path: checkerEntry.name, size: checkerEntry.bytes.length, sha256: digestBytes(checkerEntry.bytes), executable: checkerEntry.executable, kind: 'metadata', type: 'file' },
       ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), executable: file.executable === true, component: file.component, kind: file.kind, type: file.type ?? 'file', ...(file.type === 'symlink' ? { target: file.linkTarget } : {}) })),
     ].sort((left, right) => compareUtf16(left.path, right.path));
     const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
@@ -686,8 +689,8 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands: commands.sort((left, right) => compareUtf16(left.name, right.name)), requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
     const manifestBytes = bytesOf(manifest);
     const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
-    ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry]);
-    const zipBytes = archiveWriteZip([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0, { maxArchiveBytes: request.verification?.maxArchiveBytes });
+    ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), checkerEntry, ...allSourceFiles, manifestEntry]);
+    const zipBytes = archiveWriteZip([lockEntry, ...(platformEntry ? [platformEntry] : []), checkerEntry, ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0, { maxArchiveBytes: request.verification?.maxArchiveBytes });
     mkdirSync(path.dirname(archivePath), { recursive: true });
     temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
     extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
@@ -722,3 +725,4 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
 
 export { composeBundleDeclaration, extractBundleArchive, decomposeBundleArchive, genericBundleArchiveForm, BundleOperationError };
 export { archiveWriteZip as writeZip, archiveParseZip as parseZip };
+export { verifyMaterializedTree } from './repository/tree-verification.mjs';
