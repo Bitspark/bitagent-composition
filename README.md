@@ -179,9 +179,12 @@ archive would leave the consumer without a defined choice of files and command.
 Publish one runtime archive per operating-system and architecture pair. A
 source bundle can accompany each archive when a consumer also needs the source.
 
-`includeEvidence` and `includeTestReports` are currently refused because the
-bundle manifest has no defined archive placement or report representation for
-them. Directory outputs do not by themselves define a consumer command, so
+`includeEvidence` remains refused because the bundle manifest has no defined
+archive placement for evidence. When `includeTestReports` is enabled, each
+selected component gets a deterministic `reports/<pick-id>.json` archive entry
+with manifest kind `test-report`. It records the test status, counts, command
+steps, and base64-encoded stdout and stderr, so a consumer can inspect exactly
+what ran without rerunning the test suite. Directory outputs do not by themselves define a consumer command, so
 `manifest.entrypoints` remains the file and output-location index. A lock selects
 a consumer command explicitly with `runProfile` and a runtime output with
 `runOutput`.

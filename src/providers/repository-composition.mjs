@@ -396,6 +396,31 @@ function lifecycleStep(steps, operation) {
   };
 }
 
+function testReportForSteps(pickId, steps) {
+  const counts = {
+    total: steps.length,
+    passed: steps.filter((step) => step.status === 'passed').length,
+    failed: steps.filter((step) => step.status === 'failed').length,
+    skipped: steps.filter((step) => step.status === 'skipped').length,
+  };
+  return {
+    form: 'bitagent.composition.test-report/1',
+    pickId,
+    status: counts.failed > 0 ? 'failed' : (counts.total === 0 ? 'skipped' : 'passed'),
+    counts,
+    steps: steps.map((step, index) => ({
+      index,
+      operation: step.operation,
+      status: step.status,
+      ...(step.exitCode === undefined ? {} : { exitCode: step.exitCode }),
+      stdout: step.stdout.toString('base64'),
+      stderr: step.stderr.toString('base64'),
+      stdoutDigest: digestBytes(step.stdout),
+      stderrDigest: digestBytes(step.stderr),
+    })),
+  };
+}
+
 async function runTarget({ pickId, targets, targetName, workspace, request, facts, state, allowTestFailure, signal }) {
   throwIfAborted(signal);
   const target = targets.targets[targetName];
@@ -457,7 +482,12 @@ async function lifecycleForPick({ pick, targets, workspace, request, facts, sign
     if (testName === undefined) fail('build_target_missing', `pick ${pick.id} has no test target`, { pickId: pick.id, target: 'test' });
     testSteps.push(...await runTarget({ pickId: pick.id, targets, targetName: testName, workspace, request, facts, state, allowTestFailure: request.build?.failOnTestFailure !== true, signal }));
   }
-  return { build: lifecycleStep(buildSteps, 'build'), tests: lifecycleStep(testSteps, 'test') };
+  return { build: lifecycleStep(buildSteps, 'build'), tests: lifecycleStep(testSteps, 'test'), testReport: testReportForSteps(pick.id, testSteps) };
+}
+
+function testReportEntry(rootDirectory, pickId, report) {
+  const bytes = bytesOf(report);
+  return { name: `${rootDirectory}/reports/${pickId}.json`, bytes, executable: false, kind: 'test-report', component: pickId };
 }
 
 function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId, executablePaths = new Set()) {
@@ -659,9 +689,7 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
   try {
     const sources = validateCompositionSources(sourcesValue);
     const { roots } = validateSourceRoots(request, sources);
-    if (request.output.includeEvidence === true || request.output.includeTestReports === true) {
-      fail('not-available-yet', 'evidence and test-report archive entries are not defined by the bundle manifest contract');
-    }
+    if (request.output.includeEvidence === true) fail('not-available-yet', 'evidence archive entries are not defined by the bundle manifest contract');
     if (request.output.mode === 'source' && (request.build?.installDependencies || request.build?.runTests)) fail('not-available-yet', 'source mode does not install dependencies or run tests');
     if (request.output.mode === 'source' && request.execution?.network && request.execution.network !== 'off') fail('not-available-yet', 'source mode requires network off');
     if (request.build?.cleanCheckout === false) fail('not-available-yet', 'compose requires cleanCheckout to remain enabled');
@@ -672,6 +700,7 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const buildFacts = machineFacts();
     const pickedFiles = new Map();
     const pickedLifecycle = new Map();
+    const pickedTestReports = new Map();
     const pickedOutputEvidence = new Map();
     const pickedRoots = new Map();
     const selectedSourceDigests = new Map();
@@ -732,7 +761,10 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
         pickedRoots.set(pick.id, [`${rootDirectory}/components/${pick.id}`]);
       }
       pickedFiles.set(pick.id, files.sort((left, right) => compareUtf16(left.name, right.name)));
-      if (lifecycle) pickedLifecycle.set(pick.id, lifecycle);
+      if (lifecycle) {
+        pickedLifecycle.set(pick.id, lifecycle);
+        pickedTestReports.set(pick.id, lifecycle.testReport);
+      }
     }
     const allSourceFiles = [...pickedFiles.values()].flat().sort((left, right) => compareUtf16(left.name, right.name));
     ensureUniqueArchiveEntries(allSourceFiles, 'archive_invalid');
@@ -746,6 +778,9 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     // mode-dropping extraction without failing on its own entry.
     const checkerEntry = { name: `${rootDirectory}/verify-tree.mjs`, bytes: TREE_CHECKER_BYTES, executable: false, kind: 'metadata' };
     const manifestName = `${rootDirectory}/manifest.json`;
+    const testReportFiles = request.output.includeTestReports === true
+      ? request.lock.picks.map((pick) => testReportEntry(rootDirectory, pick.id, pickedTestReports.get(pick.id) ?? testReportForSteps(pick.id, [])))
+      : [];
     rejectInputPathOverlaps(inputFiles, [lockName, manifestName, ...(platformEntry ? [platformName] : []), ...request.lock.picks.map((pick) => `${rootDirectory}/components/${pick.id}`), ...allSourceFiles.map((file) => file.name)]);
     ensureUniqueArchiveEntries(inputFiles, 'input_path_collision');
     const manifestFiles = [
@@ -754,6 +789,7 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
       { path: checkerEntry.name, size: checkerEntry.bytes.length, sha256: digestBytes(checkerEntry.bytes), executable: checkerEntry.executable, kind: 'metadata', type: 'file' },
       ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), executable: file.executable === true, component: file.component, kind: file.kind, type: file.type ?? 'file', ...(file.type === 'symlink' ? { target: file.linkTarget } : {}) })),
       ...inputFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), executable: false, kind: 'input', type: 'file' })),
+      ...testReportFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), executable: false, component: file.component, kind: 'test-report', type: 'file' })),
     ].sort((left, right) => compareUtf16(left.path, right.path));
     const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...((pick.source.treeDigest ?? selectedSourceDigests.get(pick.id)) ? { sourceDigest: pick.source.treeDigest ?? selectedSourceDigests.get(pick.id) } : {}), ...(pick.source.subdirectory ? { subdirectory: pick.source.subdirectory } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
     const runtimeLimitations = request.output.mode === 'source'
@@ -775,8 +811,8 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const manifest = validateBundleManifest({ ...manifestBase, files: [...manifestFiles, readerDescriptor].sort((left, right) => compareUtf16(left.path, right.path)) });
     const manifestBytes = bytesOf(manifest);
     const manifestEntry = { name: manifestName, bytes: manifestBytes, executable: false, kind: 'manifest' };
-    ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), checkerEntry, ...allSourceFiles, ...inputFiles, readerEntry, manifestEntry]);
-    const zipBytes = archiveWriteZip([lockEntry, ...(platformEntry ? [platformEntry] : []), checkerEntry, ...allSourceFiles, ...inputFiles, readerEntry, manifestEntry], request.build?.sourceDateEpoch ?? 0, { maxArchiveBytes: request.verification?.maxArchiveBytes });
+    ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), checkerEntry, ...allSourceFiles, ...inputFiles, ...testReportFiles, readerEntry, manifestEntry]);
+    const zipBytes = archiveWriteZip([lockEntry, ...(platformEntry ? [platformEntry] : []), checkerEntry, ...allSourceFiles, ...inputFiles, ...testReportFiles, readerEntry, manifestEntry], request.build?.sourceDateEpoch ?? 0, { maxArchiveBytes: request.verification?.maxArchiveBytes });
     mkdirSync(path.dirname(archivePath), { recursive: true });
     temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
     extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
