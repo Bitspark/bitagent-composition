@@ -21,15 +21,21 @@ function readManifest(candidate) {
   }
 }
 
-function findManifest(root) {
-  const candidates = [];
+function manifestCandidates(root, output = []) {
   const direct = path.join(root, 'manifest.json');
-  if (existsSync(direct)) candidates.push(direct);
+  if (existsSync(direct) && existsSync(path.join(root, 'lock.json'))) {
+    output.push(direct);
+    return output;
+  }
   for (const entry of readdirSync(root, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-    const nested = path.join(root, entry.name, 'manifest.json');
-    if (existsSync(nested)) candidates.push(nested);
+    manifestCandidates(path.join(root, entry.name), output);
   }
+  return output;
+}
+
+function findManifest(root) {
+  const candidates = manifestCandidates(root);
   const valid = candidates.map((candidate) => ({ candidate, manifest: readManifest(candidate) })).filter((item) => item.manifest !== undefined);
   if (valid.length !== 1) treeFailure('tree_invalid', valid.length === 0 ? 'tree has no composition manifest.json' : 'tree has more than one composition manifest.json', { tree: root, candidates });
   return valid[0];
@@ -40,7 +46,10 @@ function inferArchivePrefix(manifest, manifestRelative) {
   if (fromManifest !== '.') return fromManifest;
   const roots = manifest.components.flatMap((component) => component.outputRoots ?? []);
   const first = roots.find((value) => typeof value === 'string' && value.length > 0);
-  if (first) return first.split('/')[0];
+  if (first) {
+    const marker = first.indexOf('/components/');
+    return marker >= 0 ? first.slice(0, marker) : first.split('/')[0];
+  }
   const firstFile = manifest.files.find((file) => file.path.includes('/'));
   return firstFile ? firstFile.path.split('/')[0] : '';
 }
@@ -67,11 +76,6 @@ function walkFiles(root, prefix, output = new Map(), relative = '') {
     }
   }
   return output;
-}
-
-function expectedRoot(manifest, prefix) {
-  const manifestPath = prefix ? `${prefix}/manifest.json` : 'manifest.json';
-  return manifestPath;
 }
 
 function compareTree(manifest, actual, manifestPath) {
@@ -108,9 +112,9 @@ export function verifyMaterializedTree({ treePath } = {}) {
   const { candidate, manifest } = findManifest(root);
   const manifestRelative = slash(path.relative(root, candidate));
   const prefix = inferArchivePrefix(manifest, manifestRelative);
-  const actualRoot = path.dirname(candidate);
-  const actual = walkFiles(actualRoot, prefix);
-  const manifestPath = expectedRoot(manifest, prefix);
+  const directBundleRoot = manifestRelative === 'manifest.json';
+  const actual = walkFiles(root, directBundleRoot ? prefix : '');
+  const manifestPath = directBundleRoot ? (prefix ? `${prefix}/manifest.json` : 'manifest.json') : manifestRelative;
   const differences = compareTree(manifest, actual, manifestPath);
   if (differences.length > 0) {
     const summary = differences.map((difference) => `${difference.kind} ${difference.path}`).join(', ');

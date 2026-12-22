@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { composeBundle, composeBundleDeclaration, verifyArchiveFile, parseZip, writeZip } from '../src/providers/repository-composition.mjs';
+import { digestBytes } from '../src/providers/archive-composition.mjs';
 import { BundleRegistry } from '../src/providers/bundle-registry.mjs';
 import { createBundleRequest, createLock, digestLock, validateBundleResult } from '../src/data/model.mjs';
 
@@ -124,6 +125,35 @@ test('source subdirectory picks include only committed files below the folder wi
       (error) => error?.code === 'source_invalid' && /subdirectory has no tracked files/i.test(error.message),
     );
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('compose materializes verified lock inputs as top-level input files', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-inputs-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    const inputPath = path.join(directory, 'request.json');
+    const inputBytes = Buffer.from('{"question":"hello"}\n', 'utf8');
+    writeFileSync(inputPath, inputBytes);
+    const baseRequest = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
+    const lock = createLock({ ...baseRequest.lock, inputs: [{ name: 'request.json', digest: digestBytes(inputBytes), mediaType: 'application/json' }] });
+    const request = createBundleRequest({ ...baseRequest, lock, expectedLockDigest: digestLock(lock) });
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }], inputs: [{ name: 'request.json', root: inputPath }] };
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const archiveEntries = new Map(parseZip(readFileSync(composed.archivePath)).map((entry) => [entry.name, entry]));
+    const entry = archiveEntries.get('fixture-compose/request.json');
+    assert.ok(entry);
+    assert.deepEqual(entry.bytes, inputBytes);
+    assert.equal(composed.manifest.files.find((file) => file.path === 'fixture-compose/request.json').kind, 'input');
+    assert.equal(composed.manifest.files.find((file) => file.path === 'fixture-compose/request.json').component, undefined);
+    await assert.rejects(() => composeBundle({ request, sources: { ...sources, inputs: [] }, outDirectory: path.join(directory, 'missing') }), /omit lock input/i);
+    await assert.rejects(() => composeBundle({ request, sources: { ...sources, inputs: [{ name: 'request.json', root: interfaceRepo.root + '/src.txt' }] }, outDirectory: path.join(directory, 'mismatch') }), /digest differs/i);
+    const collisionLock = createLock({ ...baseRequest.lock, inputs: [{ name: 'components/interface/src.txt', digest: digestBytes(inputBytes), mediaType: 'text/plain' }] });
+    const collisionRequest = createBundleRequest({ ...baseRequest, lock: collisionLock, expectedLockDigest: digestLock(collisionLock) });
+    await assert.rejects(() => composeBundle({ request: collisionRequest, sources: { ...sources, lockDigest: digestLock(collisionLock), inputs: [{ name: 'components/interface/src.txt', root: inputPath }] }, outDirectory: path.join(directory, 'collision') }), /overlaps/i);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('declaration compose materializes through a registry and writes a deterministic generic archive', async () => {

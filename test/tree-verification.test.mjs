@@ -14,9 +14,9 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(root, '..', 'bin', 'bitagent-bundle.mjs');
 const standalone = path.join(root, '..', 'src', 'providers', 'repository', 'verify-tree-standalone.mjs');
 
-function makeTree(parent) {
+function makeTree(parent, rootDirectory = 'fixture-bundle') {
   const tree = path.join(parent, 'unpacked');
-  const bundle = path.join(tree, 'fixture-bundle');
+  const bundle = path.join(tree, ...rootDirectory.split('/'));
   mkdirSync(bundle, { recursive: true });
   const data = Buffer.from('hello\n');
   writeFileSync(path.join(bundle, 'data.txt'), data);
@@ -28,10 +28,10 @@ function makeTree(parent) {
     lockDigest: `sha256:${'0'.repeat(64)}`,
     tool: { repository: 'fixture/tool', commit: 'a'.repeat(40), version: '0.1.0' },
     mode: 'source',
-    components: [{ pickId: 'fixture', role: 'fixture', kind: 'interface', outputRoots: ['fixture-bundle'] }],
+    components: [{ pickId: 'fixture', role: 'fixture', kind: 'interface', outputRoots: [rootDirectory] }],
     files: [
-      { path: 'fixture-bundle/data.txt', size: data.length, sha256: digest(data), executable: false, kind: 'source', type: 'file' },
-      { path: 'fixture-bundle/verify-tree.mjs', size: checker.length, sha256: digest(checker), executable: false, kind: 'metadata', type: 'file' },
+      { path: `${rootDirectory}/data.txt`, size: data.length, sha256: digest(data), executable: false, kind: 'source', type: 'file' },
+      { path: `${rootDirectory}/verify-tree.mjs`, size: checker.length, sha256: digest(checker), executable: false, kind: 'metadata', type: 'file' },
     ],
     entrypoints: [],
     reproducibility: { mode: 'portable-source', deterministicArchive: true, sourceDateEpoch: 0, environmentPinned: false, limitations: [] },
@@ -71,5 +71,15 @@ test('verify CLI and standalone checker report unpacked tree differences', () =>
     const standaloneRejected = spawnSync(process.execPath, [path.join(fixture.bundle, 'verify-tree.mjs')], { encoding: 'utf8' });
     assert.equal(standaloneRejected.status, 1);
     assert.equal(JSON.parse(standaloneRejected.stdout).ok, false);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('verify tree discovery supports arbitrarily nested archive roots', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-tree-nested-'));
+  try {
+    const fixture = makeTree(directory, 'reader/bundles/fixture-bundle');
+    assert.equal(verifyMaterializedTree({ treePath: fixture.tree }).ok, true);
+    const checked = spawnSync(process.execPath, [path.join(fixture.bundle, 'verify-tree.mjs')], { encoding: 'utf8' });
+    assert.equal(checked.status, 0, checked.stderr);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

@@ -93,8 +93,9 @@ function validateLockInternal(value, checkEmbeddedDigest) {
   if (hasOwn(lock, 'inputs')) {
     const names = new Set();
     normalizedInputs = array(lock.inputs, 'lock.inputs').map((value, index) => {
-      const input = record(value, `lock.inputs[${index}]`); unknown(input, new Set(['name', 'digest', 'mediaType']), `lock.inputs[${index}]`); text(input.name, `lock.inputs[${index}].name`); digest(input.digest, `lock.inputs[${index}].digest`); text(input.mediaType, `lock.inputs[${index}].mediaType`);
-      if (names.has(input.name)) fail('duplicate_entry', `duplicate input ${input.name}`, `lock.inputs[${index}].name`); names.add(input.name); return input;
+      const input = record(value, `lock.inputs[${index}]`); unknown(input, new Set(['name', 'digest', 'mediaType']), `lock.inputs[${index}]`); text(input.name, `lock.inputs[${index}].name`); safePath(input.name, `lock.inputs[${index}].name`); digest(input.digest, `lock.inputs[${index}].digest`); text(input.mediaType, `lock.inputs[${index}].mediaType`);
+      if (names.has(input.name)) fail('duplicate_entry', `duplicate input ${input.name}`, `lock.inputs[${index}].name`); names.add(input.name);
+      return input;
     });
   }
   const normalizedPolicy = hasOwn(lock, 'policy') ? validatePolicy(lock.policy, 'lock.policy') : undefined;
@@ -208,7 +209,7 @@ export function validateBundleManifest(value) {
     const item = record(value, `manifest.files[${index}]`); unknown(item, new Set(['path', 'size', 'sha256', 'executable', 'component', 'kind', 'type', 'target']), `manifest.files[${index}]`);
     safePath(item.path, `manifest.files[${index}].path`); integer(item.size, `manifest.files[${index}].size`); digest(item.sha256, `manifest.files[${index}].sha256`);
     if (typeof item.executable !== 'boolean') fail('schema_invalid', 'must be boolean', `manifest.files[${index}].executable`);
-    if (!(OUTPUT_KINDS.has(item.kind) || item.kind === 'manifest')) fail('schema_invalid', 'unknown file kind', `manifest.files[${index}].kind`);
+    if (!(OUTPUT_KINDS.has(item.kind) || item.kind === 'input' || item.kind === 'manifest')) fail('schema_invalid', 'unknown file kind', `manifest.files[${index}].kind`);
     if (hasOwn(item, 'type') && item.type !== 'file' && item.type !== 'symlink') fail('schema_invalid', 'unknown file type', `manifest.files[${index}].type`);
     if ((item.type ?? 'file') === 'symlink') {
       symlinkTarget(item.target, `manifest.files[${index}].target`);
@@ -409,13 +410,18 @@ export function targetRequirementsSatisfied(targetValue, factsValue) {
 
 export function validateCompositionSources(value) {
   const sources = record(value, 'sources');
-  unknown(sources, new Set(['form', 'lockDigest', 'sources']), 'sources');
+  unknown(sources, new Set(['form', 'lockDigest', 'sources', 'inputs']), 'sources');
   if (sources.form !== sourcesForm) fail('schema_invalid', `must be ${sourcesForm}`, 'sources.form');
   digest(sources.lockDigest, 'sources.lockDigest');
   array(sources.sources, 'sources.sources');
   if (sources.sources.length === 0) fail('schema_invalid', 'must declare at least one source', 'sources.sources');
   const seen = new Set();
   sources.sources.forEach((item, index) => { const source = record(item, `sources.sources[${index}]`); unknown(source, new Set(['pickId', 'root']), `sources.sources[${index}]`); text(source.pickId, `sources.sources[${index}].pickId`); if (seen.has(source.pickId)) fail('duplicate_entry', `duplicate source ${source.pickId}`, `sources.sources[${index}].pickId`); seen.add(source.pickId); absolutePath(source.root, `sources.sources[${index}].root`); });
+  if (hasOwn(sources, 'inputs')) {
+    array(sources.inputs, 'sources.inputs');
+    const names = new Set();
+    sources.inputs.forEach((item, index) => { const input = record(item, `sources.inputs[${index}]`); unknown(input, new Set(['name', 'root']), `sources.inputs[${index}]`); text(input.name, `sources.inputs[${index}].name`); if (names.has(input.name)) fail('duplicate_entry', `duplicate input handoff ${input.name}`, `sources.inputs[${index}].name`); names.add(input.name); absolutePath(input.root, `sources.inputs[${index}].root`); });
+  }
   return sources;
 }
 

@@ -21,9 +21,18 @@ function manifestAt(candidate) {
   } catch { return undefined; }
 }
 
+function manifestCandidates(root, output = []) {
+  const direct = path.join(root, 'manifest.json');
+  if (existsSync(direct) && existsSync(path.join(root, 'lock.json'))) {
+    output.push(direct);
+    return output;
+  }
+  for (const entry of readdirSync(root, { withFileTypes: true })) if (entry.isDirectory() && !entry.isSymbolicLink()) manifestCandidates(path.join(root, entry.name), output);
+  return output;
+}
+
 function findManifest(root) {
-  const candidates = [path.join(root, 'manifest.json')];
-  for (const entry of readdirSync(root, { withFileTypes: true })) if (entry.isDirectory() && !entry.isSymbolicLink()) candidates.push(path.join(root, entry.name, 'manifest.json'));
+  const candidates = manifestCandidates(root);
   const matches = candidates.map((candidate) => ({ candidate, manifest: manifestAt(candidate) })).filter((item) => item.manifest !== undefined);
   if (matches.length !== 1) throw new Error(matches.length === 0 ? 'tree has no composition manifest.json' : 'tree has more than one composition manifest.json');
   return matches[0];
@@ -33,7 +42,10 @@ function prefixFor(manifest, relativeManifest) {
   const fromManifest = path.posix.dirname(relativeManifest);
   if (fromManifest !== '.') return fromManifest;
   const firstRoot = (manifest.components ?? []).flatMap((component) => component.outputRoots ?? []).find((value) => typeof value === 'string' && value.length > 0);
-  if (firstRoot) return firstRoot.split('/')[0];
+  if (firstRoot) {
+    const marker = firstRoot.indexOf('/components/');
+    return marker >= 0 ? firstRoot.slice(0, marker) : firstRoot.split('/')[0];
+  }
   const firstFile = manifest.files.find((file) => file.path.includes('/'));
   return firstFile ? firstFile.path.split('/')[0] : '';
 }
@@ -65,8 +77,9 @@ try {
   const { candidate, manifest } = findManifest(root);
   const relativeManifest = slash(path.relative(root, candidate));
   const prefix = prefixFor(manifest, relativeManifest);
-  const actual = walk(path.dirname(candidate), prefix);
-  const manifestPath = prefix ? `${prefix}/manifest.json` : 'manifest.json';
+  const directBundleRoot = relativeManifest === 'manifest.json';
+  const actual = walk(root, directBundleRoot ? prefix : '');
+  const manifestPath = directBundleRoot ? (prefix ? `${prefix}/manifest.json` : 'manifest.json') : relativeManifest;
   const declared = new Map(manifest.files.map((file) => [file.path, file]));
   const differences = [];
   for (const file of manifest.files) {
