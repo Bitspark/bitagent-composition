@@ -33,6 +33,7 @@ function runtimeRepository(parent) {
       install: { purpose: 'build', commands: { any: ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'] }, requires: { needs: [{ program: 'npm' }] } },
       build: { purpose: 'build', commands: { any: ['node', 'build.mjs'] }, requires: { needs: [{ program: 'node' }] } },
       test: { purpose: 'test', commands: { any: ['npm', 'test'] }, requires: { needs: [{ program: 'npm' }] } },
+      run: { purpose: 'run', commands: { any: ['node', 'launch.mjs'] }, requires: { needs: [{ program: 'node' }, { program: 'postgres' }] } },
     },
   }, null, 2));
   writeFileSync(path.join(root, 'package.json'), JSON.stringify({ type: 'module', private: true, scripts: { test: 'node test.mjs' }, dependencies: { 'fixture-dependency': 'file:vendor/fixture-dependency' } }, null, 2));
@@ -66,7 +67,7 @@ function replacePickSource(request, pickId, source) {
 
 function runtimeRequest(runtimeRepo, archivePath, mode = 'runtime') {
   const lock = createLock({ compositionId: 'fixture-runtime', family: 'fixture', product: 'fixture', picks: [
-    { id: 'runtime', role: 'contract-one-implementation', kind: 'implementation', exclusive: true, source: { type: 'git', repository: 'fixture/runtime', url: 'https://example.invalid/runtime.git', commit: runtimeRepo.commit }, buildProfile: 'build', outputs: [{ name: 'package', path: '.', required: true, kind: 'runtime' }] },
+    { id: 'runtime', role: 'contract-one-implementation', kind: 'implementation', exclusive: true, source: { type: 'git', repository: 'fixture/runtime', url: 'https://example.invalid/runtime.git', commit: runtimeRepo.commit }, buildProfile: 'build', runProfile: 'run', runOutput: 'package', outputs: [{ name: 'package', path: '.', required: true, kind: 'runtime' }] },
   ], policy: { network: 'off' } });
   return createBundleRequest({ lock, expectedLockDigest: digestLock(lock), output: { archivePath, format: 'zip', mode, includeEvidence: false, includeTestReports: false, rootDirectory: 'fixture-runtime' }, build: { installDependencies: true, runTests: true, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 }, verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true }, execution: { network: 'off' } });
 }
@@ -160,13 +161,15 @@ test('compose builds a self-contained offline runtime and preserves executable m
     assert.equal(composed.result.components[0].tests.status, 'passed');
     assert.equal(composed.manifest.mode, 'runtime');
     assert.ok(composed.manifest.files.some((file) => file.path.endsWith('/runtime-platform.json')));
-    assert.ok(composed.manifest.reproducibility.limitations.includes('consumer commands are not declared for directory outputs'));
-    assert.ok(composed.manifest.reproducibility.limitations.includes('external runtime program needs are not represented in the manifest'));
+    assert.deepEqual(composed.manifest.commands[0].argv, ['node', 'launch.mjs']);
+    assert.equal(composed.manifest.commands[0].cwd, 'fixture-runtime/components/runtime');
+    assert.deepEqual(composed.manifest.requirements.needs, [{ program: 'node' }, { program: 'postgres' }]);
     assert.ok(composed.manifest.reproducibility.limitations.includes('tests run in the isolated build workspace; archive reopening does not rerun them'));
     assert.equal(parseZip(readFileSync(composed.archivePath)).find((entry) => entry.name.endsWith('/components/runtime/launch.mjs')).executable, true);
     const unpacked = path.join(directory, 'unpacked');
     const verified = verifyArchiveFile({ archivePath: composed.archivePath, into: unpacked, expectedBundleDigest: composed.result.archive.sha256 });
     assert.equal(verified.manifest.entrypoints.length, 0);
+    assert.deepEqual(verified.proof.commands[0].argv, ['node', 'launch.mjs']);
     const packageRoot = path.join(unpacked, 'fixture-runtime', 'components', 'runtime');
     const npmRunFile = process.platform === 'win32' ? process.execPath : 'npm';
     const npmRunArgs = process.platform === 'win32' ? [path.join(process.env.APPDATA ?? '', 'npm', 'node_modules', 'npm', 'bin', 'npm-cli.js'), 'test', '--', '--offline'] : ['test', '--', '--offline'];

@@ -121,7 +121,8 @@ Git pick.
   "targets": {
     "install": { "purpose": "build", "commands": { "any": ["npm", "ci"] } },
     "build": { "purpose": "build", "commands": { "any": ["npm", "run", "build"] } },
-    "test": { "purpose": "test", "commands": { "any": ["npm", "test"] } }
+    "test": { "purpose": "test", "commands": { "any": ["npm", "test"] } },
+    "run": { "purpose": "run", "commands": { "any": ["node", "launch.mjs"] }, "requires": { "needs": [{ "program": "node" }] } }
   },
   "sources": []
 }
@@ -139,17 +140,33 @@ beside the selected source files. ZIP external attributes preserve executable
 bits, and safe symbolic links whose targets stay inside the selected output are
 preserved as symbolic links. Links with unresolved or outside targets are
 refused. The archive contains `runtime-platform.json` with the build machine
-facts. The composer can request npm's offline mode, but it does not provide an
-operating system network sandbox and cannot enforce network policy for a later
-consumer process. The manifest records that limitation. Consumers that require
-network isolation must enforce it at their execution boundary.
+facts. The lock and request network policies apply only to composition and build
+commands. Offline settings such as npm's offline mode are advisory. The archive
+does not provide an operating-system network sandbox and cannot enforce network
+policy for a later consumer process. Consumers that require network isolation
+must enforce it at their execution boundary.
 
 `includeEvidence` and `includeTestReports` are currently refused because the
 bundle manifest has no defined archive placement or report representation for
 them. Directory outputs do not by themselves define a consumer command, so
-`manifest.entrypoints` remains empty for those outputs. External program needs
-declared by repository targets are checked while composing, but are not yet
-carried as consumer requirements in the runtime manifest.
+`manifest.entrypoints` remains the file and output-location index. A lock selects
+a consumer command explicitly with `runProfile` and a runtime output with
+`runOutput`.
+
+```json
+{
+  "runProfile": "run",
+  "runOutput": "package",
+  "outputs": [{ "name": "package", "path": ".", "kind": "runtime" }]
+}
+```
+
+The manifest's `commands` array contains the platform-resolved argv and
+archive-relative working directory for each selected run target.
+`manifest.requirements` carries its declared machine and external needs.
+Lifecycle targets such as install, build, and test are not inferred as consumer
+commands. A runtime with no selected `runProfile` records that limitation
+explicitly.
 
 ## Recursive bundle declarations
 

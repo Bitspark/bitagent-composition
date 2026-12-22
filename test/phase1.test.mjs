@@ -54,6 +54,12 @@ test('runtime picks are accepted as a distinct non-interface kind', () => {
   assert.doesNotThrow(() => validateLock(lock));
 });
 
+test('consumer output selection requires an explicit run profile', () => {
+  const lock = validLock();
+  lock.picks[0].runOutput = 'package';
+  assert.throws(() => validateLock(lock), /runOutput requires runProfile/);
+});
+
 test('repository roles accept domain-owned lower-kebab names', () => {
   const role = validateRepositoryRole({ schema: 'bitspark.repository-role/v1', role: 'contract-one-interface', serves: ['triple-store-one'], uses: [] });
   assert.equal(role.role, 'contract-one-interface');

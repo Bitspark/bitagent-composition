@@ -449,21 +449,31 @@ function runtimeFilesForPick(workspace, pick, rootDirectory, mode, executablePat
   const selections = (pick.outputs ?? []).filter((output) => output.kind === undefined || output.kind === 'runtime');
   if (selections.length === 0) {
     if (EXECUTABLE_PICK_KINDS.has(pick.kind)) fail('runtime_output_missing', `runtime pick ${pick.id} declares no runtime output`, { pickId: pick.id });
-    return { files: [], evidence: [], entrypoints: [], roots: [] };
+    return { files: [], evidence: [], entrypoints: [], roots: [], outputRoots: new Map() };
   }
   const componentRoot = `${asArchivePath(rootDirectory)}/components/${pick.id}`;
   const archiveRoot = mode === 'runtime' ? componentRoot : `${componentRoot}/runtime`;
   const files = [];
   const evidence = [];
   const entrypoints = [];
+  const outputRoots = new Map();
   for (const output of selections) {
+    const relativeOutput = asArchivePath(output.path);
+    outputRoots.set(output.name, relativeOutput === '.' || relativeOutput === '' ? archiveRoot : `${archiveRoot}/${relativeOutput}`);
     const collected = collectOutputFiles(workspace, output.path, output, archiveRoot, pick.id, executablePaths);
     files.push(...collected.files);
     evidence.push(...collected.evidence);
     entrypoints.push(...collected.entrypoints);
   }
   ensureUniqueArchiveEntries(files, 'runtime_output_collision');
-  return { files: files.sort((left, right) => compareUtf16(left.name, right.name)), evidence, entrypoints, roots: [archiveRoot] };
+  return { files: files.sort((left, right) => compareUtf16(left.name, right.name)), evidence, entrypoints, roots: [archiveRoot], outputRoots };
+}
+
+function commandRequirements(target) {
+  return {
+    facts: [...(target.requires?.facts ?? [])],
+    needs: [...(target.requires?.needs ?? [])],
+  };
 }
 
 function buildWorkspaceParent(request) {
@@ -520,7 +530,7 @@ export function verifyArchiveFile({ archivePath, into, expectedBundleDigest, exp
   const destination = path.resolve(into);
   if (existsSync(destination) && (!statSync(destination).isDirectory() || readdirSync(destination).length !== 0)) fail('archive_invalid', `extraction folder is not empty: ${destination}`);
   archiveExtractEntries(entries, destination);
-  const proof = validateVerifiedBundle({ form: verifiedBundleForm, bundleId: checked.manifest.bundleId, bundleDigest: digestBytes(bytes), lockDigest: checked.lockDigest, manifestDigest: checked.manifestDigest, entrypoints: checked.manifest.entrypoints });
+  const proof = validateVerifiedBundle({ form: verifiedBundleForm, bundleId: checked.manifest.bundleId, bundleDigest: digestBytes(bytes), lockDigest: checked.lockDigest, manifestDigest: checked.manifestDigest, entrypoints: checked.manifest.entrypoints, ...(checked.manifest.commands === undefined ? {} : { commands: checked.manifest.commands }), ...(checked.manifest.requirements === undefined ? {} : { requirements: checked.manifest.requirements }) });
   return { proof, manifest: checked.manifest, lock: checked.lock, archivePath: archive, into: destination, bytes: bytes.length };
 }
 
@@ -594,6 +604,9 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const pickedOutputEvidence = new Map();
     const pickedRoots = new Map();
     const entrypoints = [];
+    const commands = [];
+    const requirementFacts = [];
+    const requirementNeeds = [];
     for (const pick of request.lock.picks) {
       const root = roots.get(pick.id);
       if (pick.source.subdirectory !== undefined) fail('not-available-yet', `Git subdirectory picks are not materialized yet: ${pick.id}`);
@@ -601,12 +614,13 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
       if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
       if (request.build?.cleanCheckout !== false && hasDirtyWorktree(root)) fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
       const declarations = validateDeclarations(root, pick);
+      if (pick.runProfile !== undefined && request.output.mode === 'source') fail('not-available-yet', `runProfile requires a runtime output: ${pick.id}`);
       const sourceFiles = collectTrackedFiles(root, pick.id, request.output.rootDirectory, `${rootDirectory}/components/${pick.id}/source`);
       if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(sourceFiles) !== pick.source.treeDigest) fail('source_tree_mismatch', `pick ${pick.id} tree digest differs from the lock`);
       const files = request.output.mode === 'source' ? collectTrackedFiles(root, pick.id, request.output.rootDirectory) : [];
       const hasRuntimeSelection = (pick.outputs ?? []).some((output) => output.kind === undefined || output.kind === 'runtime');
       const runtimeMaterializationNeeded = request.output.mode !== 'source' && (EXECUTABLE_PICK_KINDS.has(pick.kind) || hasRuntimeSelection);
-      const lifecycleNeeded = request.output.mode !== 'source' && (runtimeMaterializationNeeded || pick.buildProfile !== undefined || ((request.build?.installDependencies === true || request.build?.runTests === true) && EXECUTABLE_PICK_KINDS.has(pick.kind)));
+      const lifecycleNeeded = request.output.mode !== 'source' && (runtimeMaterializationNeeded || pick.buildProfile !== undefined || pick.runProfile !== undefined || ((request.build?.installDependencies === true || request.build?.runTests === true) && EXECUTABLE_PICK_KINDS.has(pick.kind)));
       let lifecycle;
       if (lifecycleNeeded) {
         const workspace = prepareBuildWorkspace(root, pick, request);
@@ -618,6 +632,20 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
         pickedOutputEvidence.set(pick.id, runtime.evidence);
         pickedRoots.set(pick.id, runtime.roots);
         entrypoints.push(...runtime.entrypoints);
+        if (pick.runProfile !== undefined) {
+          const target = declarations.targets.targets[pick.runProfile];
+          if (target === undefined) fail('build_target_missing', `pick ${pick.id} declares no run target ${pick.runProfile}`, { pickId: pick.id, target: pick.runProfile });
+          if (target.commands === undefined) fail('build_target_unavailable', `run target ${pick.runProfile} has no command`, { pickId: pick.id, target: pick.runProfile });
+          const runtimeOutputs = (pick.outputs ?? []).filter((output) => output.kind === undefined || output.kind === 'runtime');
+          const outputName = pick.runOutput ?? (runtimeOutputs.length === 1 ? runtimeOutputs[0].name : undefined);
+          if (outputName === undefined) fail('runtime_output_ambiguous', `pick ${pick.id} must declare runOutput when it has multiple runtime outputs`, { pickId: pick.id });
+          const cwd = runtime.outputRoots.get(outputName);
+          if (cwd === undefined) fail('runtime_output_missing', `runOutput ${outputName} is not a materialized runtime output for pick ${pick.id}`, { pickId: pick.id, output: outputName });
+          const requires = commandRequirements(target);
+          commands.push({ name: `${pick.id}/${pick.runProfile}`, target: pick.runProfile, component: pick.id, cwd, argv: commandForTarget(target, pick.runProfile), requires });
+          requirementFacts.push(...requires.facts);
+          requirementNeeds.push(...requires.needs);
+        }
       }
       if (request.output.mode === 'runtime-and-source') {
         files.push(...sourceFiles);
@@ -648,14 +676,14 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
       ? ['source-only bundle', 'dependencies are not installed', 'tests are not run']
       : [
         'runtime files are selected from declared output paths',
-        'network off is advisory for composition commands and consumer network isolation is not enforced by this bundle',
+        'lock and request network policies apply only to composition and build commands; consumer network isolation is not enforced by this bundle',
         `runtime platform is ${buildFacts.facts.os}/${buildFacts.facts.architecture} with node ${buildFacts.facts.node}`,
-        'consumer commands are not declared for directory outputs',
-        'external runtime program needs are not represented in the manifest',
         'tests run in the isolated build workspace; archive reopening does not rerun them',
       ];
+    if (commands.length === 0 && request.output.mode !== 'source') runtimeLimitations.push('no consumer command was selected by a runProfile');
     if (request.output.mode === 'runtime-and-source') runtimeLimitations.push('source files are included alongside runtime files');
-    const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
+    const uniqueRequirements = (values) => [...new Map(values.map((value) => [canonicalJson(value), value])).values()].sort((left, right) => compareUtf16(canonicalJson(left), canonicalJson(right)));
+    const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands: commands.sort((left, right) => compareUtf16(left.name, right.name)), requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
     const manifestBytes = bytesOf(manifest);
     const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
     ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry]);

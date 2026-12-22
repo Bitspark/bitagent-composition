@@ -56,12 +56,12 @@ function validateRequirement(value, path) {
 
 function validatePick(value, path) {
   const pick = record(value, path);
-  unknown(pick, new Set(['id', 'role', 'kind', 'version', 'exclusive', 'source', 'fulfils', 'dependsOn', 'buildProfile', 'outputs']), path);
+  unknown(pick, new Set(['id', 'role', 'kind', 'version', 'exclusive', 'source', 'fulfils', 'dependsOn', 'buildProfile', 'runProfile', 'runOutput', 'outputs']), path);
   text(pick.id, `${path}.id`); text(pick.role, `${path}.role`); if (!KINDS.has(pick.kind)) fail('schema_invalid', 'unknown pick kind', `${path}.kind`); if (pick.kind === 'interface' || hasOwn(pick, 'version')) text(pick.version, `${path}.version`); if (typeof pick.exclusive !== 'boolean') fail('schema_invalid', 'must be a boolean', `${path}.exclusive`); const source = validateSource(pick.source, `${path}.source`);
   const result = { ...pick, source };
   if (hasOwn(pick, 'fulfils')) { const fulfils = array(pick.fulfils, `${path}.fulfils`).map((value, index) => validateRequirement(value, `${path}.fulfils[${index}]`)); result.fulfils = sortSet(fulfils); }
   if (hasOwn(pick, 'dependsOn')) { array(pick.dependsOn, `${path}.dependsOn`); uniqueStrings(pick.dependsOn, `${path}.dependsOn`); result.dependsOn = sortSet(pick.dependsOn); }
-  if (hasOwn(pick, 'buildProfile')) text(pick.buildProfile, `${path}.buildProfile`);
+  if (hasOwn(pick, 'buildProfile')) text(pick.buildProfile, `${path}.buildProfile`); if (hasOwn(pick, 'runProfile')) text(pick.runProfile, `${path}.runProfile`); if (hasOwn(pick, 'runOutput')) { text(pick.runOutput, `${path}.runOutput`); if (!hasOwn(pick, 'runProfile')) fail('schema_invalid', 'runOutput requires runProfile', path); }
   if (hasOwn(pick, 'outputs')) {
     const names = new Set(); array(pick.outputs, `${path}.outputs`).forEach((value, index) => { const output = validateOutput(value, `${path}.outputs[${index}]`); if (names.has(output.name)) fail('duplicate_entry', `duplicate output ${output.name}`, `${path}.outputs[${index}].name`); names.add(output.name); });
   }
@@ -186,7 +186,7 @@ export function planComposition(lock) {
 
 export function validateBundleManifest(value) {
   const manifest = record(value, 'manifest');
-  unknown(manifest, new Set(['form', 'bundleId', 'compositionId', 'family', 'product', 'lockDigest', 'tool', 'mode', 'components', 'files', 'entrypoints', 'reproducibility']), 'manifest');
+  unknown(manifest, new Set(['form', 'bundleId', 'compositionId', 'family', 'product', 'lockDigest', 'tool', 'mode', 'components', 'files', 'entrypoints', 'commands', 'requirements', 'reproducibility']), 'manifest');
   if (manifest.form !== bundleManifestForm) fail('schema_invalid', `must be ${bundleManifestForm}`, 'manifest.form');
   for (const key of ['bundleId', 'compositionId', 'family', 'product']) text(manifest[key], `manifest.${key}`);
   digest(manifest.lockDigest, 'manifest.lockDigest'); validateTool(manifest.tool, 'manifest.tool');
@@ -217,6 +217,24 @@ export function validateBundleManifest(value) {
     if (hasOwn(item, 'component')) { text(item.component, `manifest.files[${index}].component`); if (!componentIds.has(item.component)) fail('manifest_invalid', 'file references unknown component', `manifest.files[${index}].component`); }
   });
   array(manifest.entrypoints, 'manifest.entrypoints').forEach((value, index) => { const item = record(value, `manifest.entrypoints[${index}]`); unknown(item, new Set(['name', 'path', 'component']), `manifest.entrypoints[${index}]`); text(item.name, `manifest.entrypoints[${index}].name`); safePath(item.path, `manifest.entrypoints[${index}].path`); text(item.component, `manifest.entrypoints[${index}].component`); if (!componentIds.has(item.component)) fail('manifest_invalid', 'entrypoint references unknown component', `manifest.entrypoints[${index}].component`); });
+  const commands = hasOwn(manifest, 'commands') ? array(manifest.commands, 'manifest.commands') : [];
+  const commandNames = new Set();
+  commands.forEach((value, index) => {
+    const item = record(value, `manifest.commands[${index}]`);
+    unknown(item, new Set(['name', 'target', 'component', 'cwd', 'argv', 'requires']), `manifest.commands[${index}]`);
+    text(item.name, `manifest.commands[${index}].name`); text(item.target, `manifest.commands[${index}].target`); text(item.component, `manifest.commands[${index}].component`); safePath(item.cwd, `manifest.commands[${index}].cwd`);
+    if (commandNames.has(item.name)) fail('duplicate_entry', `duplicate command ${item.name}`, `manifest.commands[${index}].name`);
+    commandNames.add(item.name);
+    if (!componentIds.has(item.component)) fail('manifest_invalid', 'command references unknown component', `manifest.commands[${index}].component`);
+    array(item.argv, `manifest.commands[${index}].argv`); if (item.argv.length === 0) fail('schema_invalid', 'command argv must not be empty', `manifest.commands[${index}].argv`); item.argv.forEach((arg, argIndex) => text(arg, `manifest.commands[${index}].argv[${argIndex}]`));
+    const requires = record(item.requires, `manifest.commands[${index}].requires`); unknown(requires, new Set(['facts', 'needs']), `manifest.commands[${index}].requires`);
+    if (hasOwn(requires, 'facts')) { array(requires.facts, `manifest.commands[${index}].requires.facts`); requires.facts.forEach((fact, factIndex) => validateFactRequirement(fact, `manifest.commands[${index}].requires.facts[${factIndex}]`)); }
+    if (hasOwn(requires, 'needs')) { array(requires.needs, `manifest.commands[${index}].requires.needs`); requires.needs.forEach((need, needIndex) => validateTargetNeed(need, `manifest.commands[${index}].requires.needs[${needIndex}]`)); }
+  });
+  const requirements = hasOwn(manifest, 'requirements') ? record(manifest.requirements, 'manifest.requirements') : {};
+  unknown(requirements, new Set(['facts', 'needs']), 'manifest.requirements');
+  if (hasOwn(requirements, 'facts')) { array(requirements.facts, 'manifest.requirements.facts'); requirements.facts.forEach((fact, index) => validateFactRequirement(fact, `manifest.requirements.facts[${index}]`)); }
+  if (hasOwn(requirements, 'needs')) { array(requirements.needs, 'manifest.requirements.needs'); requirements.needs.forEach((need, index) => validateTargetNeed(need, `manifest.requirements.needs[${index}]`)); }
   const reproducibility = record(manifest.reproducibility, 'manifest.reproducibility'); unknown(reproducibility, new Set(['mode', 'deterministicArchive', 'sourceDateEpoch', 'environmentPinned', 'limitations']), 'manifest.reproducibility');
   if (!['portable-source', 'host-runtime', 'pinned-runtime'].includes(reproducibility.mode)) fail('schema_invalid', 'reproducibility.mode must be portable-source, host-runtime, or pinned-runtime', 'manifest.reproducibility.mode');
   if (typeof reproducibility.deterministicArchive !== 'boolean' || typeof reproducibility.environmentPinned !== 'boolean') fail('schema_invalid', 'reproducibility flags must be boolean', 'manifest.reproducibility'); integer(reproducibility.sourceDateEpoch, 'manifest.reproducibility.sourceDateEpoch'); array(reproducibility.limitations, 'manifest.reproducibility.limitations').forEach((item, index) => text(item, `manifest.reproducibility.limitations[${index}]`));
@@ -288,6 +306,16 @@ function compareNumericVersion(actual, required) {
   return 0;
 }
 
+function validateTargetNeed(value, path) {
+  const need = record(value, path);
+  const keys = Object.keys(need);
+  if (hasOwn(need, 'program')) { if (keys.length !== 1) fail('schema_invalid', 'program need cannot have extra fields', path); unknown(need, new Set(['program']), path); text(need.program, `${path}.program`); return need; }
+  if (hasOwn(need, 'repository')) { if (keys.length !== 2 || !hasOwn(need, 'commit')) fail('schema_invalid', 'repository need requires repository and commit', path); unknown(need, new Set(['repository', 'commit']), path); text(need.repository, `${path}.repository`); sha1(need.commit, `${path}.commit`); return need; }
+  if (hasOwn(need, 'address')) { if (keys.length !== 1) fail('schema_invalid', 'address need cannot have extra fields', path); unknown(need, new Set(['address']), path); text(need.address, `${path}.address`); return need; }
+  if (hasOwn(need, 'secret')) { if (keys.length !== 1) fail('schema_invalid', 'secret need cannot have extra fields', path); unknown(need, new Set(['secret']), path); text(need.secret, `${path}.secret`); return need; }
+  fail('schema_invalid', 'need must be a program, repository, address, or secret', path);
+}
+
 function validateTarget(value, path) {
   const target = record(value, path);
   unknown(target, new Set(['purpose', 'description', 'args', 'argsRequired', 'children', 'commands', 'requires']), path);
@@ -324,13 +352,7 @@ function validateTarget(value, path) {
       array(requires.needs, `${path}.requires.needs`);
       const seen = new Set();
       requires.needs.forEach((item, index) => {
-        const need = record(item, `${path}.requires.needs[${index}]`);
-        const keys = Object.keys(need);
-        if (hasOwn(need, 'program')) { if (keys.length !== 1) fail('schema_invalid', 'program need cannot have extra fields', `${path}.requires.needs[${index}]`); unknown(need, new Set(['program']), `${path}.requires.needs[${index}]`); text(need.program, `${path}.requires.needs[${index}].program`); }
-        else if (hasOwn(need, 'repository')) { if (keys.length !== 2 || !hasOwn(need, 'commit')) fail('schema_invalid', 'repository need requires repository and commit', `${path}.requires.needs[${index}]`); unknown(need, new Set(['repository', 'commit']), `${path}.requires.needs[${index}]`); text(need.repository, `${path}.requires.needs[${index}].repository`); sha1(need.commit, `${path}.requires.needs[${index}].commit`); }
-        else if (hasOwn(need, 'address')) { if (keys.length !== 1) fail('schema_invalid', 'address need cannot have extra fields', `${path}.requires.needs[${index}]`); unknown(need, new Set(['address']), `${path}.requires.needs[${index}]`); text(need.address, `${path}.requires.needs[${index}].address`); }
-        else if (hasOwn(need, 'secret')) { if (keys.length !== 1) fail('schema_invalid', 'secret need cannot have extra fields', `${path}.requires.needs[${index}]`); unknown(need, new Set(['secret']), `${path}.requires.needs[${index}]`); text(need.secret, `${path}.requires.needs[${index}].secret`); }
-        else fail('schema_invalid', 'need must be a program, repository, address, or secret', `${path}.requires.needs[${index}]`);
+        const need = validateTargetNeed(item, `${path}.requires.needs[${index}]`);
         const identity = canonicalJson(need);
         if (seen.has(identity)) fail('duplicate_entry', 'duplicate need', `${path}.requires.needs[${index}]`);
         seen.add(identity);
@@ -417,11 +439,17 @@ export function validateMachineFactValues(value) {
 
 export function validateVerifiedBundle(value) {
   const proof = record(value, 'verifiedBundle');
-  unknown(proof, new Set(['form', 'bundleId', 'bundleDigest', 'lockDigest', 'manifestDigest', 'entrypoints']), 'verifiedBundle');
+  unknown(proof, new Set(['form', 'bundleId', 'bundleDigest', 'lockDigest', 'manifestDigest', 'entrypoints', 'commands', 'requirements']), 'verifiedBundle');
   if (proof.form !== verifiedBundleForm) fail('schema_invalid', `must be ${verifiedBundleForm}`, 'verifiedBundle.form');
   text(proof.bundleId, 'verifiedBundle.bundleId'); digest(proof.bundleDigest, 'verifiedBundle.bundleDigest'); digest(proof.lockDigest, 'verifiedBundle.lockDigest'); digest(proof.manifestDigest, 'verifiedBundle.manifestDigest');
   array(proof.entrypoints, 'verifiedBundle.entrypoints');
   const names = new Set();
   proof.entrypoints.forEach((value, index) => { const item = record(value, `verifiedBundle.entrypoints[${index}]`); unknown(item, new Set(['name', 'path', 'component']), `verifiedBundle.entrypoints[${index}]`); text(item.name, `verifiedBundle.entrypoints[${index}].name`); safePath(item.path, `verifiedBundle.entrypoints[${index}].path`); text(item.component, `verifiedBundle.entrypoints[${index}].component`); if (names.has(item.name)) fail('duplicate_entry', `duplicate entrypoint ${item.name}`, `verifiedBundle.entrypoints[${index}].name`); names.add(item.name); });
+  const commands = hasOwn(proof, 'commands') ? array(proof.commands, 'verifiedBundle.commands') : [];
+  commands.forEach((value, index) => { const item = record(value, `verifiedBundle.commands[${index}]`); unknown(item, new Set(['name', 'target', 'component', 'cwd', 'argv', 'requires']), `verifiedBundle.commands[${index}]`); text(item.name, `verifiedBundle.commands[${index}].name`); text(item.target, `verifiedBundle.commands[${index}].target`); text(item.component, `verifiedBundle.commands[${index}].component`); safePath(item.cwd, `verifiedBundle.commands[${index}].cwd`); array(item.argv, `verifiedBundle.commands[${index}].argv`); if (item.argv.length === 0) fail('schema_invalid', 'command argv must not be empty', `verifiedBundle.commands[${index}].argv`); item.argv.forEach((arg, argIndex) => text(arg, `verifiedBundle.commands[${index}].argv[${argIndex}]`)); const requires = record(item.requires, `verifiedBundle.commands[${index}].requires`); unknown(requires, new Set(['facts', 'needs']), `verifiedBundle.commands[${index}].requires`); if (hasOwn(requires, 'facts')) requires.facts.forEach((fact, factIndex) => validateFactRequirement(fact, `verifiedBundle.commands[${index}].requires.facts[${factIndex}]`)); if (hasOwn(requires, 'needs')) requires.needs.forEach((need, needIndex) => validateTargetNeed(need, `verifiedBundle.commands[${index}].requires.needs[${needIndex}]`)); });
+  const requirements = hasOwn(proof, 'requirements') ? record(proof.requirements, 'verifiedBundle.requirements') : {};
+  unknown(requirements, new Set(['facts', 'needs']), 'verifiedBundle.requirements');
+  if (hasOwn(requirements, 'facts')) requirements.facts.forEach((fact, index) => validateFactRequirement(fact, `verifiedBundle.requirements.facts[${index}]`));
+  if (hasOwn(requirements, 'needs')) requirements.needs.forEach((need, index) => validateTargetNeed(need, `verifiedBundle.requirements.needs[${index}]`));
   return proof;
 }

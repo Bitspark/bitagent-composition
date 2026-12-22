@@ -72,7 +72,7 @@ test('compose and verify commands print their versioned result forms', () => {
     assert.equal(verified.status, 0, verified.stderr);
     const proof = JSON.parse(verified.stdout);
     assert.equal(proof.form, 'bitagent.composition.verified-bundle/1');
-    assert.deepEqual(Object.keys(proof).sort(), ['bundleDigest', 'bundleId', 'entrypoints', 'form', 'lockDigest', 'manifestDigest'].sort());
+    assert.deepEqual(Object.keys(proof).sort(), ['bundleDigest', 'bundleId', 'commands', 'entrypoints', 'form', 'lockDigest', 'manifestDigest', 'requirements'].sort());
   } finally {
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

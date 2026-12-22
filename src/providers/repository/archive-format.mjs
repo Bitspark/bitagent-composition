@@ -40,6 +40,10 @@ function verifyArchiveEntries(entries, expected = {}) {
   }
   for (const file of manifest.files) if (!entries.some((entry) => entry.name === file.path)) fail('archive_invalid', `manifest file is missing from archive ${file.path}`);
   for (const entrypoint of manifest.entrypoints) if (!entries.some((entry) => entry.name === entrypoint.path)) fail('archive_invalid', `entrypoint is missing from archive ${entrypoint.path}`);
+  for (const command of manifest.commands ?? []) {
+    const cwd = command.cwd.replace(/\/$/, '');
+    if (!entries.some((entry) => entry.name === cwd || entry.name.startsWith(`${cwd}/`))) fail('archive_invalid', `command working directory is missing from archive ${command.cwd}`);
+  }
   return { manifest, lock, manifestEntry, lockEntry, rootDirectory, manifestDigest, lockDigest };
 }
 

@@ -9,7 +9,7 @@ export interface GitSource { type: 'git'; repository: string; url: string; commi
 export interface ArtifactSource { type: 'artifact'; uri: string; digest: Sha256; mediaType: string }
 export interface InterfaceRequirement { interface: string; version: string; contractCommit?: Sha1 }
 export interface OutputSelection { name: string; path: string; required?: boolean; kind?: 'runtime' | 'source' | 'metadata' | 'evidence' }
-export interface CompositionPick { id: string; role: string; kind: PickKind; version?: string; exclusive: boolean; source: GitSource | ArtifactSource; fulfils?: readonly InterfaceRequirement[]; dependsOn?: readonly string[]; buildProfile?: string; outputs?: readonly OutputSelection[] }
+export interface CompositionPick { id: string; role: string; kind: PickKind; version?: string; exclusive: boolean; source: GitSource | ArtifactSource; fulfils?: readonly InterfaceRequirement[]; dependsOn?: readonly string[]; buildProfile?: string; runProfile?: string; runOutput?: string; outputs?: readonly OutputSelection[] }
 export interface LockInput { name: string; digest: Sha256; mediaType: string }
 export interface LockPolicy { network: 'off' | 'allowlist' | 'required'; allowedHosts?: readonly string[]; limits?: Readonly<Record<string, number>> }
 export interface CompositionLock { form: 'bitagent.composition.lock/1'; compositionId: string; family: string; product: string; profile?: string; picks: readonly CompositionPick[]; inputs?: readonly LockInput[]; policy?: LockPolicy; digest?: Sha256 }
@@ -22,7 +22,11 @@ export interface BundleTool { repository: string; commit: Sha1; version: string 
 export interface BundledComponent { pickId: string; role: string; kind: string; repository?: string; commit?: Sha1; sourceDigest?: Sha256; artifactDigest?: Sha256; buildProfile?: string; outputRoots: readonly string[] }
 export interface BundledFile { path: string; size: number; sha256: Sha256; component?: string; kind: 'runtime' | 'source' | 'metadata' | 'evidence' | 'manifest'; type?: 'file' | 'symlink'; target?: string }
 export interface BundleEntrypoint { name: string; path: string; component: string }
-export interface BundleManifest { form: 'bitagent.composition.bundle/1'; bundleId: string; compositionId: string; family: string; product: string; lockDigest: Sha256; tool: BundleTool; mode: BundleMode; components: readonly BundledComponent[]; files: readonly BundledFile[]; entrypoints: readonly BundleEntrypoint[]; reproducibility: { mode: 'portable-source' | 'host-runtime' | 'pinned-runtime'; deterministicArchive: boolean; sourceDateEpoch: number; environmentPinned: boolean; limitations: readonly string[] } }
+export interface FactRequirement { name: string; atLeast?: string; equals?: string }
+export type TargetNeed = { program: string } | { repository: string; commit: Sha1 } | { address: string } | { secret: string }
+export interface BundleCommand { name: string; target: string; component: string; cwd: string; argv: readonly string[]; requires: { facts?: readonly FactRequirement[]; needs?: readonly TargetNeed[] } }
+export interface BundleRequirements { facts?: readonly FactRequirement[]; needs?: readonly TargetNeed[] }
+export interface BundleManifest { form: 'bitagent.composition.bundle/1'; bundleId: string; compositionId: string; family: string; product: string; lockDigest: Sha256; tool: BundleTool; mode: BundleMode; components: readonly BundledComponent[]; files: readonly BundledFile[]; entrypoints: readonly BundleEntrypoint[]; commands?: readonly BundleCommand[]; requirements?: BundleRequirements; reproducibility: { mode: 'portable-source' | 'host-runtime' | 'pinned-runtime'; deterministicArchive: boolean; sourceDateEpoch: number; environmentPinned: boolean; limitations: readonly string[] } }
 export interface StepEvidence { status: 'passed' | 'failed' | 'skipped'; operation: string; exitCode?: number; stdoutDigest?: Sha256; stderrDigest?: Sha256; durationMs?: number }
 export interface OutputEvidence { name: string; path: string; sha256?: Sha256; bytes?: number; present: boolean }
 export interface ComponentBuildResult { pickId: string; role: string; source: { repository?: string; commit?: Sha1; treeDigest?: Sha256; artifactDigest?: Sha256 }; status: 'succeeded' | 'failed' | 'skipped'; build?: StepEvidence; tests?: StepEvidence; outputs: readonly OutputEvidence[] }
@@ -38,7 +42,7 @@ export interface RepositoryRole { schema: 'bitspark.repository-role/v1'; role: s
 export interface RepositoryTargetSource { id: string; repository: string; role: string; pathVariable: string }
 export interface RepositoryTargets { form: 'bitspark.repository-targets/v1'; sources: readonly RepositoryTargetSource[]; targets: Readonly<Record<string, unknown>> }
 export interface MachineFacts { form: 'bitspark.machine-facts/v1'; facts: readonly { name: string; meaning: string; readAs: 'text' | 'dot-separated numeric version' }[] }
-export interface VerifiedBundleContract { form: 'bitagent.composition.verified-bundle/1'; bundleId: string; bundleDigest: Sha256; lockDigest: Sha256; manifestDigest: Sha256; entrypoints: readonly BundleEntrypoint[] }
+export interface VerifiedBundleContract { form: 'bitagent.composition.verified-bundle/1'; bundleId: string; bundleDigest: Sha256; lockDigest: Sha256; manifestDigest: Sha256; entrypoints: readonly BundleEntrypoint[]; commands?: readonly BundleCommand[]; requirements?: BundleRequirements }
 
 export const lockForm: 'bitagent.composition.lock/1';
 export const bundleRequestForm: 'bitagent.composition.bundle-request/1';
