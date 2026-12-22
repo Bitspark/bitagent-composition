@@ -6,6 +6,14 @@ export interface Capability<T = unknown> {
   readonly create?: (scope: ManagedScope) => T;
 }
 
+/** Provider-owned binding for a capability token in one operation environment. */
+export interface CapabilityBinding<T = unknown> {
+  readonly capability: Capability<T>;
+  readonly acquire: (scope: ManagedScope) => T;
+}
+
+export type CapabilityBindings = Iterable<CapabilityBinding<unknown>>;
+
 export interface ContextScope {
   readonly signal: AbortSignal;
   readonly path: readonly (string | number)[];
@@ -22,6 +30,7 @@ export interface OperationScope extends ManagedScope {}
 
 export interface RegistryOptions {
   readonly signal?: AbortSignal;
+  readonly capabilityBindings?: CapabilityBindings;
 }
 export interface OperationScopeFactory {
   openOperation(options: RegistryOptions): OperationScope;

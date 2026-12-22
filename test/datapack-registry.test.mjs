@@ -115,6 +115,23 @@ test('DataPackRegistry rejects ancestor cycles but accepts shared siblings in bo
   registry.close();
 });
 
+test('DataPackRegistry uses provider-neutral capability bindings per operation', async () => {
+  const token = capability('bound-service');
+  const seen = [];
+  const registry = new DataPackRegistry({ capabilityBindings: [{ capability: token, acquire: (scope) => ({ path: scope.path, source: 'default' }) }] });
+  const kind = 'test.datapack.bound-capability/1';
+  registry.register(kind, {
+    createComposeContext: (scope) => ({ service: scope.acquire(token) }),
+    compose: (node, context) => { seen.push(context.service); return node; },
+    createDecomposeContext: () => undefined,
+    decompose: (node) => node,
+  }, contract(kind));
+  await registry.compose(declaration(kind));
+  await registry.compose(declaration(kind), { capabilityBindings: [{ capability: token, acquire: () => ({ source: 'override' }) }] });
+  assert.deepEqual(seen, [{ path: [], source: 'default' }, { source: 'override' }]);
+  registry.close();
+});
+
 test('DataPackRegistry rejects an unknown child kind during decompose', async () => {
   const registry = new DataPackRegistry();
   const parentKind = 'test.datapack.unknown-parent/1';

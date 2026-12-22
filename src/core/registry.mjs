@@ -31,7 +31,20 @@ export function capability(name, create = undefined) {
   return Object.freeze(create === undefined ? { id: Symbol(name), name } : { id: Symbol(name), name, create });
 }
 
-function managedScope(signal, path = []) {
+function normalizeCapabilityBindings(value) {
+  if (value === undefined) return new Map();
+  if (value === null || typeof value[Symbol.iterator] !== 'function') fail('capability_invalid', 'capabilityBindings must be iterable CapabilityBinding values');
+  const bindings = new Map();
+  const entries = value instanceof Map ? value.values() : value;
+  for (const binding of entries) {
+    if (!isRecord(binding) || !isRecord(binding.capability) || typeof binding.capability.id !== 'symbol' || typeof binding.capability.name !== 'string' || typeof binding.acquire !== 'function') fail('capability_invalid', 'capabilityBindings entries must contain capability and acquire');
+    if (bindings.has(binding.capability.id)) fail('capability_invalid', `duplicate binding for capability ${binding.capability.name}`);
+    bindings.set(binding.capability.id, binding);
+  }
+  return bindings;
+}
+
+function managedScope(signal, path = [], capabilityBindings = new Map()) {
   const controller = new AbortController();
   let removeAbort;
   if (signal !== undefined) {
@@ -51,8 +64,9 @@ function managedScope(signal, path = []) {
       assertOpen();
       if (!isRecord(token) || typeof token.id !== 'symbol' || typeof token.name !== 'string') fail('capability_invalid', 'acquire requires a capability token');
       if (values.has(token.id)) return values.get(token.id);
-      if (typeof token.create !== 'function') fail('capability_invalid', `capability ${token.name} has no factory`);
-      const value = token.create(scope);
+      const binding = capabilityBindings.get(token.id);
+      if (binding === undefined && typeof token.create !== 'function') fail('capability_unbound', `no provider is bound for capability ${token.name}`);
+      const value = binding === undefined ? token.create(scope) : binding.acquire(scope);
       values.set(token.id, value);
       return value;
     },
@@ -96,10 +110,12 @@ export class DataPackRegistry {
   #closed = false;
   #defaultSignal;
   #scopeFactory;
+  #capabilityBindings;
 
-  constructor({ signal = undefined, scopeFactory = undefined, operationScopeFactory = undefined } = {}) {
+  constructor({ signal = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityBindings = undefined } = {}) {
     this.#defaultSignal = signal;
-    this.#scopeFactory = operationScopeFactory ?? scopeFactory ?? { openOperation: (options = {}) => managedScope(options.signal ?? this.#defaultSignal) };
+    this.#capabilityBindings = normalizeCapabilityBindings(capabilityBindings);
+    this.#scopeFactory = operationScopeFactory ?? scopeFactory ?? { openOperation: (options = {}) => managedScope(options.signal ?? this.#defaultSignal, [], normalizeCapabilityBindings(options.capabilityBindings ?? this.#capabilityBindings)) };
     if (!isRecord(this.#scopeFactory) || typeof this.#scopeFactory.openOperation !== 'function') fail('operation_invalid', 'scopeFactory must provide openOperation(options)');
   }
 
@@ -169,7 +185,7 @@ export class DataPackRegistry {
   async withOperation(callback, options = {}) {
     if (this.#closed) fail('registry_closed', 'registry is closed');
     if (typeof callback !== 'function') fail('operation_invalid', 'withOperation requires a callback');
-    const scope = this.#scopeFactory.openOperation({ signal: options.signal ?? this.#defaultSignal, capabilityProviders: options.capabilityProviders });
+    const scope = this.#scopeFactory.openOperation({ signal: options.signal ?? this.#defaultSignal, capabilityBindings: options.capabilityBindings ?? this.#capabilityBindings, capabilityProviders: options.capabilityProviders });
     if (!isRecord(scope) || !(scope.signal instanceof AbortSignal) || !Array.isArray(scope.path) || typeof scope.acquire !== 'function' || typeof scope.fork !== 'function' || typeof scope.defer !== 'function' || typeof scope.close !== 'function') fail('operation_invalid', 'scopeFactory.openOperation must return a managed operation scope');
     const completed = new Map();
     const inFlight = new Map();

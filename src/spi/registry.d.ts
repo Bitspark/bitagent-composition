@@ -1,7 +1,7 @@
 import type { DataPackContract, DataPackDeclaration, DataPackMaterialization, Sha256 } from '../data/model.js';
 import type { Awaitable } from './types.js';
 import type { DataPackCodec } from './codec.js';
-import type { OperationScope, RegistryOptions, ManagedScope, OperationScopeFactory } from './scope.js';
+import type { CapabilityBindings, OperationScope, RegistryOptions, ManagedScope, OperationScopeFactory } from './scope.js';
 
 export interface DataPackRegistrySurface {
   register<CCompose = unknown, CDecompose = unknown>(kind: string, codec: DataPackCodec<CCompose, CDecompose>, contract: DataPackContract): void | this;
@@ -14,7 +14,7 @@ export interface DataPackRegistrySurface {
   hash(pack: DataPackDeclaration | DataPackMaterialization, phase: 'logical' | 'materialized'): Sha256;
 }
 
-export interface DataPackRegistryOptions extends RegistryOptions { readonly scopeFactory?: OperationScopeFactory; readonly operationScopeFactory?: OperationScopeFactory }
+export interface DataPackRegistryOptions extends RegistryOptions { readonly scopeFactory?: OperationScopeFactory; readonly operationScopeFactory?: OperationScopeFactory; readonly capabilityBindings?: CapabilityBindings }
 
 export class DataPackRegistry implements DataPackRegistrySurface {
   constructor(options?: DataPackRegistryOptions);

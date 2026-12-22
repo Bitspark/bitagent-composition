@@ -148,6 +148,8 @@ export type {
   DataPackNodeMetadata,
   DataPackErrorDetails,
   Capability,
+  CapabilityBinding,
+  CapabilityBindings,
   ContextScope,
   ManagedScope,
   OperationScope,
