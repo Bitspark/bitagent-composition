@@ -546,7 +546,7 @@ function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId
   const root = safeWorkspacePath(workspace, selectedPath, `pick ${pickId} output ${output.name}`);
   if (!existsSync(root)) {
     if (output.required === false) return { files: [], evidence: [], entrypoints: [] };
-    fail('runtime_output_missing', `required output ${output.name} is missing for pick ${pickId}`, { pickId, output: output.name, path: selectedPath });
+    fail('output_empty', `required output ${output.name} is missing for pick ${pickId}`, { pickId, output: output.name, path: selectedPath });
   }
   const files = [];
   const evidence = [];
@@ -593,7 +593,7 @@ function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId
   };
   const relative = slash(path.relative(workspace, root)) || '.';
   visit(root, relative === '.' ? '' : relative, '.');
-  if (output.required !== false && files.length === 0) fail('runtime_output_missing', `required output ${output.name} is empty for pick ${pickId}`, { pickId, output: output.name, path: selectedPath });
+  if (output.required !== false && files.length === 0) fail('output_empty', `required output ${output.name} is empty for pick ${pickId}`, { pickId, output: output.name, path: selectedPath });
   return { files, evidence, entrypoints };
 }
 

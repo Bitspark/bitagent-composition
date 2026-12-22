@@ -343,6 +343,35 @@ test('runProfile uses the pick root when multiple runtime outputs are selected w
   }
 });
 
+test('a v1 pick naming one runtime output archives only that output', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-single-output-'));
+  try {
+    const runtimeRepo = runtimeRepository(directory);
+    const initial = runtimeRequest(runtimeRepo, 'bundle.zip');
+    const lock = createLock({ ...initial.lock, picks: initial.lock.picks.map((pick) => ({
+      ...pick,
+      runOutput: 'compiled',
+      outputs: [{ name: 'compiled', path: 'dist', required: true, kind: 'runtime' }],
+    })) });
+    const request = createBundleRequest({
+      ...initial,
+      lock,
+      expectedLockDigest: digestLock(lock),
+      build: { ...initial.build, installDependencies: false, runTests: false },
+    });
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const paths = composed.manifest.files.map((file) => file.path);
+    assert.ok(paths.includes('fixture-runtime/components/runtime/dist/entry.mjs'));
+    assert.equal(paths.some((value) => value.endsWith('/components/runtime/build.mjs')), false);
+    assert.equal(paths.some((value) => value.endsWith('/components/runtime/launch.mjs')), false);
+    assert.equal(paths.some((value) => value.endsWith('/components/runtime/package.json')), false);
+    assert.equal(composed.manifest.commands[0].cwd, 'fixture-runtime/components/runtime/dist');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('verify rejects a runtime archive whose recorded platform differs before extraction', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-platform-'));
   try {
@@ -513,6 +542,23 @@ test('compose refuses a changed or untracked source folder', async () => {
   }
 });
 
+test('compose refuses a tracked source modification with source_dirty', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-tracked-dirty-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    writeFileSync(path.join(implementationRepo.root, 'src.txt'), 'changed after commit');
+    const request = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    await assert.rejects(
+      () => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }),
+      (error) => error?.code === 'source_dirty' && /pick implementation/i.test(error.message),
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('compose refuses a source at the wrong commit with the source error', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-commit-'));
   try {
@@ -568,6 +614,32 @@ test('compose refuses a runtime pick without a declared runtime output and write
     assert.equal(result.status, 'failed');
     assert.equal(result.archive, undefined);
     assert.equal(result.diagnostics[0].code, 'runtime_output_missing');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose refuses an explicitly declared empty v1 runtime output by name', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-empty-output-v1-'));
+  try {
+    const runtimeRepo = runtimeRepository(directory);
+    const initial = runtimeRequest(runtimeRepo, 'bundle.zip');
+    const lock = createLock({ ...initial.lock, picks: initial.lock.picks.map((pick) => ({
+      ...pick,
+      outputs: [{ name: 'empty', path: 'empty', required: true, kind: 'runtime' }],
+      runOutput: 'empty',
+    })) });
+    const request = createBundleRequest({
+      ...initial,
+      lock,
+      expectedLockDigest: digestLock(lock),
+      build: { ...initial.build, installDependencies: false, runTests: false },
+    });
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    await assert.rejects(
+      () => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }),
+      (error) => error?.code === 'output_empty' && error?.details?.pickId === 'runtime' && error?.details?.output === 'empty',
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
