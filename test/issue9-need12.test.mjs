@@ -19,7 +19,7 @@ test('need 12 composes a repository through the shipped v2 provider without the 
   writeFileSync(path.join(source, 'README.md'), 'source\n');
   writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
     targets: {
-      build: { commands: { any: [process.execPath, '-e', "require('node:fs').writeFileSync('generated.txt','built\\n')"] } },
+      build: { commands: { any: [process.execPath, '-e', "require('node:fs').writeFileSync('generated.txt','built\\n')"] }, requires: { facts: [{ name: 'node', version: '24' }], needs: ['node >=24'] } },
       test: { commands: { any: [process.execPath, '-e', "if (require('node:fs').readFileSync('generated.txt','utf8') !== 'built\\n') process.exit(1)"] } },
     },
   }));
@@ -32,7 +32,7 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     const commit = git(source, ['rev-parse', 'HEAD']);
     const pick = { id: 'component', role: 'implementation', kind: 'repository', source: { repository: 'fixture/repository', commit }, buildProfile: 'build', runProfile: 'test' };
     const provider = createShippedRepositoryProvider({
-      request: { lock: { picks: [pick] } },
+      request: { lock: { picks: [pick] }, execution: { network: 'off', timeoutMs: 2000 } },
       sources: { sources: [{ pickId: pick.id, root: source }] },
       outDirectory: output,
     });
@@ -61,6 +61,11 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     assert.equal(manifest.components[0].id, 'component');
     assert.ok(manifest.files.every((file) => file.producer?.kind === 'bitspark.repository.bundle/1'));
     assert.ok(manifest.inputs.some((file) => file.path === 'components/component/README.md' && file.role === 'input'));
+    assert.deepEqual(manifest.commands.map((command) => command.name), ['component/build/build', 'component/test/test']);
+    assert.ok(manifest.commands.every((command) => command.limits.timeoutMs === 2000 && command.limits.maxStdoutBytes === 32 * 1024 * 1024 && command.limits.network === 'off'));
+    assert.deepEqual(manifest.requirements, { facts: [{ name: 'node', version: '24' }], needs: ['node >=24'] });
+    assert.deepEqual(manifest.metadata.tool, { name: '@bitspark/bitagent-composition', version: '0.1.0' });
+    assert.deepEqual(manifest.metadata.execution, { timeoutMs: 2000, maxStdoutBytes: 32 * 1024 * 1024, maxStderrBytes: 32 * 1024 * 1024, network: 'off' });
     const payload = new Map(parsedEntries.filter((entry) => entry.name.startsWith('bundle/')).map((entry) => [entry.name.slice('bundle/'.length), entry]));
     const inputPayload = new Map(parsedEntries.filter((entry) => entry.name.startsWith('bundle-inputs/')).map((entry) => [entry.name.slice('bundle-inputs/'.length), entry]));
     assert.deepEqual(verifyBundleManifestV2(manifest, { outputs: payload, inputs: inputPayload }), manifest);

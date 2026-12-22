@@ -46,3 +46,20 @@ registerLifecycleStep(registry, {
 The operation names `install`, `build`, and `test` are convenience constants.
 The SPI accepts additional consumer-defined operations without changing the
 registry.
+
+## Shipped repository command records
+
+The shipped repository adapter records every command it executes in the v2
+manifest's `commands` array. Records use the stable name
+`<pick-id>/build/<target>` or `<pick-id>/test/<target>` and include the target,
+argv, status, exit code, duration, output digests, declared requirements, and
+the limits used for the run. The limits include the request timeout when one
+was supplied, the stdout and stderr byte caps, and the effective network
+policy. A missing timeout is recorded as `null`, which means no time limit was
+requested.
+
+The adapter also records the package name and version under
+`manifest.metadata.tool`, and aggregates target `requires.facts` and
+`requires.needs` under `manifest.requirements`. These records describe what
+the shipped adapter observed and enforced. They do not contain environment
+variables or credential values.
