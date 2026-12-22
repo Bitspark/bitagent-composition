@@ -11,6 +11,8 @@ import { repositoryArtifactKind, repositoryComponentKind, repositoryManifestKind
 const digest = (value) => `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
 const byteDigest = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 const textDigest = (value) => digest(canonicalJson(value));
+const PACKAGE = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));
+const MAX_COMMAND_OUTPUT_BYTES = 32 * 1024 * 1024;
 const pack = (kind, facts = [], slots = {}) => Object.freeze({ kind, facts: Object.freeze(facts.map(([name, value]) => Object.freeze([name, value]))), slots: Object.freeze(slots) });
 const commandFor = (target) => target?.commands?.any ?? target?.commands?.[process.platform] ?? undefined;
 const unknownEvidence = () => ({ credential: 'unknown', addresses: { status: 'unknown', values: [] } });
@@ -28,17 +30,20 @@ const tracked = (root) => execFileSync('git', ['-C', root, 'ls-files', '-z'], { 
 const headOf = (root) => execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const blobOf = (root, relative) => execFileSync('git', ['-C', root, 'rev-parse', `HEAD:${relative}`], { encoding: 'utf8' }).trim();
 
-async function runLifecycleTarget(targets, name, workspace, signal) {
+async function runLifecycleTarget(targets, name, workspace, signal, limits) {
   if (name === undefined) return [];
   const target = targets?.targets?.[name];
   if (target === undefined) throw Object.assign(new Error(`target ${name} is missing`), { code: 'build_target_missing' });
   const steps = [];
-  for (const child of target.children ?? []) steps.push(...await runLifecycleTarget(targets, child, workspace, signal));
+  for (const child of target.children ?? []) steps.push(...await runLifecycleTarget(targets, child, workspace, signal, limits));
   const command = commandFor(target);
   if (command === undefined) return steps;
   const argv = Array.isArray(command) ? command : [command];
-  const outcome = await runCommand(argv, { cwd: workspace, signal, env: { ...process.env, npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' } });
-  const step = { name, operation: argv.join(' '), status: outcome.status === 'passed' ? 'passed' : 'failed', exitCode: outcome.exitCode, evidence: evidenceForTarget(target), stdout: Buffer.from(outcome.stdout ?? Buffer.alloc(0)), stderr: Buffer.from(outcome.stderr ?? Buffer.alloc(0)) };
+  const startedAt = Date.now();
+  const outcome = await runCommand(argv, { cwd: workspace, signal, timeoutMs: limits.timeoutMs ?? undefined, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, env: { ...process.env, npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' } });
+  const stdout = Buffer.from(outcome.stdout ?? Buffer.alloc(0));
+  const stderr = Buffer.from(outcome.stderr ?? Buffer.alloc(0));
+  const step = { name, target: name, command: argv, operation: argv.join(' '), status: outcome.status === 'passed' ? 'passed' : 'failed', exitCode: outcome.exitCode, durationMs: Date.now() - startedAt, commandStatus: outcome.status, evidence: evidenceForTarget(target), stdout, stderr, stdoutDigest: byteDigest(stdout), stderrDigest: byteDigest(stderr), limits: { timeoutMs: limits.timeoutMs ?? null, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, network: limits.network } };
   steps.push(step);
   if (step.status !== 'passed') throw Object.assign(new Error(`target ${name} failed`), { code: 'build_command_failed', details: { target: name, exitCode: step.exitCode } });
   return steps;
@@ -77,6 +82,9 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       const inputs = [];
       const components = [];
       const lifecycle = [];
+      const commands = [];
+      const requirements = { facts: [], needs: [] };
+      const limits = { timeoutMs: request.execution?.timeoutMs ?? null, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, network: request.execution?.network ?? request.lock?.policy?.network ?? 'off' };
       for (const [index, pick] of (request.lock?.picks ?? []).entries()) {
         const source = sourceByPick.get(pick.id);
         if (typeof source !== 'string') throw Object.assign(new Error(`sources omit pick ${pick.id}`), { code: 'source_selection_invalid' });
@@ -85,12 +93,19 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         const workspace = copyWorkspace(source, path.join(temporary, pick.id));
         const targetsPath = path.join(workspace, '.bitagent', 'targets.json');
         const targets = (() => { try { return JSON.parse(readFileSync(targetsPath, 'utf8')); } catch { return undefined; } })();
-        const buildSteps = await runLifecycleTarget(targets, pick.buildProfile, workspace, signal);
-        const testSteps = await runLifecycleTarget(targets, pick.runProfile, workspace, signal);
+        const buildSteps = await runLifecycleTarget(targets, pick.buildProfile, workspace, signal, limits);
+        const testSteps = await runLifecycleTarget(targets, pick.runProfile, workspace, signal, limits);
         const buildStepsScoped = buildSteps.map((step) => ({ ...step, name: `${pick.id}/build/${step.name}` }));
         const testStepsScoped = testSteps.map((step) => ({ ...step, name: `${pick.id}/test/${step.name}` }));
         const pickSteps = [...buildStepsScoped, ...testStepsScoped];
         lifecycle.push(...pickSteps);
+        for (const step of pickSteps) {
+          const target = targets?.targets?.[step.target];
+          const requires = { facts: [...(target?.requires?.facts ?? [])], needs: [...(target?.requires?.needs ?? [])] };
+          requirements.facts.push(...requires.facts);
+          requirements.needs.push(...requires.needs);
+          commands.push({ name: step.name, pick: pick.id, target: step.target, phase: step.name.startsWith(`${pick.id}/test/`) ? 'test' : 'build', argv: step.command, status: step.status, commandStatus: step.commandStatus, exitCode: step.exitCode, durationMs: step.durationMs, stdoutDigest: step.stdoutDigest, stderrDigest: step.stderrDigest, limits: step.limits, requires });
+        }
         const entries = filesInWorkspace(workspace, `components/${pick.id}`);
         const sourceFiles = new Set(tracked(source));
         const generatedOriginStep = buildStepsScoped.at(-1)?.name
@@ -118,7 +133,8 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       const descriptor = (file, role) => ({ path: file.path, size: file.bytes.length, sha256: byteDigest(file.bytes), kind: rootKind, producer: { path: file.producer, kind: rootKind }, origin: file.origin, role, type: 'file', executable: file.executable });
       const manifestFiles = files.map((file) => descriptor(file, 'output')).sort(byPath);
       const manifestInputs = inputs.map((file) => descriptor(file, 'input')).sort(byPath);
-      const manifest = { form: 'bitspark.bundle-manifest/2', root: textDigest(declarationValue), lockDigest: textDigest(request.lock ?? {}), kinds: [{ name: rootKind, version: '2.0.0', digest: digest(`bitspark.repository.v2:${rootKind}`) }], steps: manifestSteps, components, files: manifestFiles, ...(manifestInputs.length ? { inputs: manifestInputs } : {}) };
+      const uniqueRequirements = (values) => [...new Map(values.map((value) => [canonicalJson(value), value])).values()].sort((left, right) => { const a = canonicalJson(left); const b = canonicalJson(right); return a < b ? -1 : a > b ? 1 : 0; });
+      const manifest = { form: 'bitspark.bundle-manifest/2', root: textDigest(declarationValue), lockDigest: textDigest(request.lock ?? {}), kinds: [{ name: rootKind, version: '2.0.0', digest: digest(`bitspark.repository.v2:${rootKind}`) }], steps: manifestSteps, commands, requirements: { facts: uniqueRequirements(requirements.facts), needs: uniqueRequirements(requirements.needs) }, metadata: { tool: { name: PACKAGE.name, version: PACKAGE.version }, execution: limits }, components, files: manifestFiles, ...(manifestInputs.length ? { inputs: manifestInputs } : {}) };
       const archiveMetadata = { form: 'bitspark.bundle-archive/2', format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: manifest.files, ...(manifest.inputs === undefined ? {} : { inputs: manifest.inputs }), steps: manifest.steps, entryPolicy: { payloadPrefix: 'bundle/', ...(manifestInputs.length ? { inputPrefix: 'bundle-inputs/' } : {}), outsideManifest: ['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'] }, policy: { compression: 'store', deterministic: true, sourceDateEpoch: 0 } };
       const archiveBytes = writeZip([{ name: 'bundle-archive.json', bytes: Buffer.from(canonicalJson(archiveMetadata)) }, { name: 'bundle-declaration.json', bytes: Buffer.from(declaration) }, { name: 'bundle-manifest.json', bytes: Buffer.from(canonicalJson(manifest)) }, ...[...files].sort(byPath).map((file) => ({ name: `bundle/${file.path}`, bytes: file.bytes, executable: file.executable })), ...[...inputs].sort(byPath).map((file) => ({ name: `bundle-inputs/${file.path}`, bytes: file.bytes, executable: file.executable }))], 0);
       mkdirSync(outDirectory, { recursive: true });
