@@ -246,9 +246,16 @@ export function validateBundleManifest(value) {
 export function createBundleManifest(input = {}) { return validateBundleManifest({ ...input, form: input.form ?? bundleManifestForm }); }
 
 function validateStep(value, path) {
-  const step = record(value, path); unknown(step, new Set(['status', 'operation', 'exitCode', 'stdoutDigest', 'stderrDigest', 'durationMs']), path);
+  const step = record(value, path); unknown(step, new Set(['name', 'order', 'status', 'operation', 'exitCode', 'stdoutDigest', 'stderrDigest', 'durationMs']), path);
   if (!['passed', 'failed', 'skipped'].includes(step.status)) fail('schema_invalid', 'invalid step status', `${path}.status`); text(step.operation, `${path}.operation`);
   if (hasOwn(step, 'exitCode')) integer(step.exitCode, `${path}.exitCode`); for (const key of ['stdoutDigest', 'stderrDigest']) if (hasOwn(step, key)) digest(step[key], `${path}.${key}`); if (hasOwn(step, 'durationMs')) integer(step.durationMs, `${path}.durationMs`); return step;
+}
+
+function validateResultStep(value, path) {
+  const step = validateStep(value, path);
+  text(step.name, `${path}.name`);
+  integer(step.order, `${path}.order`, 1);
+  return step;
 }
 
 export function validateBundleResult(value) {
@@ -257,9 +264,9 @@ export function validateBundleResult(value) {
   dateTime(result.startedAt, 'result.startedAt'); dateTime(result.finishedAt, 'result.finishedAt'); text(result.compositionId, 'result.compositionId'); digest(result.lockDigest, 'result.lockDigest'); digest(result.requestDigest, 'result.requestDigest'); validateTool(result.tool, 'result.tool');
   if (hasOwn(result, 'archive')) { const archive = record(result.archive, 'result.archive'); unknown(archive, new Set(['path', 'sha256', 'bytes', 'manifestDigest']), 'result.archive'); text(archive.path, 'result.archive.path'); digest(archive.sha256, 'result.archive.sha256'); integer(archive.bytes, 'result.archive.bytes'); digest(archive.manifestDigest, 'result.archive.manifestDigest'); }
   array(result.components, 'result.components').forEach((value, index) => {
-    const item = record(value, `result.components[${index}]`); unknown(item, new Set(['pickId', 'role', 'source', 'status', 'build', 'tests', 'outputs']), `result.components[${index}]`); text(item.pickId, `result.components[${index}].pickId`); text(item.role, `result.components[${index}].role`);
+    const item = record(value, `result.components[${index}]`); unknown(item, new Set(['pickId', 'role', 'source', 'status', 'build', 'tests', 'steps', 'outputs']), `result.components[${index}]`); text(item.pickId, `result.components[${index}].pickId`); text(item.role, `result.components[${index}].role`);
     const source = record(item.source, `result.components[${index}].source`); unknown(source, new Set(['repository', 'commit', 'treeDigest', 'artifactDigest']), `result.components[${index}].source`); if (hasOwn(source, 'repository')) text(source.repository, `result.components[${index}].source.repository`); if (hasOwn(source, 'commit')) sha1(source.commit, `result.components[${index}].source.commit`); for (const key of ['treeDigest', 'artifactDigest']) if (hasOwn(source, key)) digest(source[key], `result.components[${index}].source.${key}`);
-    if (!['succeeded', 'failed', 'skipped'].includes(item.status)) fail('schema_invalid', 'invalid component status', `result.components[${index}].status`); if (hasOwn(item, 'build')) validateStep(item.build, `result.components[${index}].build`); if (hasOwn(item, 'tests')) validateStep(item.tests, `result.components[${index}].tests`);
+    if (!['succeeded', 'failed', 'skipped'].includes(item.status)) fail('schema_invalid', 'invalid component status', `result.components[${index}].status`); if (hasOwn(item, 'build')) validateStep(item.build, `result.components[${index}].build`); if (hasOwn(item, 'tests')) validateStep(item.tests, `result.components[${index}].tests`); if (hasOwn(item, 'steps')) { array(item.steps, `result.components[${index}].steps`); item.steps.forEach((step, stepIndex) => validateResultStep(step, `result.components[${index}].steps[${stepIndex}]`)); }
     array(item.outputs, `result.components[${index}].outputs`).forEach((output, outputIndex) => { const entry = record(output, `result.components[${index}].outputs[${outputIndex}]`); unknown(entry, new Set(['name', 'path', 'sha256', 'bytes', 'present']), `result.components[${index}].outputs[${outputIndex}]`); text(entry.name, `result.components[${index}].outputs[${outputIndex}].name`); safePath(entry.path, `result.components[${index}].outputs[${outputIndex}].path`); if (hasOwn(entry, 'sha256')) digest(entry.sha256, `result.components[${index}].outputs[${outputIndex}].sha256`); if (hasOwn(entry, 'bytes')) integer(entry.bytes, `result.components[${index}].outputs[${outputIndex}].bytes`); if (typeof entry.present !== 'boolean') fail('schema_invalid', 'must be boolean', `result.components[${index}].outputs[${outputIndex}].present`); });
   });
   array(result.diagnostics, 'result.diagnostics').forEach((value, index) => { const item = record(value, `result.diagnostics[${index}]`); unknown(item, new Set(['code', 'message', 'pickId', 'path', 'details']), `result.diagnostics[${index}]`); text(item.code, `result.diagnostics[${index}].code`); text(item.message, `result.diagnostics[${index}].message`); if (hasOwn(item, 'pickId')) text(item.pickId, `result.diagnostics[${index}].pickId`); if (hasOwn(item, 'path')) safePath(item.path, `result.diagnostics[${index}].path`); if (hasOwn(item, 'details')) record(item.details, `result.diagnostics[${index}].details`); });

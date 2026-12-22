@@ -28,8 +28,9 @@ export interface BundleCommand { name: string; target: string; component: string
 export interface BundleRequirements { facts?: readonly FactRequirement[]; needs?: readonly TargetNeed[] }
 export interface BundleManifest { form: 'bitagent.composition.bundle/1'; bundleId: string; compositionId: string; family: string; product: string; lockDigest: Sha256; tool: BundleTool; mode: BundleMode; components: readonly BundledComponent[]; files: readonly BundledFile[]; entrypoints: readonly BundleEntrypoint[]; commands?: readonly BundleCommand[]; requirements?: BundleRequirements; reproducibility: { mode: 'portable-source' | 'host-runtime' | 'pinned-runtime'; deterministicArchive: boolean; sourceDateEpoch: number; environmentPinned: boolean; limitations: readonly string[] } }
 export interface StepEvidence { status: 'passed' | 'failed' | 'skipped'; operation: string; exitCode?: number; stdoutDigest?: Sha256; stderrDigest?: Sha256; durationMs?: number }
+export interface ResultStep extends StepEvidence { name: string; order: number }
 export interface OutputEvidence { name: string; path: string; sha256?: Sha256; bytes?: number; present: boolean }
-export interface ComponentBuildResult { pickId: string; role: string; source: { repository?: string; commit?: Sha1; treeDigest?: Sha256; artifactDigest?: Sha256 }; status: 'succeeded' | 'failed' | 'skipped'; build?: StepEvidence; tests?: StepEvidence; outputs: readonly OutputEvidence[] }
+export interface ComponentBuildResult { pickId: string; role: string; source: { repository?: string; commit?: Sha1; treeDigest?: Sha256; artifactDigest?: Sha256 }; status: 'succeeded' | 'failed' | 'skipped'; build?: StepEvidence; tests?: StepEvidence; steps?: readonly ResultStep[]; outputs: readonly OutputEvidence[] }
 export interface Diagnostic { code: string; message: string; pickId?: string; path?: string; details?: Readonly<Record<string, unknown>> }
 export interface MachineFactValues { form: 'bitspark.machine-fact-values/v1'; facts: Readonly<Record<string, string>> }
 export interface EnvironmentFingerprint extends MachineFactValues {}
