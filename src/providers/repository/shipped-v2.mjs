@@ -140,6 +140,17 @@ function checkTargetRequirements(target, targetName) {
 }
 }
 
+function targetReaches(targets, name, wanted, active = new Set()) {
+  if (name === undefined || active.has(name)) return false;
+  if (name === wanted) return true;
+  const target = targets?.targets?.[name];
+  if (target === undefined) return false;
+  active.add(name);
+  const reaches = (target.children ?? []).some((child) => targetReaches(targets, child, wanted, active));
+  active.delete(name);
+  return reaches;
+}
+
 async function runLifecycleTarget(targets, name, workspace, signal, limits, environment = {}) {
   if (name === undefined) return [];
   const target = targets?.targets?.[name];
@@ -288,7 +299,7 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         const targetsPath = path.join(workspace, '.bitagent', 'targets.json');
         const targets = (() => { try { return JSON.parse(readFileSync(targetsPath, 'utf8')); } catch { return undefined; } })();
         const environment = targetSourceEnvironment(targets, request, sourceByPick, sources.inputs, workspace);
-        const installSteps = targets?.targets?.install !== undefined && pick.buildProfile !== 'install'
+        const installSteps = targets?.targets?.install !== undefined && !targetReaches(targets, pick.buildProfile, 'install')
           ? await runLifecycleTarget(targets, 'install', workspace, signal, limits, environment)
           : [];
         const buildSteps = [...installSteps, ...await runLifecycleTarget(targets, pick.buildProfile, workspace, signal, limits, environment)];
