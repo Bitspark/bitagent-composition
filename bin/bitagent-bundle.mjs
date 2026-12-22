@@ -18,6 +18,7 @@ import {
   validateLock,
 } from '../src/data/model.mjs';
 import { composeBundle, verifyArchiveFile } from '../src/providers/repository-composition.mjs';
+import { verifyMaterializedTree } from '../src/providers/repository/tree-verification.mjs';
 
 const EXIT = Object.freeze({
   ok: 0,
@@ -28,6 +29,7 @@ const EXIT = Object.freeze({
   output: 5,
   policy: 6,
   archive: 7,
+  tree: 8,
 });
 
 const usage = `Usage:
@@ -35,6 +37,7 @@ const usage = `Usage:
   bitagent-bundle plan --options options.json
   bitagent-bundle compose --options options.json --sources sources.json --out directory
   bitagent-bundle verify --archive bundle.zip --into directory [--result result.json] [--request request.json]
+  bitagent-bundle verify --tree directory
   bitagent-bundle verify --manifest manifest.json [--result result.json] [--request request.json]
   bitagent-bundle inspect --manifest manifest.json
   bitagent-bundle audit --config audit.json`;
@@ -81,6 +84,7 @@ function errorCode(error, fallback = 'schema') {
   if (code.includes('identity')) return 'identity_mismatch';
   if (code.includes('dependency') || code.includes('cycle') || code.includes('interface') || code.includes('role') || code.includes('source') || code.includes('commit') || code.includes('declaration')) return 'graph';
   if (code.includes('archive')) return 'archive';
+  if (code.includes('tree')) return 'tree';
   if (code.includes('policy') || code.includes('execution')) return 'policy';
   if (code.includes('output')) return 'output';
   if (code.includes('build') || code.includes('test')) return 'build';
@@ -120,6 +124,12 @@ async function runCompose(options) {
 }
 
 function runVerify(options) {
+  if (options.tree !== undefined) {
+    if (options.archive !== undefined || options.manifest !== undefined) throw Object.assign(new Error('--tree cannot be combined with --archive or --manifest'), { code: 'tree_invalid' });
+    const checked = verifyMaterializedTree({ treePath: requireOption(options, 'tree') });
+    process.stdout.write(`${JSON.stringify({ ok: true, form: bundleManifestForm, bundleId: checked.manifest.bundleId, lockDigest: checked.manifest.lockDigest, files: checked.files, rootDirectory: checked.rootDirectory })}\n`);
+    return;
+  }
   if (options.archive !== undefined) {
     const request = options.request === undefined ? undefined : validateBundleRequest(readJson(options.request));
     const verified = verifyArchiveFile({

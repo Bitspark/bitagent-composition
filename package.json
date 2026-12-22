@@ -67,7 +67,7 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/data/pack/model.mjs && node --check src/data/composition/model.mjs && node --check src/providers/archive-composition.mjs && node --check src/providers/repository-composition.mjs && node --check bin/bitagent-bundle.mjs"
+    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/data/pack/model.mjs && node --check src/data/composition/model.mjs && node --check src/providers/archive-composition.mjs && node --check src/providers/repository-composition.mjs && node --check src/providers/repository/tree-verification.mjs && node --check src/providers/repository/verify-tree-standalone.mjs && node --check bin/bitagent-bundle.mjs"
   },
   "devDependencies": {
     "typescript": "7.0.2"
