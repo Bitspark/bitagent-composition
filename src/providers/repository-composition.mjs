@@ -44,6 +44,7 @@ import { writeZip as archiveWriteZip, parseZip as archiveParseZip, extractEntrie
 import { verifyArchiveEntries as archiveVerifyArchiveEntries } from './repository/archive-format.mjs';
 import { BundleOperationError } from './archive-errors.mjs';
 import { bytesOf, compareUtf16, composeBundleDeclaration, decomposeBundleArchive, digestBytes, ensureUniqueArchiveEntries, extractBundleArchive, genericBundleArchiveForm, publishFile, readArchiveBytes, safeArchivePath, writePublishedFile } from './archive-composition.mjs';
+import { renderBundleReaderPage } from './bundle-reader-page.mjs';
 
 const SHA1 = /^[0-9a-f]{40}$/;
 const SHA256 = /^sha256:[0-9a-f]{64}$/;
@@ -683,11 +684,16 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     if (commands.length === 0 && request.output.mode !== 'source') runtimeLimitations.push('no consumer command was selected by a runProfile');
     if (request.output.mode === 'runtime-and-source') runtimeLimitations.push('source files are included alongside runtime files');
     const uniqueRequirements = (values) => [...new Map(values.map((value) => [canonicalJson(value), value])).values()].sort((left, right) => compareUtf16(canonicalJson(left), canonicalJson(right)));
-    const manifest = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands: commands.sort((left, right) => compareUtf16(left.name, right.name)), requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
+    const manifestBase = validateBundleManifest({ form: 'bitagent.composition.bundle/1', bundleId: `${request.lock.compositionId}-${lockDigest.slice(7, 23)}`, compositionId: request.lock.compositionId, family: request.lock.family, product: request.lock.product, lockDigest, tool: toolInfo(), mode: request.output.mode, components, files: manifestFiles, entrypoints: entrypoints.sort((left, right) => compareUtf16(left.name, right.name)), commands: commands.sort((left, right) => compareUtf16(left.name, right.name)), requirements: { facts: uniqueRequirements(requirementFacts), needs: uniqueRequirements(requirementNeeds) }, reproducibility: { mode: request.output.mode === 'source' ? 'portable-source' : 'host-runtime', deterministicArchive: true, sourceDateEpoch: request.build?.sourceDateEpoch ?? 0, environmentPinned: false, limitations: runtimeLimitations } });
+    const readerName = `${rootDirectory}/README.md`;
+    const readerBytes = Buffer.from(renderBundleReaderPage(manifestBase, { rootDirectory }), 'utf8');
+    const readerEntry = { name: readerName, bytes: readerBytes, executable: false, kind: 'metadata' };
+    const readerDescriptor = { path: readerName, size: readerBytes.length, sha256: digestBytes(readerBytes), executable: false, kind: 'metadata', type: 'file' };
+    const manifest = validateBundleManifest({ ...manifestBase, files: [...manifestFiles, readerDescriptor].sort((left, right) => compareUtf16(left.path, right.path)) });
     const manifestBytes = bytesOf(manifest);
     const manifestEntry = { name: `${rootDirectory}/manifest.json`, bytes: manifestBytes, executable: false, kind: 'manifest' };
-    ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry]);
-    const zipBytes = archiveWriteZip([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, manifestEntry], request.build?.sourceDateEpoch ?? 0, { maxArchiveBytes: request.verification?.maxArchiveBytes });
+    ensureUniqueArchiveEntries([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, readerEntry, manifestEntry]);
+    const zipBytes = archiveWriteZip([lockEntry, ...(platformEntry ? [platformEntry] : []), ...allSourceFiles, readerEntry, manifestEntry], request.build?.sourceDateEpoch ?? 0, { maxArchiveBytes: request.verification?.maxArchiveBytes });
     mkdirSync(path.dirname(archivePath), { recursive: true });
     temporary = `${archivePath}.tmp-${process.pid}-${Date.now()}`;
     extraction = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-reopen-'));
