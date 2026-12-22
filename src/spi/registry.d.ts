@@ -15,9 +15,16 @@ export interface DataPackRegistrySurface {
 }
 
 export type CachePolicy = 'none' | 'operation' | 'session' | 'persistent';
+export interface DataPackCacheRecord {
+  readonly form: 'bitspark.bundle-cache-record/1';
+  readonly phase: 'compose' | 'decompose';
+  readonly inputHash: Sha256;
+  readonly outputHash: Sha256;
+  readonly value: DataPackDeclaration | DataPackMaterialization;
+}
 export interface DataPackCacheStore {
-  get(key: string): Awaitable<DataPackDeclaration | DataPackMaterialization | undefined>;
-  set(key: string, value: DataPackDeclaration | DataPackMaterialization): Awaitable<void>;
+  get(key: string): Awaitable<DataPackCacheRecord | undefined>;
+  set(key: string, value: DataPackCacheRecord): Awaitable<void>;
 }
 export interface DataPackRegistryOptions extends RegistryOptions {
   readonly scopeFactory?: OperationScopeFactory;
@@ -28,6 +35,7 @@ export interface DataPackRegistryOptions extends RegistryOptions {
   readonly codecVersion?: string;
   readonly providerIdentity?: string;
   readonly executionPolicy?: string;
+  readonly capabilityFingerprint?: string;
   readonly cacheStore?: DataPackCacheStore;
 }
 

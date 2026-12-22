@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { BundleRegistry, digestBundleDeclaration } from '../src/index.mjs';
+import { BundleRegistry, capability, digestBundleDeclaration } from '../src/index.mjs';
 
 const declaration = (kind, facts = [], slots = {}) => ({ kind, facts, slots });
+
+test('filesystem registry rejects persistent semantic cache configuration', () => {
+  assert.throws(() => new BundleRegistry({ cachePolicy: 'persistent', cacheStore: { get() {}, set() {} } }), (error) => error.code === 'cache_policy_invalid');
+});
 
 test('recursive registry resolves named slots and returns a bundle directory', async () => {
   const registry = new BundleRegistry();
@@ -76,6 +80,33 @@ test('registry reuses a completed recipe and rejects recursive declaration cycle
     const cycle = declaration('fixture.leaf/1', [['value', 'cycle']]);
     cycle.slots.self = [cycle];
     await assert.rejects(() => registry.compose(cycle), (error) => error.code === 'bundle_cycle');
+  } finally {
+    registry.close();
+  }
+});
+
+test('registry does not reuse filesystem handles across un-fingerprinted capability bindings', async () => {
+  const token = capability('filesystem-bound-service');
+  const registry = new BundleRegistry();
+  try {
+    let calls = 0;
+    registry.register('fixture.bound/1', {
+      compose(pack, context) {
+        calls += 1;
+        const service = context.context().acquire(token);
+        context.context().writeFile('source.txt', Buffer.from(service.source));
+        return { kind: pack.kind, facts: [['source', service.source]], slots: pack.slots };
+      },
+    });
+    const declarationValue = declaration('fixture.bound/1');
+    const first = await registry.compose(declarationValue, { capabilityBindings: [{ capability: token, acquire: () => ({ source: 'A' }) }] });
+    const second = await registry.compose(declarationValue, { capabilityBindings: [{ capability: token, acquire: () => ({ source: 'B' }) }] });
+    assert.equal(calls, 2);
+    assert.deepEqual(first.facts, [['source', 'A']]);
+    assert.deepEqual(second.facts, [['source', 'B']]);
+    assert.notEqual(first.path, second.path);
+    assert.equal(readFileSync(path.join(first.path, 'source.txt'), 'utf8'), 'A');
+    assert.equal(readFileSync(path.join(second.path, 'source.txt'), 'utf8'), 'B');
   } finally {
     registry.close();
   }

@@ -31,6 +31,12 @@ function cliRequest(source, archivePath) {
   return createBundleRequest({ lock, expectedLockDigest: digestLock(lock), output: { archivePath, format: 'zip', mode: 'source', includeEvidence: false, includeTestReports: false, rootDirectory: 'cli-fixture' }, build: { installDependencies: false, runTests: false, failOnTestFailure: true, cleanCheckout: true, cachePolicy: 'disabled', sourceDateEpoch: 0 }, verification: { verifyGitCommit: true, verifyTreeDigest: false, verifyInterfaceClaims: true, reopenArchive: true }, execution: { network: 'off' } });
 }
 
+function alignedContractFixture(name, lockDigest) {
+  const value = parseJson(readFileSync(fixture(name), 'utf8'));
+  if (name === 'valid-manifest.json' || name === 'valid-result.json') value.lockDigest = lockDigest;
+  return value;
+}
+
 test('lock verify prints the canonical versioned digest', () => {
   const result = run('lock', 'verify', '--file', fixture('valid-lock.json'));
   assert.equal(result.status, 0, result.stderr);
@@ -187,13 +193,17 @@ test('verify binds a result requestDigest when a request is supplied', () => {
   const directory = mkdtempSync(path.join(root, 'test', '.verify-'));
   try {
     const request = parseJson(readFileSync(fixture('valid-request.json'), 'utf8'));
-    const result = parseJson(readFileSync(fixture('valid-result.json'), 'utf8'));
+    const lockDigest = digestLock(request.lock);
+    const manifest = alignedContractFixture('valid-manifest.json', lockDigest);
+    const result = alignedContractFixture('valid-result.json', lockDigest);
     result.requestDigest = digestBundleRequest(request);
     const requestFile = path.join(directory, 'request.json');
+    const manifestFile = path.join(directory, 'manifest.json');
     const resultFile = path.join(directory, 'result.json');
     writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(manifestFile, JSON.stringify(manifest));
     writeFileSync(resultFile, JSON.stringify(result));
-    const verified = run('verify', '--manifest', fixture('valid-manifest.json'), '--result', resultFile, '--request', requestFile);
+    const verified = run('verify', '--manifest', manifestFile, '--result', resultFile, '--request', requestFile);
     assert.equal(verified.status, 0, verified.stderr);
   } finally {
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -204,23 +214,29 @@ test('verify rejects a request whose lock identity differs from the manifest', (
   const directory = mkdtempSync(path.join(root, 'test', '.verify-'));
   try {
     const request = parseJson(readFileSync(fixture('valid-request.json'), 'utf8'));
-    const result = parseJson(readFileSync(fixture('valid-result.json'), 'utf8'));
+    const baseRequest = parseJson(readFileSync(fixture('valid-request.json'), 'utf8'));
+    const baseLockDigest = digestLock(baseRequest.lock);
+    const manifest = alignedContractFixture('valid-manifest.json', baseLockDigest);
+    const result = alignedContractFixture('valid-result.json', digestLock(request.lock));
     request.lock.compositionId = 'different-composition';
     result.requestDigest = digestBundleRequest(request);
     const requestFile = path.join(directory, 'request.json');
+    const manifestFile = path.join(directory, 'manifest.json');
     const resultFile = path.join(directory, 'result.json');
     writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(manifestFile, JSON.stringify(manifest));
     writeFileSync(resultFile, JSON.stringify(result));
-    const rejected = run('verify', '--manifest', fixture('valid-manifest.json'), '--result', resultFile, '--request', requestFile);
+    const rejected = run('verify', '--manifest', manifestFile, '--result', resultFile, '--request', requestFile);
     assert.notEqual(rejected.status, 0);
     assert.equal(JSON.parse(rejected.stdout).code, 'identity_mismatch');
     assert.match(rejected.stderr, /lockDigest/i);
 
-    const manifest = parseJson(readFileSync(fixture('valid-manifest.json'), 'utf8'));
-    manifest.compositionId = 'different-composition';
-    const manifestFile = path.join(directory, 'manifest.json');
-    writeFileSync(manifestFile, JSON.stringify(manifest));
-    const compositionRejected = run('verify', '--manifest', manifestFile, '--result', fixture('valid-result.json'), '--request', fixture('valid-request.json'));
+    const compositionManifest = alignedContractFixture('valid-manifest.json', baseLockDigest);
+    compositionManifest.compositionId = 'different-composition';
+    const compositionResult = alignedContractFixture('valid-result.json', baseLockDigest);
+    writeFileSync(manifestFile, JSON.stringify(compositionManifest));
+    writeFileSync(resultFile, JSON.stringify(compositionResult));
+    const compositionRejected = run('verify', '--manifest', manifestFile, '--result', resultFile, '--request', fixture('valid-request.json'));
     assert.notEqual(compositionRejected.status, 0);
     assert.equal(JSON.parse(compositionRejected.stdout).code, 'identity_mismatch');
     assert.match(compositionRejected.stderr, /compositionId/i);
@@ -233,13 +249,17 @@ test('verify rejects a result requestDigest mismatch', () => {
   const directory = mkdtempSync(path.join(root, 'test', '.verify-'));
   try {
     const request = parseJson(readFileSync(fixture('valid-request.json'), 'utf8'));
-    const result = parseJson(readFileSync(fixture('valid-result.json'), 'utf8'));
+    const lockDigest = digestLock(request.lock);
+    const manifest = alignedContractFixture('valid-manifest.json', lockDigest);
+    const result = alignedContractFixture('valid-result.json', lockDigest);
     result.requestDigest = 'sha256:0000000000000000000000000000000000000000000000000000000000000000';
     const requestFile = path.join(directory, 'request.json');
+    const manifestFile = path.join(directory, 'manifest.json');
     const resultFile = path.join(directory, 'result.json');
     writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(manifestFile, JSON.stringify(manifest));
     writeFileSync(resultFile, JSON.stringify(result));
-    const rejected = run('verify', '--manifest', fixture('valid-manifest.json'), '--result', resultFile, '--request', requestFile);
+    const rejected = run('verify', '--manifest', manifestFile, '--result', resultFile, '--request', requestFile);
     assert.notEqual(rejected.status, 0);
     assert.equal(JSON.parse(rejected.stdout).code, 'identity_mismatch');
     assert.match(rejected.stderr, /requestDigest/i);

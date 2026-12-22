@@ -1,4 +1,5 @@
 import { cpSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { canonicalJson } from '../data/json.mjs';
@@ -7,6 +8,14 @@ import { createBundleInput } from './bundle-input.mjs';
 import { DataPackRegistry } from '../core/registry.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digestText = (value) => `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
+
+function hasEntries(value) {
+  if (value === undefined || value === null) return false;
+  if (typeof value.size === 'number') return value.size > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
 
 function freezeTree(value) {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -310,10 +319,14 @@ export class BundleRegistry {
   #scopeFactory;
   #capabilityProviders;
   #capabilityBindings;
+  #capabilityFingerprint;
+  #environmentFingerprint;
+  #realizationCounter = 0;
   #dataRegistry;
   #physicalByMaterializedHash = new Map();
 
-  constructor({ sessionDirectory = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityProviders = undefined, capabilityBindings = undefined, cachePolicy = 'operation', environmentFingerprint = 'filesystem', codecVersion = '1', providerIdentity = 'filesystem', executionPolicy = 'default', cacheStore = undefined } = {}) {
+  constructor({ sessionDirectory = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityProviders = undefined, capabilityBindings = undefined, capabilityFingerprint = undefined, cachePolicy = 'operation', environmentFingerprint = 'filesystem', codecVersion = '1', providerIdentity = 'filesystem', executionPolicy = 'default', cacheStore = undefined } = {}) {
+    if (cachePolicy === 'persistent') fail('cache_policy_invalid', 'BundleRegistry cannot use persistent cache because its cache store contains data packs without filesystem roots');
     if (sessionDirectory === undefined) {
       this.sessionDirectory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-bundle-session-'));
       this.#ownsSession = true;
@@ -331,6 +344,8 @@ export class BundleRegistry {
     normalizeCapabilityBindings(capabilityBindings);
     this.#capabilityProviders = capabilityProviders === undefined ? undefined : new Map(capabilityProviders);
     this.#capabilityBindings = capabilityBindings === undefined ? undefined : [...capabilityBindings];
+    this.#capabilityFingerprint = capabilityFingerprint;
+    this.#environmentFingerprint = environmentFingerprint;
     this.#scopeFactory = operationScopeFactory ?? scopeFactory ?? { openOperation: ({ signal, capabilityProviders: providers, capabilityBindings: bindings } = {}) => createOperationScope(signal, providers, bindings) };
     if (!isRecord(this.#scopeFactory) || typeof this.#scopeFactory.openOperation !== 'function') fail('operation_invalid', 'scopeFactory must provide openOperation(options)');
     const adapter = (base, pathValue = []) => Object.freeze({
@@ -342,9 +357,30 @@ export class BundleRegistry {
       close: (outcome) => base.close(outcome?.status ?? outcome, outcome?.error),
     });
     this.#dataRegistry = new DataPackRegistry({
-      cachePolicy, environmentFingerprint, codecVersion, providerIdentity, executionPolicy, cacheStore,
-      operationScopeFactory: { openOperation: ({ signal, capabilityProviders, capabilityBindings } = {}) => { const selectedBindings = capabilityBindings && typeof capabilityBindings.size === 'number' && capabilityBindings.size === 0 ? this.#capabilityBindings : (capabilityBindings ?? this.#capabilityBindings); return adapter(this.#scopeFactory.openOperation({ signal, capabilityProviders: capabilityProviders ?? this.#capabilityProviders, capabilityBindings: selectedBindings })); } },
+      cachePolicy, environmentFingerprint, codecVersion, providerIdentity, executionPolicy, capabilityFingerprint, cacheStore,
+      operationScopeFactory: { openOperation: ({ signal, capabilityProviders, capabilityBindings } = {}) => { const selectedBindings = capabilityBindings ?? this.#capabilityBindings; return adapter(this.#scopeFactory.openOperation({ signal, capabilityProviders: capabilityProviders ?? this.#capabilityProviders, capabilityBindings: selectedBindings })); } },
     });
+  }
+
+  #operationOptions(options = {}) {
+    return {
+      ...options,
+      capabilityProviders: options.capabilityProviders ?? this.#capabilityProviders,
+      capabilityBindings: options.capabilityBindings ?? this.#capabilityBindings,
+      capabilityFingerprint: options.capabilityFingerprint ?? this.#capabilityFingerprint,
+    };
+  }
+
+  #realizationNamespace(options = {}) {
+    const capabilityProviders = options.capabilityProviders ?? this.#capabilityProviders;
+    const capabilityBindings = options.capabilityBindings ?? this.#capabilityBindings;
+    const capabilityFingerprint = options.capabilityFingerprint ?? this.#capabilityFingerprint;
+    const environmentFingerprint = options.environmentFingerprint ?? this.#environmentFingerprint;
+    if ((hasEntries(capabilityProviders) || hasEntries(capabilityBindings)) && capabilityFingerprint === undefined) {
+      this.#realizationCounter += 1;
+      return digestText(canonicalJson({ environmentFingerprint, realization: this.#realizationCounter }));
+    }
+    return digestText(canonicalJson({ environmentFingerprint, capabilityFingerprint: capabilityFingerprint ?? 'none' }));
   }
 
   register(kind, implementation, contexts = undefined, schema = undefined) {
@@ -363,7 +399,7 @@ export class BundleRegistry {
       try {
         contract = isRecord(registrationSchema) && Object.hasOwn(registrationSchema, 'logical') && Object.hasOwn(registrationSchema, 'materialized')
           ? validateDataPackContract({ kind, ...registrationSchema }, kind)
-          : { kind, logical: validateKindSlotSchema(registrationSchema), materialized: validateKindSlotSchema(registrationSchema), slotMode: 'preserve' };
+          : { kind, logical: validateKindSlotSchema(registrationSchema), materialized: validateKindSlotSchema(registrationSchema), materializedSlots: 'preserve' };
       } catch (error) { fail('schema_invalid', `kind ${kind} has an invalid data-pack contract: ${error instanceof Error ? error.message : String(error)}`); }
     }
     const composeContext = typeof contextOptions === 'function'
@@ -377,7 +413,7 @@ export class BundleRegistry {
       kind,
       logical: { ports: {}, unknownPorts: 'allow' },
       materialized: { ports: {}, unknownPorts: 'allow' },
-      slotMode: 'preserve',
+      materializedSlots: 'preserve',
     };
     try {
       const registry = this;
@@ -395,11 +431,8 @@ export class BundleRegistry {
             meta,
           );
           const outputPack = { ...output, slots: Object.fromEntries(Object.entries(output?.slots ?? {}).map(([slot, packs]) => [slot, packs.map((pack) => pack?.materialized ?? pack)])) };
-          registry.#ensureMaterializedKinds(outputPack);
-          const materialized = freezeTree(materializedBundle(outputPack, kind, (childKind) => registry.#implementations.get(childKind)?.contract ?? {
-            kind: childKind, logical: { ports: {}, unknownPorts: 'allow' }, materialized: { ports: {}, unknownPorts: 'allow' }, slotMode: 'replace',
-          }));
-          if (registration.contract?.slotMode === 'preserve' && canonicalJson(materialized.slots) !== canonicalJson(node.slots)) fail('materialization_invalid', 'implementation must preserve the recursively materialized child slots', { kind, path: meta.path });
+          const materialized = freezeTree(materializedBundle(outputPack, kind, (childKind) => registry.#implementations.get(childKind)?.contract));
+          if (registration.contract?.materializedSlots === 'preserve' && canonicalJson(materialized.slots) !== canonicalJson(node.slots)) fail('materialization_invalid', 'implementation must preserve the recursively materialized child slots', { kind, path: meta.path });
           registry.#physicalByMaterializedHash.set(registry.#dataRegistry.hash(materialized, 'materialized'), context.root);
           return materialized;
         },
@@ -418,7 +451,7 @@ export class BundleRegistry {
     } catch (error) {
       fail(error?.code ?? 'kind_invalid', `kind ${kind} has an invalid data-pack contract: ${error?.message ?? String(error)}`);
     }
-    this.#implementations.set(kind, { implementation, composeContext, decomposeContext, contract });
+    this.#implementations.set(kind, { implementation, composeContext, decomposeContext, contract: dataContract });
     return this;
   }
 
@@ -446,44 +479,9 @@ export class BundleRegistry {
     }
   }
 
-  #ensureMaterializedKinds(pack) {
-    for (const children of Object.values(pack?.slots ?? {})) {
-      for (const child of children ?? []) {
-        if (!this.#implementations.has(child.kind)) {
-          try {
-            this.#dataRegistry.register(child.kind, { createComposeContext: () => undefined, compose: (node) => node, createDecomposeContext: () => undefined, decompose: (node) => node }, {
-              form: 'bitspark.bundle-kind-contract/1', kind: child.kind,
-              logical: { ports: {}, unknownPorts: 'allow' }, materialized: { ports: {}, unknownPorts: 'allow' }, slotMode: 'replace',
-            });
-          } catch (error) { if (error?.code !== 'kind_duplicate') throw error; }
-        }
-        this.#ensureMaterializedKinds(child);
-      }
-    }
-  }
-
-  #ensureLogicalKinds(pack, active = new WeakSet()) {
-    if (!isRecord(pack) || active.has(pack)) return;
-    active.add(pack);
-    for (const children of Object.values(pack?.slots ?? {})) {
-      for (const child of children ?? []) {
-        if (!this.#implementations.has(child.kind)) {
-          try {
-            this.#dataRegistry.register(child.kind, { createComposeContext: () => undefined, compose: (node) => node, createDecomposeContext: () => undefined, decompose: (node) => node }, {
-              form: 'bitspark.bundle-kind-contract/1', kind: child.kind,
-              logical: { ports: {}, unknownPorts: 'allow' }, materialized: { ports: {}, unknownPorts: 'allow' }, slotMode: 'replace',
-            });
-          } catch (error) { if (error?.code !== 'kind_duplicate') throw error; }
-        }
-        this.#ensureLogicalKinds(child, active);
-      }
-    }
-    active.delete(pack);
-  }
-
   canonicalize(declaration, phase = 'logical') {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
-    try { if (phase === 'logical') this.#ensureLogicalKinds(declaration); return this.#dataRegistry.canonicalize(declaration, phase); }
+    try { return this.#dataRegistry.canonicalize(declaration, phase); }
     catch (error) {
       if (error instanceof BundleRegistryError) throw error;
       fail(error?.code ?? 'schema_invalid', error?.message ?? String(error), error?.details);
@@ -491,7 +489,7 @@ export class BundleRegistry {
   }
 
   hash(pack, phase = 'logical') {
-    try { if (phase === 'logical') this.#ensureLogicalKinds(pack); return this.#dataRegistry.hash(pack, phase); }
+    try { return this.#dataRegistry.hash(pack, phase); }
     catch (error) {
       if (error instanceof BundleRegistryError) throw error;
       fail(error?.code ?? 'schema_invalid', error?.message ?? String(error), error?.details);
@@ -502,23 +500,25 @@ export class BundleRegistry {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
     const canonical = this.canonicalize(declaration, 'logical');
     const recipeHash = this.#dataRegistry.hash(canonical, 'logical');
-    const cached = this.#completed.get(recipeHash);
+    const realizationNamespace = this.#realizationNamespace(options);
+    const cacheKey = `${realizationNamespace}:${recipeHash}`;
+    const cached = this.#completed.get(cacheKey);
     if (cached !== undefined) return cached;
-    const pending = this.#inFlight.get(recipeHash);
+    const pending = this.#inFlight.get(cacheKey);
     if (pending !== undefined) return pending;
     const operation = (async () => {
     try {
-      const materialized = await this.#dataRegistry.compose(canonical, options);
-      return this.#publishTree(canonical, materialized);
+      const materialized = await this.#dataRegistry.compose(canonical, this.#operationOptions(options));
+      return this.#publishTree(canonical, materialized, new Map(), realizationNamespace);
     } catch (error) {
       if (error instanceof BundleRegistryError) throw error;
       const cause = error?.details?.cause;
       fail(cause?.code ?? error?.code ?? 'materialization_failed', cause?.message ?? error?.message ?? String(error), error?.details);
     }
     })();
-    this.#inFlight.set(recipeHash, operation);
+    this.#inFlight.set(cacheKey, operation);
     try { return await operation; }
-    finally { if (this.#inFlight.get(recipeHash) === operation) this.#inFlight.delete(recipeHash); }
+    finally { if (this.#inFlight.get(cacheKey) === operation) this.#inFlight.delete(cacheKey); }
   }
 
   async decompose(bundle, options = {}) {
@@ -528,7 +528,7 @@ export class BundleRegistry {
     if (!isWithin(this.#recipeDirectory, root)) fail('bundle_invalid', 'decompose input must be a completed recipe in this registry session', { path: root });
     const pack = bundle.materialized ?? this.#toMaterialized(bundle);
     this.#rememberHandleTree(bundle, pack);
-    try { return await this.#dataRegistry.decompose(pack, options); }
+    try { return await this.#dataRegistry.decompose(pack, this.#operationOptions(options)); }
     catch (error) {
       if (error instanceof BundleRegistryError) throw error;
       fail(error?.code ?? 'decomposition_failed', error?.message ?? String(error), error?.details);
@@ -537,29 +537,30 @@ export class BundleRegistry {
 
   async decomposePack(pack, options = {}) {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
-    return this.#dataRegistry.decompose(pack, options);
+    return this.#dataRegistry.decompose(pack, this.#operationOptions(options));
   }
 
-  #publishTree(declaration, materialized, cache = new Map()) {
+  #publishTree(declaration, materialized, cache = new Map(), realizationNamespace = digestText('default')) {
     const recipeHash = this.#dataRegistry.hash(declaration, 'logical');
-    const completed = this.#completed.get(recipeHash);
+    const cacheKey = `${realizationNamespace}:${recipeHash}`;
+    const completed = this.#completed.get(cacheKey);
     if (completed !== undefined) return completed;
-    if (cache.has(recipeHash)) return cache.get(recipeHash);
+    if (cache.has(cacheKey)) return cache.get(cacheKey);
     const children = {};
     for (const [slot, packs] of Object.entries(materialized.slots)) {
-      children[slot] = packs.map((pack, index) => this.#publishTree(declaration.slots[slot]?.[index] ?? pack, pack, cache));
+      children[slot] = packs.map((pack, index) => this.#publishTree(declaration.slots[slot]?.[index] ?? pack, pack, cache, realizationNamespace));
     }
     const source = this.#physicalByMaterializedHash.get(this.#dataRegistry.hash(materialized, 'materialized'));
     if (source === undefined) return materialized;
-    const destination = path.join(this.#recipeDirectory, recipeHash.slice('sha256:'.length));
+    const destination = path.join(this.#recipeDirectory, `${realizationNamespace.slice('sha256:'.length)}-${recipeHash.slice('sha256:'.length)}`);
     if (path.resolve(source) !== path.resolve(destination)) {
       if (existsSync(destination)) rmSync(destination, { recursive: true, force: true });
       renameSync(source, destination);
     }
     ensureSafeTree(destination);
     const handle = Object.freeze({ kind: materialized.kind, path: realpathSync(destination), facts: materialized.facts, slots: Object.freeze(children), materialized });
-    cache.set(recipeHash, handle);
-    this.#completed.set(recipeHash, handle);
+    cache.set(cacheKey, handle);
+    this.#completed.set(cacheKey, handle);
     this.#materializedForHandle.set(handle, materialized);
     this.#handleForMaterialized.set(materialized, handle);
     this.#physicalByMaterializedHash.set(this.#dataRegistry.hash(materialized, 'materialized'), handle.path);
@@ -568,7 +569,7 @@ export class BundleRegistry {
 
   async withOperation(callback, options = {}) {
     if (this.#closed) fail('registry_closed', 'bundle registry is closed');
-    return this.#dataRegistry.withOperation(callback, options);
+    return this.#dataRegistry.withOperation(callback, this.#operationOptions(options));
   }
 
   #toMaterialized(bundle) {

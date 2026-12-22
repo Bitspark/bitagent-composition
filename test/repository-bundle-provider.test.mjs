@@ -7,6 +7,7 @@ import {
   repositoryArtifactKind,
   repositoryBundleKind,
   repositoryBundleContract,
+  repositoryComponentKind,
   repositoryLockKind,
   repositoryManifestKind,
   repositoryPickKind,
@@ -23,6 +24,11 @@ const services = () => ({
   archives: { write() {}, read() {}, verify() {} },
   artifacts: { put() {}, resolve() {} },
 });
+
+const registerReferenceKinds = (registry) => {
+  const identity = { compose: async (node) => node, decompose: async (node) => node };
+  for (const kind of [repositoryArtifactKind, repositoryManifestKind, repositoryComponentKind]) registry.register(kind, identity);
+};
 
 test('repository provider codec returns a recursive materialized pack with an artifact reference', async () => {
   const capabilitySet = services();
@@ -90,6 +96,7 @@ test('repository provider service factories resolve per operation and can regist
     const leaf = { compose: async (node) => node };
     registry.register(repositoryLockKind, leaf);
     registry.register(repositoryPickKind, leaf);
+    registerReferenceKinds(registry);
     registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
     await registry.compose(pack(repositoryBundleKind, [], {
       lock: [pack(repositoryLockKind)],
@@ -138,7 +145,7 @@ test('artifact references validate their transport identity', () => {
 test('repository provider contract declares transformed materialized slots', () => {
   const contract = validateDataPackContract(repositoryBundleContract);
   assert.equal(contract.kind, repositoryBundleKind);
-  assert.equal(contract.slotMode, 'replace');
+  assert.equal(contract.materializedSlots, 'transform');
   assert.equal(contract.logical.ports.lock.max, 1);
   assert.equal(contract.materialized.ports.archive.max, 1);
 });
@@ -162,6 +169,7 @@ test('repository provider codec composes through the registry with transformed s
     const leaf = { compose: async (node) => node };
     registry.register(repositoryLockKind, leaf);
     registry.register(repositoryPickKind, leaf);
+    registerReferenceKinds(registry);
     registry.register(repositoryBundleKind, createRepositoryBundleCodec(provider), repositoryBundleContract);
     const result = await registry.compose(pack(repositoryBundleKind, [], {
       lock: [pack(repositoryLockKind)],

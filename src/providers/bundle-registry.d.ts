@@ -81,8 +81,9 @@ export interface DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput>
 export type BundleRegistrationContexts<TCompose, TDecompose> = { compose?: BundleContextFactory<TCompose>; decompose?: BundleContextFactory<TDecompose> };
 export class BundleRegistryError extends Error { code: string; details?: BundleErrorDetails }
 export interface BundleOperationScopeFactory { openOperation(options?: BundleOperationOptions & { readonly capabilityProviders?: CapabilityProviderMap }): BundleOperationScope }
-export interface BundleOperationOptions { readonly signal?: AbortSignal; readonly capabilityProviders?: CapabilityProviderMap; readonly capabilityBindings?: CapabilityBindings; readonly environmentFingerprint?: string }
-export interface BundleRegistryOptions { sessionDirectory?: string; scopeFactory?: BundleOperationScopeFactory; operationScopeFactory?: BundleOperationScopeFactory; capabilityProviders?: CapabilityProviderMap; capabilityBindings?: CapabilityBindings; cachePolicy?: CachePolicy; environmentFingerprint?: string; codecVersion?: string; providerIdentity?: string; executionPolicy?: string; cacheStore?: DataPackCacheStore }
+export type BundleCachePolicy = Exclude<CachePolicy, 'persistent'>;
+export interface BundleOperationOptions { readonly signal?: AbortSignal; readonly capabilityProviders?: CapabilityProviderMap; readonly capabilityBindings?: CapabilityBindings; readonly capabilityFingerprint?: string; readonly environmentFingerprint?: string }
+export interface BundleRegistryOptions { sessionDirectory?: string; scopeFactory?: BundleOperationScopeFactory; operationScopeFactory?: BundleOperationScopeFactory; capabilityProviders?: CapabilityProviderMap; capabilityBindings?: CapabilityBindings; capabilityFingerprint?: string; cachePolicy?: BundleCachePolicy; environmentFingerprint?: string; codecVersion?: string; providerIdentity?: string; executionPolicy?: string; cacheStore?: DataPackCacheStore }
 export class BundleRegistry {
   constructor(options?: BundleRegistryOptions);
   readonly sessionDirectory: string;

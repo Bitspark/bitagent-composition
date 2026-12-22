@@ -31,6 +31,7 @@ export interface OperationScope extends ManagedScope {}
 export interface RegistryOptions {
   readonly signal?: AbortSignal;
   readonly capabilityBindings?: CapabilityBindings;
+  readonly capabilityFingerprint?: string;
   readonly environmentFingerprint?: string;
 }
 export interface OperationScopeFactory {

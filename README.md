@@ -53,14 +53,14 @@ the new bundle forms.
 The source tree follows the protocol boundaries used by the DataPack reference
 implementation. `src/data` contains wire models and fact accessors. `src/spi`
 contains the codec, registry, scope, capability, and error contracts.
-`src/impl` contains canonical traversal, hashing, and operation scopes.
+`src/core` contains canonical traversal, hashing, and operation scopes.
 `src/codecs` contains reusable kind codecs and `src/providers` contains the
 filesystem registry adapter plus command, input, and repository providers. The
 provider-neutral ZIP codec and generic declaration archive bridge live beside
 the provider facades, while repository archive verification remains in
 `src/providers/repository`.
 `src/examples` contains registry wiring examples. `src/core.mjs` is the
-data/SPI/implementation barrel, while `src/index.mjs` adds codecs, providers,
+data/SPI/core barrel, while `src/index.mjs` adds codecs, providers,
 and examples for the package surface.
 
 The data layer is split by ownership. `src/data/pack` contains the agnostic
@@ -277,6 +277,7 @@ interface CapabilityBinding<T> {
 interface RegistryOptions {
   readonly signal?: AbortSignal;
   readonly capabilityBindings?: Iterable<CapabilityBinding<unknown>>;
+  readonly capabilityFingerprint?: string;
   readonly environmentFingerprint?: string;
 }
 interface DataPackRegistryOptions extends RegistryOptions {
@@ -284,7 +285,15 @@ interface DataPackRegistryOptions extends RegistryOptions {
   readonly operationScopeFactory?: OperationScopeFactory;
   readonly cachePolicy?: 'none' | 'operation' | 'session' | 'persistent';
   readonly codecVersion?: string;
-  readonly cacheStore?: { get(key: string): unknown; set(key: string, value: DataPackDeclaration | DataPackMaterialization): unknown };
+  readonly cacheStore?: { get(key: string): unknown; set(key: string, value: DataPackCacheRecord): unknown };
+}
+
+interface DataPackCacheRecord {
+  readonly form: 'bitspark.bundle-cache-record/1';
+  readonly phase: 'compose' | 'decompose';
+  readonly inputHash: Sha256;
+  readonly outputHash: Sha256;
+  readonly value: DataPackDeclaration | DataPackMaterialization;
 }
 
 interface DataPackRegistrySurface {
@@ -310,9 +319,15 @@ identity, acquired lazily, cached for the operation, and owned by the operation
 scope. The token factory form remains available for small in-memory codecs.
 
 The registry cache defaults to `operation` scope. `session` and `persistent`
-reuse are opt-in. Reuse keys include the phase, recipe or materialization hash,
-codec version, and environment fingerprint. A persistent cache must be supplied
-by the embedding environment through `cacheStore`.
+reuse are opt-in. Reuse keys include the phase, input recipe or materialization
+hash, codec version, provider identity, execution policy, environment
+fingerprint, and optional capability fingerprint. Persistent records carry both
+input and output hashes and are ignored when their content does not match.
+Operations with bound capabilities do not share session or persistent entries
+unless the caller supplies a stable `capabilityFingerprint` for those bindings.
+The generic registry accepts a persistent `cacheStore`. `BundleRegistry`
+supports operation and session caching because a generic data cache cannot
+recreate its filesystem handles across sessions.
 
 The package's `BundleRegistry` is a filesystem adapter layered beside this
 agnostic registry. It adds session-local directories, `BundleOutput` and

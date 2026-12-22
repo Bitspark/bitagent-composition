@@ -91,4 +91,4 @@ export interface RepositoryBundleImplementation {
 export function artifactReference(input: { uri: string; digest: string; size: number; mediaType?: string; manifestDigest?: string }): RepositoryArtifactReference;
 export function createRepositoryBundleCodec(provider: RepositoryBundleProvider): RepositoryBundleCodec;
 export function createRepositoryBundleProvider(services: RepositoryBundleServices | RepositoryBundleServiceFactory, implementation: RepositoryBundleImplementation): RepositoryBundleProvider & { readonly services?: RepositoryBundleServices };
-export const repositoryBundleContract: DataPackContract & { readonly kind: typeof repositoryBundleKind; readonly slotMode: 'replace' };
+export const repositoryBundleContract: DataPackContract & { readonly kind: typeof repositoryBundleKind; readonly materializedSlots: 'transform' };

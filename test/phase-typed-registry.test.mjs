@@ -78,6 +78,10 @@ test('registry exposes phase-aware canonicalization and hashing through the surf
 
 test('identity-free multisets canonicalize by child content while preserving multiplicity', () => {
   const registry = new BundleRegistry();
+  registry.register('phase.item/1', {
+    compose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
+    decompose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
+  });
   registry.register('phase.multiset/1', {
     compose(pack) { return { kind: pack.kind, facts: pack.facts, slots: pack.slots }; },
   }, {

@@ -139,6 +139,32 @@ test('DataPackRegistry persistent cache stores and restores canonical materializ
   second.close();
 });
 
+test('DataPackRegistry ignores a persistent record whose materialization hash does not match', async () => {
+  const kind = 'test.datapack.persistent-cache-integrity/1';
+  const pack = declaration(kind, [['value', 'cached']]);
+  const values = new Map();
+  const store = { get: (key) => values.get(key), set: (key, value) => values.set(key, value) };
+  let calls = 0;
+  const codec = {
+    createComposeContext: () => undefined,
+    compose: (node) => { calls += 1; return { kind, facts: node.facts, slots: {} }; },
+    createDecomposeContext: () => undefined,
+    decompose: (node) => ({ kind, facts: node.facts, slots: {} }),
+  };
+  const first = new DataPackRegistry({ cachePolicy: 'persistent', cacheStore: store });
+  first.register(kind, codec, contract(kind));
+  await first.compose(pack);
+  first.close();
+  const key = [...values.keys()][0];
+  const cached = values.get(key);
+  values.set(key, { ...cached, value: { kind, facts: [['value', 'wrong']], slots: {} } });
+  const second = new DataPackRegistry({ cachePolicy: 'persistent', cacheStore: store });
+  second.register(kind, codec, contract(kind));
+  assert.deepEqual(await second.compose(pack), { kind, facts: [['value', 'cached']], slots: {} });
+  assert.equal(calls, 2);
+  second.close();
+});
+
 test('DataPackRegistry rejects ancestor cycles but accepts shared siblings in both phases', { timeout: 3000 }, async () => {
   const registry = new DataPackRegistry();
   const kind = 'test.datapack.recursive/1';
@@ -180,6 +206,23 @@ test('DataPackRegistry uses provider-neutral capability bindings per operation',
   await registry.compose(declaration(kind));
   await registry.compose(declaration(kind), { capabilityBindings: [{ capability: token, acquire: () => ({ source: 'override' }) }] });
   assert.deepEqual(seen, [{ path: [], source: 'default' }, { source: 'override' }]);
+  registry.close();
+});
+
+test('DataPackRegistry does not share session cache entries across un-fingerprinted capability bindings', async () => {
+  const token = capability('session-bound-service');
+  const kind = 'test.datapack.bound-cache/1';
+  const seen = [];
+  const registry = new DataPackRegistry({ cachePolicy: 'session' });
+  registry.register(kind, {
+    createComposeContext: (scope) => ({ service: scope.acquire(token) }),
+    compose: (node, context) => { seen.push(context.service.source); return { kind, facts: [['source', context.service.source]], slots: {} }; },
+    createDecomposeContext: () => undefined,
+    decompose: (node) => node,
+  }, contract(kind));
+  await registry.compose(declaration(kind), { capabilityBindings: [{ capability: token, acquire: () => ({ source: 'A' }) }] });
+  await registry.compose(declaration(kind), { capabilityBindings: [{ capability: token, acquire: () => ({ source: 'B' }) }] });
+  assert.deepEqual(seen, ['A', 'B']);
   registry.close();
 });
 

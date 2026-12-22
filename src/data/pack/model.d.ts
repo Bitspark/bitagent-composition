@@ -25,7 +25,7 @@ export interface DataPackContract {
   readonly kind: string;
   readonly logical: KindSlotSchema;
   readonly materialized: KindSlotSchema;
-  readonly slotMode?: 'preserve' | 'augment' | 'replace';
+  readonly materializedSlots?: 'preserve' | 'transform';
 }
 export type BundleSlotSchemaResolver =
   | KindSlotSchema

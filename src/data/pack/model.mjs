@@ -95,15 +95,14 @@ export function validateKindSlotSchema(value, prefix = 'kindSlotSchema') {
 
 export function validateDataPackContract(value, expectedKind = undefined) {
   const contract = record(value, 'dataPackContract');
-  unknown(contract, new Set(['form', 'kind', 'logical', 'materialized', 'slotMode', 'materializedSlots']), 'dataPackContract');
+  unknown(contract, new Set(['form', 'kind', 'logical', 'materialized', 'materializedSlots']), 'dataPackContract');
   if (hasOwn(contract, 'form') && contract.form !== 'bitspark.bundle-kind-contract/1') fail('schema_invalid', 'dataPackContract.form must be bitspark.bundle-kind-contract/1', 'dataPackContract.form');
   text(contract.kind, 'dataPackContract.kind');
   if (expectedKind !== undefined && contract.kind !== expectedKind) fail('schema_invalid', `contract kind must be ${expectedKind}`, 'dataPackContract.kind');
   const logical = validateKindSlotSchema(contract.logical, 'dataPackContract.logical');
   const materialized = validateKindSlotSchema(contract.materialized, 'dataPackContract.materialized');
-  const slotMode = contract.slotMode ?? (contract.materializedSlots === 'transform' ? 'replace' : 'preserve');
-  if (slotMode !== 'preserve' && slotMode !== 'augment' && slotMode !== 'replace') fail('schema_invalid', 'slotMode must be preserve, augment, or replace', 'dataPackContract.slotMode');
-  return { form: 'bitspark.bundle-kind-contract/1', kind: contract.kind, logical, materialized, slotMode };
+  if (hasOwn(contract, 'materializedSlots') && contract.materializedSlots !== 'preserve' && contract.materializedSlots !== 'transform') fail('schema_invalid', 'materializedSlots must be preserve or transform', 'dataPackContract.materializedSlots');
+  return { form: 'bitspark.bundle-kind-contract/1', kind: contract.kind, logical, materialized, materializedSlots: contract.materializedSlots ?? 'preserve' };
 }
 
 function resolveSlotSchema(schema, kind, phase = 'logical') {

@@ -1,6 +1,6 @@
 export * from './data/model.js';
-import type { BundleRegistry, BundleNodePath, BundleErrorDetails, BundleHandle, BundleRegistrySurface, BundleOperationScope, BundleOutput, BundleScope, BundleNodeMetadata, CapabilityToken, CapabilityProvider, CapabilityProviderMap, DataPackContext, BundleContextFactory, BundleComposeNode, BundleDecomposeNode, DataPackKind, BundleRegistrationContexts, BundleOperationScopeFactory, BundleOperationOptions, BundleRegistryOptions, BundleInput, BundleDecomposition, BundleInputEntry } from './providers/bundle-registry.js';
-export type { BundleNodePath, BundleErrorDetails, BundleHandle, BundleRegistrySurface, BundleOperationScope, BundleOutput, BundleScope, BundleNodeMetadata, CapabilityToken, CapabilityProvider, CapabilityProviderMap, DataPackContext, BundleContextFactory, BundleComposeNode, BundleDecomposeNode, DataPackKind, BundleRegistrationContexts, BundleOperationScopeFactory, BundleOperationOptions, BundleRegistryOptions, BundleInput, BundleDecomposition, BundleInputEntry } from './providers/bundle-registry.js';
+import type { BundleRegistry, BundleNodePath, BundleErrorDetails, BundleHandle, BundleRegistrySurface, BundleOperationScope, BundleOutput, BundleScope, BundleNodeMetadata, CapabilityToken, CapabilityProvider, CapabilityProviderMap, DataPackContext, BundleContextFactory, BundleComposeNode, BundleDecomposeNode, DataPackKind, BundleRegistrationContexts, BundleOperationScopeFactory, BundleOperationOptions, BundleRegistryOptions, BundleCachePolicy, BundleInput, BundleDecomposition, BundleInputEntry } from './providers/bundle-registry.js';
+export type { BundleNodePath, BundleErrorDetails, BundleHandle, BundleRegistrySurface, BundleOperationScope, BundleOutput, BundleScope, BundleNodeMetadata, CapabilityToken, CapabilityProvider, CapabilityProviderMap, DataPackContext, BundleContextFactory, BundleComposeNode, BundleDecomposeNode, DataPackKind, BundleRegistrationContexts, BundleOperationScopeFactory, BundleOperationOptions, BundleRegistryOptions, BundleCachePolicy, BundleInput, BundleDecomposition, BundleInputEntry } from './providers/bundle-registry.js';
 export { BundleRegistry, BundleRegistryError } from './providers/bundle-registry.js';
 export { BundleOperationError, composeBundle, composeBundleDeclaration, extractBundleArchive, decomposeBundleArchive, verifyArchiveFile, genericBundleArchiveForm } from './providers/repository-composition.js';
 export { canonicalizeBundleDeclaration } from './data/pack/model.js';
@@ -55,6 +55,9 @@ export type {
   DataPackRegistrySurface,
   DataPackRegistryOptions,
   CachePolicy,
+  DataPackCacheRecord,
   DataPackCacheStore,
   DigestService,
 } from './spi/datapack.js';
+export * from './cli/index.js';
+export * from './v2/index.js';
