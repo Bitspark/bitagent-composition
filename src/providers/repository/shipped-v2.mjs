@@ -13,6 +13,17 @@ const byteDigest = (bytes) => `sha256:${createHash('sha256').update(bytes).diges
 const textDigest = (value) => digest(canonicalJson(value));
 const pack = (kind, facts = [], slots = {}) => Object.freeze({ kind, facts: Object.freeze(facts.map(([name, value]) => Object.freeze([name, value]))), slots: Object.freeze(slots) });
 const commandFor = (target) => target?.commands?.any ?? target?.commands?.[process.platform] ?? undefined;
+const unknownEvidence = () => ({ credential: 'unknown', addresses: { status: 'unknown', values: [] } });
+const evidenceForTarget = (target) => {
+  const secrets = target?.requires?.secrets;
+  if (!Array.isArray(secrets)) return unknownEvidence();
+  if (secrets.length === 0) return { credential: 'not-used', addresses: { status: 'known', values: [] } };
+  const reaches = secrets.map((secret) => secret?.reach).filter((reach) => typeof reach === 'string' && reach.length > 0);
+  return {
+    credential: 'used',
+    addresses: reaches.length === secrets.length ? { status: 'known', values: reaches } : { status: 'unknown', values: [] },
+  };
+};
 const tracked = (root) => execFileSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'buffer' }).toString('utf8').split('\0').filter(Boolean).map((value) => value.replaceAll('\\', '/'));
 const headOf = (root) => execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const blobOf = (root, relative) => execFileSync('git', ['-C', root, 'rev-parse', `HEAD:${relative}`], { encoding: 'utf8' }).trim();
@@ -27,7 +38,7 @@ async function runLifecycleTarget(targets, name, workspace, signal) {
   if (command === undefined) return steps;
   const argv = Array.isArray(command) ? command : [command];
   const outcome = await runCommand(argv, { cwd: workspace, signal, env: { ...process.env, npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' } });
-  const step = { name, operation: argv.join(' '), status: outcome.status === 'passed' ? 'passed' : 'failed', exitCode: outcome.exitCode, stdout: Buffer.from(outcome.stdout ?? Buffer.alloc(0)), stderr: Buffer.from(outcome.stderr ?? Buffer.alloc(0)) };
+  const step = { name, operation: argv.join(' '), status: outcome.status === 'passed' ? 'passed' : 'failed', exitCode: outcome.exitCode, evidence: evidenceForTarget(target), stdout: Buffer.from(outcome.stdout ?? Buffer.alloc(0)), stderr: Buffer.from(outcome.stderr ?? Buffer.alloc(0)) };
   steps.push(step);
   if (step.status !== 'passed') throw Object.assign(new Error(`target ${name} failed`), { code: 'build_command_failed', details: { target: name, exitCode: step.exitCode } });
   return steps;
@@ -93,9 +104,9 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       }
       const declarationValue = { form: 'bitspark.bundle-declaration/2', kind: rootKind, facts: node?.facts ?? [], slots: node?.slots ?? {} };
       const declaration = canonicalJson(declarationValue);
-      const manifestSteps = [...lifecycle.map(({ name }) => ({ name, kind: rootKind, evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } }))];
+      const manifestSteps = [...lifecycle.map(({ name, evidence }) => ({ name, kind: rootKind, evidence: evidence ?? unknownEvidence() }))];
       for (const file of files) {
-        if (file.origin.type === 'step' && !manifestSteps.some((step) => step.name === file.origin.name)) manifestSteps.push({ name: file.origin.name, kind: rootKind, evidence: { credential: 'unknown', addresses: { status: 'unknown', values: [] } } });
+        if (file.origin.type === 'step' && !manifestSteps.some((step) => step.name === file.origin.name)) manifestSteps.push({ name: file.origin.name, kind: rootKind, evidence: unknownEvidence() });
       }
       const byPath = (left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
       const manifestFiles = files.map((file) => ({ path: file.path, size: file.bytes.length, sha256: byteDigest(file.bytes), kind: rootKind, producer: { path: file.producer, kind: rootKind }, origin: file.origin, role: 'output', type: 'file', executable: file.executable })).sort(byPath);
