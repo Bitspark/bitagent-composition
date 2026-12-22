@@ -193,6 +193,12 @@ Lifecycle targets such as install, build, and test are not inferred as consumer
 commands. A runtime with no selected `runProfile` records that limitation
 explicitly.
 
+Source-mode picks may set `source.subdirectory` to a repository-relative folder.
+Only tracked committed files below that folder are included, with their
+repository paths preserved under the component. The manifest records the folder
+and the source digest covers that selected set. These source-only picks require
+the repository role declaration but do not require `.bitagent/targets.json`.
+
 ## Recursive bundle declarations
 
 The generic bundle registry is the recursion boundary. A declaration has a

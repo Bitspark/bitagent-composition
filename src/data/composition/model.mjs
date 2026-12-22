@@ -194,11 +194,12 @@ export function validateBundleManifest(value) {
   const components = array(manifest.components, 'manifest.components'); const componentIds = new Set();
   components.forEach((value, index) => {
     const item = record(value, `manifest.components[${index}]`);
-    unknown(item, new Set(['pickId', 'role', 'kind', 'repository', 'commit', 'sourceDigest', 'artifactDigest', 'buildProfile', 'outputRoots']), `manifest.components[${index}]`);
+    unknown(item, new Set(['pickId', 'role', 'kind', 'repository', 'commit', 'sourceDigest', 'artifactDigest', 'subdirectory', 'buildProfile', 'outputRoots']), `manifest.components[${index}]`);
     text(item.pickId, `manifest.components[${index}].pickId`); text(item.role, `manifest.components[${index}].role`); text(item.kind, `manifest.components[${index}].kind`);
     if (componentIds.has(item.pickId)) fail('duplicate_entry', `duplicate component ${item.pickId}`, `manifest.components[${index}].pickId`); componentIds.add(item.pickId);
     if (hasOwn(item, 'repository')) text(item.repository, `manifest.components[${index}].repository`); if (hasOwn(item, 'commit')) sha1(item.commit, `manifest.components[${index}].commit`);
     for (const key of ['sourceDigest', 'artifactDigest']) if (hasOwn(item, key)) digest(item[key], `manifest.components[${index}].${key}`);
+    if (hasOwn(item, 'subdirectory')) safePath(item.subdirectory, `manifest.components[${index}].subdirectory`);
     if (hasOwn(item, 'buildProfile')) text(item.buildProfile, `manifest.components[${index}].buildProfile`);
     array(item.outputRoots, `manifest.components[${index}].outputRoots`).forEach((root, rootIndex) => safePath(root, `manifest.components[${index}].outputRoots[${rootIndex}]`));
   });

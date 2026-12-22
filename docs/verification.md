@@ -108,9 +108,14 @@ output into its recipe directory and reuses completed or in-flight recipes for
 the lifetime of the registry. The registry session owns those directories and
 must remain open while a caller consumes a returned bundle.
 
-Lock inputs, Git subdirectory selections, and source-only declaration exemptions
-remain refused explicitly until their contract meaning is implemented. A refusal
-is written as a failed bundle result and no archive is published.
+Source-mode Git picks may select `source.subdirectory`. The materializer reads
+only tracked committed files below that repository-relative folder, preserves
+their repository paths below the component root, records the folder in the
+manifest component, and computes `sourceDigest` from that selected file set.
+Missing or empty selections are refused. Such picks are source-only and do not
+require `.bitagent/targets.json`. Lock inputs remain refused explicitly until
+their contract meaning is implemented. A refusal is written as a failed bundle
+result and no archive is published.
 
 The requested `output.rootDirectory` is the authoritative archive root, including
 relative paths with more than one segment. Reopen verification binds the root

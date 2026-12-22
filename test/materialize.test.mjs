@@ -93,6 +93,39 @@ test('compose creates and reopens a deterministic source archive', async () => {
   }
 });
 
+test('source subdirectory picks include only committed files below the folder without targets', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-subdirectory-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    mkdirSync(path.join(implementationRepo.root, 'docs', 'nested'), { recursive: true });
+    writeFileSync(path.join(implementationRepo.root, 'docs', 'guide.md'), '# guide\n');
+    writeFileSync(path.join(implementationRepo.root, 'docs', 'nested', 'readme.md'), '# nested\n');
+    writeFileSync(path.join(implementationRepo.root, 'outside.txt'), 'outside\n');
+    rmSync(path.join(implementationRepo.root, '.bitagent', 'targets.json'));
+    execFileSync('git', ['-C', implementationRepo.root, 'add', '-A']);
+    execFileSync('git', ['-C', implementationRepo.root, '-c', 'user.name=composition-test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'subdirectory source']);
+    implementationRepo.commit = git(implementationRepo.root, 'rev-parse', 'HEAD');
+    const request = replacePickSource(requestFor(interfaceRepo, implementationRepo, 'bundle.zip'), 'implementation', { commit: implementationRepo.commit, subdirectory: 'docs' });
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const component = composed.manifest.components.find((value) => value.pickId === 'implementation');
+    assert.equal(component.subdirectory, 'docs');
+    assert.match(component.sourceDigest, /^sha256:[0-9a-f]{64}$/);
+    assert.deepEqual(composed.manifest.files.filter((file) => file.component === 'implementation').map((file) => file.path), [
+      'fixture-compose/components/implementation/docs/guide.md',
+      'fixture-compose/components/implementation/docs/nested/readme.md',
+    ]);
+    assert.equal(composed.manifest.files.some((file) => file.path.endsWith('/implementation/outside.txt')), false);
+
+    const missing = replacePickSource(request, 'implementation', { subdirectory: 'missing' });
+    await assert.rejects(
+      () => composeBundle({ request: missing, sources: { ...sources, lockDigest: digestLock(missing.lock) }, outDirectory: path.join(directory, 'missing') }),
+      (error) => error?.code === 'source_invalid' && /subdirectory has no tracked files/i.test(error.message),
+    );
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('declaration compose materializes through a registry and writes a deterministic generic archive', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-declaration-'));
   const registry = new BundleRegistry();

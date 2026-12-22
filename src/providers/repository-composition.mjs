@@ -91,11 +91,11 @@ function validateSourceRoots(request, sources) {
   return { byId, roots };
 }
 
-function validateDeclarations(root, pick) {
+function validateDeclarations(root, pick, { allowMissingTargets = false } = {}) {
   const roleFile = path.join(root, 'repository-role.json');
   const targetsFile = path.join(root, '.bitagent', 'targets.json');
   if (!existsSync(roleFile)) fail('declaration_invalid', `pick ${pick.id} has no repository-role.json`, { pickId: pick.id });
-  if (!existsSync(targetsFile)) fail('declaration_invalid', `pick ${pick.id} has no .bitagent/targets.json`, { pickId: pick.id });
+  if (!allowMissingTargets && !existsSync(targetsFile)) fail('declaration_invalid', `pick ${pick.id} has no .bitagent/targets.json`, { pickId: pick.id });
   const validate = (label, file, reader) => {
     try {
       return reader(readJsonFile(file));
@@ -106,25 +106,29 @@ function validateDeclarations(root, pick) {
     }
   };
   const role = validate('repository-role.json', roleFile, validateRepositoryRole);
-  const targets = validate('.bitagent/targets.json', targetsFile, validateRepositoryTargets);
+  const targets = existsSync(targetsFile) ? validate('.bitagent/targets.json', targetsFile, validateRepositoryTargets) : undefined;
   // The repository declaration owns a domain role. The lock role is the composition's slot identity, so equal text is
   // neither required nor meaningful for compatibility.
   return { role, targets };
 }
 
-function trackedFiles(root, pickId) {
+function trackedFiles(root, pickId, subdirectory = undefined) {
   const staged = git(root, ['ls-files', '--stage', '-z'], 'buffer').toString('utf8');
   const files = [];
+  const selectedDirectory = subdirectory === undefined ? undefined : asArchivePath(subdirectory).replace(/\/$/, '');
+  if (selectedDirectory !== undefined) safeArchivePath(selectedDirectory);
+  const selectedPrefix = selectedDirectory === undefined ? undefined : `${selectedDirectory}/`;
   let totalBytes = 0;
   for (const record of staged.split('\0')) {
     if (!record) continue;
-    if (files.length >= MAX_SOURCE_FILES) fail('source_resource_limit', `pick ${pickId} has more than ${MAX_SOURCE_FILES} tracked files`, { pickId, limit: MAX_SOURCE_FILES });
     const separator = record.indexOf('\t');
     if (separator < 0) fail('source_invalid', `git listed an invalid path for ${pickId}`);
     const header = record.slice(0, separator).split(' ');
     const mode = header[0];
     const relative = record.slice(separator + 1).replaceAll('\\', '/');
     safeArchivePath(relative);
+    if (selectedPrefix !== undefined && relative !== selectedDirectory && !relative.startsWith(selectedPrefix)) continue;
+    if (files.length >= MAX_SOURCE_FILES) fail('source_resource_limit', `pick ${pickId} has more than ${MAX_SOURCE_FILES} tracked files`, { pickId, limit: MAX_SOURCE_FILES });
     if (mode === '160000') fail('source_symlink', `pick ${pickId} contains a submodule ${relative}`);
     const local = path.join(root, ...relative.split('/'));
     let stat;
@@ -137,6 +141,7 @@ function trackedFiles(root, pickId) {
     if (totalBytes > MAX_SOURCE_BYTES) fail('source_resource_limit', `pick ${pickId} exceeds the ${MAX_SOURCE_BYTES}-byte source limit`, { pickId, limit: MAX_SOURCE_BYTES });
     files.push({ relative, bytes, executable: mode === '100755' });
   }
+  if (selectedDirectory !== undefined && files.length === 0) fail('source_invalid', `pick ${pickId} subdirectory has no tracked files: ${selectedDirectory}`, { pickId, subdirectory: selectedDirectory });
   return files;
 }
 
@@ -157,9 +162,9 @@ function hasDirtyWorktree(root) {
   return git(root, ['ls-files', '--others', '--exclude-standard']).trim() !== '';
 }
 
-function collectTrackedFiles(root, pickId, rootDirectory, componentRoot = undefined) {
+function collectTrackedFiles(root, pickId, rootDirectory, componentRoot = undefined, subdirectory = undefined) {
   const prefix = componentRoot ?? `${asArchivePath(rootDirectory)}/components/${pickId}`;
-  const files = trackedFiles(root, pickId).map((file) => ({
+  const files = trackedFiles(root, pickId, subdirectory).map((file) => ({
     ...file,
     name: `${prefix}/${file.relative}`,
     kind: 'source',
@@ -169,8 +174,8 @@ function collectTrackedFiles(root, pickId, rootDirectory, componentRoot = undefi
   return files;
 }
 
-function copyTrackedFiles(root, workspace, pickId) {
-  for (const file of trackedFiles(root, pickId)) {
+function copyTrackedFiles(root, workspace, pickId, subdirectory = undefined) {
+  for (const file of trackedFiles(root, pickId, subdirectory)) {
     const destination = path.join(workspace, ...file.relative.split('/'));
     mkdirSync(path.dirname(destination), { recursive: true });
     writeFileSync(destination, file.bytes, { flag: 'wx' });
@@ -604,21 +609,25 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
     const pickedLifecycle = new Map();
     const pickedOutputEvidence = new Map();
     const pickedRoots = new Map();
+    const selectedSourceDigests = new Map();
     const entrypoints = [];
     const commands = [];
     const requirementFacts = [];
     const requirementNeeds = [];
     for (const pick of request.lock.picks) {
       const root = roots.get(pick.id);
-      if (pick.source.subdirectory !== undefined) fail('not-available-yet', `Git subdirectory picks are not materialized yet: ${pick.id}`);
+      if (pick.source.subdirectory !== undefined && request.output.mode !== 'source') fail('not-available-yet', `Git subdirectory picks are source-only: ${pick.id}`);
       const actualCommit = gitHead(root);
       if (request.verification?.verifyGitCommit !== false && actualCommit !== pick.source.commit) fail('source_commit_mismatch', `pick ${pick.id} is at ${actualCommit}, expected ${pick.source.commit}`);
       if (request.build?.cleanCheckout !== false && hasDirtyWorktree(root)) fail('source_dirty', `pick ${pick.id} has a dirty work tree`);
-      const declarations = validateDeclarations(root, pick);
+      const sourceOnly = request.output.mode === 'source' && pick.source.subdirectory !== undefined;
+      const declarations = validateDeclarations(root, pick, { allowMissingTargets: sourceOnly });
       if (pick.runProfile !== undefined && request.output.mode === 'source') fail('not-available-yet', `runProfile requires a runtime output: ${pick.id}`);
-      const sourceFiles = collectTrackedFiles(root, pick.id, request.output.rootDirectory, `${rootDirectory}/components/${pick.id}/source`);
+      const sourceFiles = collectTrackedFiles(root, pick.id, request.output.rootDirectory, `${rootDirectory}/components/${pick.id}/source`, pick.source.subdirectory);
+      const selectedTreeDigest = pick.source.subdirectory === undefined ? undefined : treeDigest(sourceFiles);
+      if (selectedTreeDigest !== undefined) selectedSourceDigests.set(pick.id, selectedTreeDigest);
       if (request.verification?.verifyTreeDigest && pick.source.treeDigest && treeDigest(sourceFiles) !== pick.source.treeDigest) fail('source_tree_mismatch', `pick ${pick.id} tree digest differs from the lock`);
-      const files = request.output.mode === 'source' ? collectTrackedFiles(root, pick.id, request.output.rootDirectory) : [];
+      const files = request.output.mode === 'source' ? collectTrackedFiles(root, pick.id, request.output.rootDirectory, undefined, pick.source.subdirectory) : [];
       const hasRuntimeSelection = (pick.outputs ?? []).some((output) => output.kind === undefined || output.kind === 'runtime');
       const runtimeMaterializationNeeded = request.output.mode !== 'source' && (EXECUTABLE_PICK_KINDS.has(pick.kind) || hasRuntimeSelection);
       const lifecycleNeeded = request.output.mode !== 'source' && (runtimeMaterializationNeeded || pick.buildProfile !== undefined || pick.runProfile !== undefined || ((request.build?.installDependencies === true || request.build?.runTests === true) && EXECUTABLE_PICK_KINDS.has(pick.kind)));
@@ -672,7 +681,7 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
       ...(platformEntry ? [{ path: platformEntry.name, size: platformEntry.bytes.length, sha256: digestBytes(platformEntry.bytes), executable: platformEntry.executable, kind: 'metadata', type: 'file' }] : []),
       ...allSourceFiles.map((file) => ({ path: file.name, size: file.bytes.length, sha256: digestBytes(file.bytes), executable: file.executable === true, component: file.component, kind: file.kind, type: file.type ?? 'file', ...(file.type === 'symlink' ? { target: file.linkTarget } : {}) })),
     ].sort((left, right) => compareUtf16(left.path, right.path));
-    const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...(pick.source.treeDigest ? { sourceDigest: pick.source.treeDigest } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
+    const components = request.lock.picks.map((pick) => ({ pickId: pick.id, role: pick.role, kind: pick.kind, ...(pick.source.repository ? { repository: pick.source.repository } : {}), ...(pick.source.commit ? { commit: pick.source.commit } : {}), ...((pick.source.treeDigest ?? selectedSourceDigests.get(pick.id)) ? { sourceDigest: pick.source.treeDigest ?? selectedSourceDigests.get(pick.id) } : {}), ...(pick.source.subdirectory ? { subdirectory: pick.source.subdirectory } : {}), ...(pick.buildProfile ? { buildProfile: pick.buildProfile } : {}), outputRoots: pickedRoots.get(pick.id) ?? [`${rootDirectory}/components/${pick.id}`] }));
     const runtimeLimitations = request.output.mode === 'source'
       ? ['source-only bundle', 'dependencies are not installed', 'tests are not run']
       : [
