@@ -79,6 +79,11 @@ test('v2 tree and archive verification are available through the command line', 
     const archive = spawnSync(process.execPath, [path.join(root, 'bin', 'bitagent-bundle.mjs'), 'verify', '--archive', archivePath, '--into', path.join(directory, 'archive-tree')], { cwd: root, encoding: 'utf8' });
     assert.equal(archive.status, 0, archive.stderr);
     assert.equal(JSON.parse(archive.stdout).form, bundleArchiveV2Form);
+    assert.equal(readFileSync(path.join(directory, 'archive-tree', 'bundle-archive.json'), 'utf8').length > 0, true);
+    assert.equal(readFileSync(path.join(directory, 'archive-tree', 'bundle-declaration.json'), 'utf8').length > 0, true);
+    assert.equal(readFileSync(path.join(directory, 'archive-tree', 'bundle-manifest.json'), 'utf8').length > 0, true);
+    const unpackedCheck = spawnSync(process.execPath, [path.join(root, 'bin', 'bitagent-bundle.mjs'), 'verify', '--tree', path.join(directory, 'archive-tree')], { cwd: root, encoding: 'utf8' });
+    assert.equal(unpackedCheck.status, 0, unpackedCheck.stderr);
     writeFileSync(path.join(extracted, 'bundle', 'run.sh'), Buffer.from('tampered\n'));
     const mismatch = spawnSync(process.execPath, [path.join(root, 'bin', 'bitagent-bundle.mjs'), 'verify', '--tree', extracted], { cwd: root, encoding: 'utf8' });
     assert.notEqual(mismatch.status, 0);
