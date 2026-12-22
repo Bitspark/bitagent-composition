@@ -14,7 +14,20 @@ export interface DataPackRegistrySurface {
   hash(pack: DataPackDeclaration | DataPackMaterialization, phase: 'logical' | 'materialized'): Sha256;
 }
 
-export interface DataPackRegistryOptions extends RegistryOptions { readonly scopeFactory?: OperationScopeFactory; readonly operationScopeFactory?: OperationScopeFactory; readonly capabilityBindings?: CapabilityBindings }
+export type CachePolicy = 'none' | 'operation' | 'session' | 'persistent';
+export interface DataPackCacheStore {
+  get(key: string): Awaitable<DataPackDeclaration | DataPackMaterialization | undefined>;
+  set(key: string, value: DataPackDeclaration | DataPackMaterialization): Awaitable<void>;
+}
+export interface DataPackRegistryOptions extends RegistryOptions {
+  readonly scopeFactory?: OperationScopeFactory;
+  readonly operationScopeFactory?: OperationScopeFactory;
+  readonly capabilityBindings?: CapabilityBindings;
+  readonly cachePolicy?: CachePolicy;
+  readonly environmentFingerprint?: string;
+  readonly codecVersion?: string;
+  readonly cacheStore?: DataPackCacheStore;
+}
 
 export class DataPackRegistry implements DataPackRegistrySurface {
   constructor(options?: DataPackRegistryOptions);

@@ -88,6 +88,57 @@ test('DataPackRegistry creates per-node contexts and caches concurrent recipes i
   registry.close();
 });
 
+test('DataPackRegistry cache policy separates operation, session, and environment realizations', async () => {
+  const kind = 'test.datapack.cache/1';
+  const pack = declaration(kind, [['value', 'same']]);
+  const makeCodec = (counts) => ({
+    createComposeContext: () => undefined,
+    compose: (node) => { counts.push(node.facts[0][1]); return { kind, facts: node.facts, slots: {} }; },
+    createDecomposeContext: () => undefined,
+    decompose: (node) => ({ kind, facts: node.facts, slots: {} }),
+  });
+  const operationCounts = [];
+  const operationRegistry = new DataPackRegistry();
+  operationRegistry.register(kind, makeCodec(operationCounts), contract(kind));
+  await operationRegistry.compose(pack);
+  await operationRegistry.compose(pack);
+  assert.equal(operationCounts.length, 2);
+  operationRegistry.close();
+
+  const sessionCounts = [];
+  const sessionRegistry = new DataPackRegistry({ cachePolicy: 'session', environmentFingerprint: 'linux-node24' });
+  sessionRegistry.register(kind, makeCodec(sessionCounts), contract(kind));
+  await sessionRegistry.compose(pack);
+  await sessionRegistry.compose(pack);
+  await sessionRegistry.compose(pack, { environmentFingerprint: 'linux-node25' });
+  assert.equal(sessionCounts.length, 2);
+  sessionRegistry.close();
+});
+
+test('DataPackRegistry persistent cache stores and restores canonical materializations', async () => {
+  const kind = 'test.datapack.persistent-cache/1';
+  const pack = declaration(kind, [['value', 'cached']]);
+  const values = new Map();
+  const store = { get: (key) => values.get(key), set: (key, value) => values.set(key, value) };
+  let firstCalls = 0;
+  const codec = {
+    createComposeContext: () => undefined,
+    compose: (node) => { firstCalls += 1; return { kind, facts: node.facts, slots: {} }; },
+    createDecomposeContext: () => undefined,
+    decompose: (node) => ({ kind, facts: node.facts, slots: {} }),
+  };
+  const first = new DataPackRegistry({ cachePolicy: 'persistent', cacheStore: store, codecVersion: '1' });
+  first.register(kind, codec, contract(kind));
+  await first.compose(pack);
+  first.close();
+  const second = new DataPackRegistry({ cachePolicy: 'persistent', cacheStore: store, codecVersion: '1' });
+  second.register(kind, { ...codec, compose: (node) => { firstCalls += 100; return { kind, facts: node.facts, slots: {} }; } }, contract(kind));
+  const result = await second.compose(pack);
+  assert.deepEqual(result, { kind, facts: [['value', 'cached']], slots: {} });
+  assert.equal(firstCalls, 1);
+  second.close();
+});
+
 test('DataPackRegistry rejects ancestor cycles but accepts shared siblings in both phases', { timeout: 3000 }, async () => {
   const registry = new DataPackRegistry();
   const kind = 'test.datapack.recursive/1';

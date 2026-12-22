@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { canonicalJson, canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateDataPackContract } from '../data/model.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -23,6 +24,8 @@ export const DataPackError = DataPackRegistryError;
 
 const fail = (code, message, details = undefined) => { throw new DataPackRegistryError(code, message, details); };
 const abortIfNeeded = (scope) => { if (scope.signal.aborted) fail('operation_cancelled', 'data-pack operation was cancelled'); };
+const CACHE_POLICIES = new Set(['none', 'operation', 'session', 'persistent']);
+const digestText = (value) => `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
 
 /** Create a typed capability whose value is scoped to one operation. */
 export function capability(name, create = undefined) {
@@ -111,12 +114,26 @@ export class DataPackRegistry {
   #defaultSignal;
   #scopeFactory;
   #capabilityBindings;
+  #cachePolicy;
+  #environmentFingerprint;
+  #codecVersion;
+  #cacheStore;
+  #sessionCompose = new Map();
+  #sessionDecompose = new Map();
 
-  constructor({ signal = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityBindings = undefined } = {}) {
+  constructor({ signal = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityBindings = undefined, cachePolicy = 'operation', environmentFingerprint = 'default', codecVersion = '1', cacheStore = undefined } = {}) {
     this.#defaultSignal = signal;
     this.#capabilityBindings = normalizeCapabilityBindings(capabilityBindings);
     this.#scopeFactory = operationScopeFactory ?? scopeFactory ?? { openOperation: (options = {}) => managedScope(options.signal ?? this.#defaultSignal, [], normalizeCapabilityBindings(options.capabilityBindings ?? this.#capabilityBindings)) };
     if (!isRecord(this.#scopeFactory) || typeof this.#scopeFactory.openOperation !== 'function') fail('operation_invalid', 'scopeFactory must provide openOperation(options)');
+    if (!CACHE_POLICIES.has(cachePolicy)) fail('cache_policy_invalid', `unknown cache policy ${cachePolicy}`);
+    if (cachePolicy === 'persistent' && (!isRecord(cacheStore) || typeof cacheStore.get !== 'function' || typeof cacheStore.set !== 'function')) fail('cache_store_invalid', 'persistent cache policy requires a cacheStore with get and set methods');
+    if (typeof environmentFingerprint !== 'string' || environmentFingerprint.length === 0) fail('environment_invalid', 'environmentFingerprint must be a non-empty string');
+    if (typeof codecVersion !== 'string' || codecVersion.length === 0) fail('codec_version_invalid', 'codecVersion must be a non-empty string');
+    this.#cachePolicy = cachePolicy;
+    this.#environmentFingerprint = environmentFingerprint;
+    this.#codecVersion = codecVersion;
+    this.#cacheStore = cacheStore;
   }
 
   register(kind, codec, contract) {
@@ -185,6 +202,8 @@ export class DataPackRegistry {
   async withOperation(callback, options = {}) {
     if (this.#closed) fail('registry_closed', 'registry is closed');
     if (typeof callback !== 'function') fail('operation_invalid', 'withOperation requires a callback');
+    const environmentFingerprint = options.environmentFingerprint ?? this.#environmentFingerprint;
+    if (typeof environmentFingerprint !== 'string' || environmentFingerprint.length === 0) fail('environment_invalid', 'environmentFingerprint must be a non-empty string');
     const scope = this.#scopeFactory.openOperation({ signal: options.signal ?? this.#defaultSignal, capabilityBindings: options.capabilityBindings ?? this.#capabilityBindings, capabilityProviders: options.capabilityProviders });
     if (!isRecord(scope) || !(scope.signal instanceof AbortSignal) || !Array.isArray(scope.path) || typeof scope.acquire !== 'function' || typeof scope.fork !== 'function' || typeof scope.defer !== 'function' || typeof scope.close !== 'function') fail('operation_invalid', 'scopeFactory.openOperation must return a managed operation scope');
     const completed = new Map();
@@ -198,8 +217,8 @@ export class DataPackRegistry {
       fork: scope.fork,
       defer: scope.defer,
       close: scope.close,
-      compose: (value) => this.composeInScope(value, scope, completed, inFlight),
-      decompose: (value) => this.decomposeInScope(value, scope, decomposeCompleted, decomposeInFlight),
+      compose: (value) => this.composeInScope(value, scope, completed, inFlight, environmentFingerprint),
+      decompose: (value) => this.decomposeInScope(value, scope, decomposeCompleted, decomposeInFlight, environmentFingerprint),
     });
     try {
       const result = await callback(operation);
@@ -211,22 +230,51 @@ export class DataPackRegistry {
     }
   }
 
-  async composeInScope(value, scope, completed = new Map(), inFlight = new Map()) {
-    return this.#composeInScope(value, scope, [], [], completed, inFlight);
+  #cacheKey(hash, phase, environmentFingerprint = this.#environmentFingerprint) {
+    return digestText(canonicalJson({ phase, recipeHash: hash, environmentFingerprint, codecVersion: this.#codecVersion }));
   }
 
-  async decomposeInScope(value, scope, completed = new Map(), inFlight = new Map()) {
-    return this.#decomposeInScope(value, scope, [], [], completed, inFlight);
+  async #getCached(key, operationCache, phase) {
+    if (this.#cachePolicy === 'none') return undefined;
+    const local = operationCache.get(key);
+    if (local !== undefined) return local;
+    const session = (phase === 'compose' ? this.#sessionCompose : this.#sessionDecompose).get(key);
+    if (session !== undefined) { operationCache.set(key, session); return session; }
+    if (this.#cachePolicy === 'persistent') {
+      const value = await this.#cacheStore.get(key);
+      if (value !== undefined && value !== null) {
+        const checked = this.canonicalize(value, phase === 'compose' ? 'materialized' : 'logical');
+        operationCache.set(key, checked);
+        return checked;
+      }
+    }
+    return undefined;
   }
 
-  async #composeInScope(value, scope, nodePath, ancestors, completed, inFlight) {
+  async #setCached(key, value, operationCache, phase) {
+    if (this.#cachePolicy === 'none') return;
+    operationCache.set(key, value);
+    if (this.#cachePolicy === 'session' || this.#cachePolicy === 'persistent') (phase === 'compose' ? this.#sessionCompose : this.#sessionDecompose).set(key, value);
+    if (this.#cachePolicy === 'persistent') await this.#cacheStore.set(key, value);
+  }
+
+  async composeInScope(value, scope, completed = new Map(), inFlight = new Map(), environmentFingerprint = this.#environmentFingerprint) {
+    return this.#composeInScope(value, scope, [], [], completed, inFlight, environmentFingerprint);
+  }
+
+  async decomposeInScope(value, scope, completed = new Map(), inFlight = new Map(), environmentFingerprint = this.#environmentFingerprint) {
+    return this.#decomposeInScope(value, scope, [], [], completed, inFlight, environmentFingerprint);
+  }
+
+  async #composeInScope(value, scope, nodePath, ancestors, completed, inFlight, environmentFingerprint) {
     abortIfNeeded(scope);
     const declaration = this.canonicalize(value, 'logical');
     const hash = this.hash(declaration, 'logical');
     if (ancestors.includes(hash)) fail('bundle_cycle', 'data-pack recipe cycle detected', { path: nodePath });
-    const cached = completed.get(hash);
+    const key = this.#cacheKey(hash, 'compose', environmentFingerprint);
+    const cached = await this.#getCached(key, completed, 'compose');
     if (cached !== undefined) return cached;
-    const pending = inFlight.get(hash);
+    const pending = inFlight.get(key);
     if (pending !== undefined) return pending;
     const registration = this.#registrations.get(declaration.kind);
     if (registration === undefined) fail('kind_unknown', `no codec is registered for ${declaration.kind}`, { kind: declaration.kind, path: nodePath });
@@ -234,7 +282,7 @@ export class DataPackRegistry {
       const childSlots = {};
       for (const [slot, children] of Object.entries(declaration.slots)) {
         childSlots[slot] = [];
-        for (const [index, child] of children.entries()) childSlots[slot].push(await this.#composeInScope(child, scope, [...nodePath, slot, index], [...ancestors, hash], completed, inFlight));
+        for (const [index, child] of children.entries()) childSlots[slot].push(await this.#composeInScope(child, scope, [...nodePath, slot, index], [...ancestors, hash], completed, inFlight, environmentFingerprint));
       }
       const metadata = Object.freeze({ operation: 'compose', path: Object.freeze([...nodePath]), signal: scope.signal });
       const contextScope = scope.fork(nodePath);
@@ -247,20 +295,20 @@ export class DataPackRegistry {
       const materialized = freezeTree(this.canonicalize(output, 'materialized'));
       if (registration.contract.slotMode === 'preserve' && !equalSlots(materialized.slots, childSlots)) fail('materialization_invalid', 'codec must preserve recursively materialized child slots', { kind: declaration.kind, path: nodePath });
       if (registration.contract.slotMode === 'augment') { for (const [slot, children] of Object.entries(childSlots)) { if (!equalSlots(materialized.slots?.[slot] ?? [], children)) fail('materialization_invalid', 'augmenting codec must retain each input slot', { kind: declaration.kind, slot, path: nodePath }); } }
-      completed.set(hash, materialized);
+      await this.#setCached(key, materialized, completed, 'compose');
       return materialized;
     })();
-    inFlight.set(hash, promise);
-    try { return await promise; } finally { if (inFlight.get(hash) === promise) inFlight.delete(hash); }
+    inFlight.set(key, promise);
+    try { return await promise; } finally { if (inFlight.get(key) === promise) inFlight.delete(key); }
   }
 
-  async #decomposeInScope(value, scope, nodePath, ancestors, completed, inFlight) {
+  async #decomposeInScope(value, scope, nodePath, ancestors, completed, inFlight, environmentFingerprint) {
     abortIfNeeded(scope);
     const materialized = this.canonicalize(value, 'materialized');
     const materializedHash = this.hash(materialized, 'materialized');
     if (ancestors.includes(materializedHash)) fail('bundle_cycle', 'materialized data-pack cycle detected', { path: nodePath });
-    const key = `decompose:${materializedHash}`;
-    const cached = completed.get(key);
+    const key = this.#cacheKey(materializedHash, 'decompose', environmentFingerprint);
+    const cached = await this.#getCached(key, completed, 'decompose');
     if (cached !== undefined) return cached;
     const pending = inFlight.get(key);
     if (pending !== undefined) return pending;
@@ -270,7 +318,7 @@ export class DataPackRegistry {
       const childSlots = {};
       for (const [slot, children] of Object.entries(materialized.slots)) {
         childSlots[slot] = [];
-        for (const [index, child] of children.entries()) childSlots[slot].push(await this.#decomposeInScope(child, scope, [...nodePath, slot, index], [...ancestors, materializedHash], completed, inFlight));
+        for (const [index, child] of children.entries()) childSlots[slot].push(await this.#decomposeInScope(child, scope, [...nodePath, slot, index], [...ancestors, materializedHash], completed, inFlight, environmentFingerprint));
       }
       const metadata = Object.freeze({ operation: 'decompose', path: Object.freeze([...nodePath]), signal: scope.signal });
       const contextScope = scope.fork(nodePath);
@@ -281,7 +329,7 @@ export class DataPackRegistry {
       abortIfNeeded(scope);
       if (!isRecord(output) || output.kind !== materialized.kind) fail('decomposition_invalid', `codec changed kind from ${materialized.kind}`, { kind: materialized.kind, path: nodePath });
       const logical = freezeTree(this.canonicalize(output, 'logical'));
-      completed.set(key, logical);
+      await this.#setCached(key, logical, completed, 'decompose');
       return logical;
     })();
     inFlight.set(key, promise);
