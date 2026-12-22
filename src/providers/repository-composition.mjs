@@ -301,6 +301,10 @@ function commandForTarget(target, targetName) {
   fail('build_target_unavailable', `target ${targetName} has no command for ${process.platform}`);
 }
 
+function effectiveNetworkPolicy(request) {
+  return request.execution?.network ?? request.lock.policy?.network ?? 'off';
+}
+
 // Expand a target declaration into the exact leaf-command sequence that a
 // consumer must run. Build/test lifecycle traversal uses the same
 // child-before-parent order. A separate expansion is intentional because a
@@ -322,7 +326,7 @@ function commandSequenceForTarget(targets, targetName, active = new Set(), emitt
 
 function lifecycleEnvironment(request, sourceEnvironment = {}) {
   const environment = { ...process.env, ...(request.execution?.environment ?? {}), ...sourceEnvironment };
-  if (request.execution?.network === 'off') {
+  if (effectiveNetworkPolicy(request) === 'off') {
     // npm honours this switch before it resolves a package. This is an
     // advisory tool setting, not a kernel-enforced network sandbox.
     environment.npm_config_offline = 'true';
@@ -405,13 +409,15 @@ async function runTargetCommand({ pickId, targetName, target, command, workspace
     ...(error ? { error } : {}),
     commandStatus: result.status,
     targetPurpose: target.purpose,
+    targetName,
     pickId,
   };
 }
 
-function lifecycleStep(steps, operation) {
+function lifecycleStep(steps, operation, request) {
   if (steps.length === 0) return undefined;
   const failed = steps.find((step) => step.status === 'failed');
+  const commands = [...new Set(steps.map((step) => step.targetName).filter((name) => typeof name === 'string'))];
   return {
     status: failed ? 'failed' : 'passed',
     operation,
@@ -419,6 +425,7 @@ function lifecycleStep(steps, operation) {
     stdoutDigest: digestBytes(Buffer.concat(steps.map((step) => step.stdout))),
     stderrDigest: digestBytes(Buffer.concat(steps.map((step) => step.stderr))),
     durationMs: steps.reduce((total, step) => total + step.durationMs, 0),
+    network: { policy: effectiveNetworkPolicy(request), enforced: false, commands },
   };
 }
 
@@ -523,8 +530,8 @@ async function lifecycleForPick({ pick, targets, workspace, request, facts, sour
   }
   const executedSteps = [...buildSteps, ...testSteps];
   return {
-    build: lifecycleStep(buildSteps, 'build'),
-    tests: lifecycleStep(testSteps, 'test'),
+    build: lifecycleStep(buildSteps, 'build', request),
+    tests: lifecycleStep(testSteps, 'test', request),
     steps: executedSteps.map((step, index) => resultStep(step, index + 1)),
     testReport: testReportForSteps(pick.id, testSteps),
   };
