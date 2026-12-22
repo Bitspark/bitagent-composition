@@ -35,12 +35,26 @@ test('v2 archive keeps handed build inputs separate from produced outputs', asyn
     assert.deepEqual(result.manifest.files.map((file) => ({ path: file.path, role: file.role })), [{ path: 'dist/result.json', role: 'output' }]);
     const checked = verifyBundleV2Archive({ archivePath: result.archivePath, into: path.join(directory, 'unpacked') });
     assert.equal(checked.inputs[0].path, 'src/request.json');
+    assert.equal(checked.inputs[0].role, 'input');
     assert.equal(checked.outputs[0].path, 'dist/result.json');
+    assert.equal(checked.outputs[0].role, 'output');
     assert.equal(readFileSync(path.join(directory, 'unpacked', 'bundle-inputs', 'src', 'request.json'), 'utf8'), '{"source":true}\n');
     assert.equal(readFileSync(path.join(directory, 'unpacked', 'bundle', 'dist', 'result.json'), 'utf8'), '{"built":true}\n');
   } finally {
     value.close();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('v2 manifest rejects unsafe and duplicate role paths', () => {
+  const value = registry();
+  try {
+    const lock = value.createLock(declaration);
+    const descriptor = { path: 'same.txt', size: 1, sha256: digest('b'), producer: { kind, path: [] }, origin, type: 'file', executable: false };
+    assert.throws(() => value.createManifest({ root: lock.root, lock, files: [descriptor, descriptor] }), /duplicate path/);
+    assert.throws(() => value.createManifest({ root: lock.root, lock, files: [{ ...descriptor, path: '../escape' }] }), /relative archive path/);
+  } finally {
+    value.close();
   }
 });
 

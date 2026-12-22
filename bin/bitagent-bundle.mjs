@@ -47,7 +47,7 @@ const usage = `Usage:
   bitagent-bundle verify --manifest manifest.json [--result result.json] [--request request.json]
   bitagent-bundle inspect --manifest manifest.json
   bitagent-bundle audit --config audit.json
-  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json] [--lock lock.json] [--manifest manifest.json] [--archive bundle.zip] [--files files.json] [--inputs inputs.json] [--steps steps.json|name=kind,...]
+  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json] [--lock lock.json] [--manifest manifest.json] [--archive bundle.zip] [--outputs outputs.json] [--inputs inputs.json] [--steps steps.json|name=kind,...]
   bitagent-bundle v2 pack decompose --declaration pack.json --extension consumer-extension.mjs [--output declaration.json]`;
 
 function fail(code, message, details = undefined) {
@@ -87,8 +87,8 @@ function validateOptions(positionals, options) {
   else if (command === 'verify') allowed = ['tree', 'archive', 'into', 'result', 'request', 'expect-bundle-digest', 'expect-lock-digest', 'expect-manifest-digest', 'max-archive-bytes', 'manifest'];
   else if (command === 'inspect') allowed = ['manifest'];
   else if (command === 'audit') allowed = ['config'];
-  else if (command === 'v2' && subcommand === 'pack' && (action === 'compose' || action === 'decompose')) allowed = action === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'inputs', 'steps'] : ['declaration', 'extension', 'output'];
-  else if (command === 'v2' && (subcommand === 'compose' || subcommand === 'decompose')) allowed = subcommand === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'inputs', 'steps'] : ['declaration', 'extension', 'output'];
+  else if (command === 'v2' && subcommand === 'pack' && (action === 'compose' || action === 'decompose')) allowed = action === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'outputs', 'inputs', 'steps'] : ['declaration', 'extension', 'output'];
+  else if (command === 'v2' && (subcommand === 'compose' || subcommand === 'decompose')) allowed = subcommand === 'compose' ? ['declaration', 'extension', 'output', 'lock', 'manifest', 'archive', 'files', 'outputs', 'inputs', 'steps'] : ['declaration', 'extension', 'output'];
   else return;
   const accepted = new Set(allowed);
   for (const name of Object.keys(options)) if (!accepted.has(name)) throw Object.assign(new Error(`unknown option --${name}`), { code: 'schema' });
@@ -112,7 +112,7 @@ function writeJson(file, value) {
  * item accepts `bytesBase64`, `bytes` (an octet array), `content` (UTF-8), or
  * `source` (a local file path), plus the archive path and optional kind/type.
  */
-function readV2Files(file) {
+function readV2Files(file, role = 'output') {
   if (file === undefined) return [];
   const value = readJson(file);
   const entries = Array.isArray(value) ? value : value && Array.isArray(value.files) ? value.files : undefined;
@@ -121,6 +121,7 @@ function readV2Files(file) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.path !== 'string' || entry.path.trim() === '') {
       throw Object.assign(new Error(`files[${index}] must contain a non-empty path`), { code: 'schema' });
     }
+    if (entry.role !== undefined && entry.role !== role) throw Object.assign(new Error(`files[${index}].role must be ${role}`), { code: 'schema' });
     if (!Array.isArray(entry.producer)) throw Object.assign(new Error(`files[${index}].producer must be a slot path`), { code: 'schema' });
     if (entry.origin === null || typeof entry.origin !== 'object' || Array.isArray(entry.origin)) throw Object.assign(new Error(`files[${index}].origin must be an origin record`), { code: 'schema' });
     let bytes;
@@ -143,6 +144,7 @@ function readV2Files(file) {
     return Object.freeze({
       path: entry.path,
       bytes,
+      role,
       ...(Array.isArray(entry.producer) ? { producer: entry.producer } : {}),
       ...(entry.origin === null || typeof entry.origin !== 'object' ? {} : { origin: entry.origin }),
       type: entry.type,
@@ -279,8 +281,9 @@ async function runV2Pack(operation, options) {
       return;
     }
 
-    const files = readV2Files(options.files);
-    const inputs = readV2Files(options.inputs);
+    if (options.files !== undefined && options.outputs !== undefined) throw Object.assign(new Error('provide --outputs or --files, not both'), { code: 'schema' });
+    const files = readV2Files(options.outputs ?? options.files, 'output');
+    const inputs = readV2Files(options.inputs, 'input');
     const steps = readV2Steps(options.steps ?? options.step);
     const archivePath = options.archive === undefined ? undefined : path.resolve(options.archive);
     let materialized;

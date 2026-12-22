@@ -195,8 +195,8 @@ export function verifyBundleV2Archive({ archivePath, into = undefined, expectedB
   const names = new Set(entries.map((entry) => entry.name));
   for (const name of outsideManifest) if (!names.has(name)) throw new Error(`v2 archive is missing an outside-manifest entry: ${name}`);
   for (const entry of entries) if (!outsideManifest.has(entry.name) && !entry.name.startsWith(entryPolicy.payloadPrefix) && (entryPolicy.inputPrefix === undefined || !entry.name.startsWith(entryPolicy.inputPrefix))) throw new Error(`v2 archive contains an unaccounted entry: ${entry.name}`);
-  const fileEntries = entries.filter((entry) => entry.name.startsWith(entryPolicy.payloadPrefix)).map((entry) => ({ ...entry, path: entry.name.slice(entryPolicy.payloadPrefix.length) }));
-  const inputEntries = entryPolicy.inputPrefix === undefined ? [] : entries.filter((entry) => entry.name.startsWith(entryPolicy.inputPrefix)).map((entry) => ({ ...entry, path: entry.name.slice(entryPolicy.inputPrefix.length) }));
+  const fileEntries = entries.filter((entry) => entry.name.startsWith(entryPolicy.payloadPrefix)).map((entry) => ({ ...entry, path: entry.name.slice(entryPolicy.payloadPrefix.length), role: 'output' }));
+  const inputEntries = entryPolicy.inputPrefix === undefined ? [] : entries.filter((entry) => entry.name.startsWith(entryPolicy.inputPrefix)).map((entry) => ({ ...entry, path: entry.name.slice(entryPolicy.inputPrefix.length), role: 'input' }));
   const outputs = new Map(fileEntries.map((entry) => [entry.path, { bytes: entry.bytes, executable: entry.executable, type: entry.type, target: entry.linkTarget }]));
   const inputs = new Map(inputEntries.map((entry) => [entry.path, { bytes: entry.bytes, executable: entry.executable, type: entry.type, target: entry.linkTarget }]));
   verifyBundleManifestV2(manifest, { outputs, inputs });
