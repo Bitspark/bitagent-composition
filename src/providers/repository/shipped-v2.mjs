@@ -16,16 +16,10 @@ const MAX_COMMAND_OUTPUT_BYTES = 32 * 1024 * 1024;
 const pack = (kind, facts = [], slots = {}) => Object.freeze({ kind, facts: Object.freeze(facts.map(([name, value]) => Object.freeze([name, value]))), slots: Object.freeze(slots) });
 const commandFor = (target) => target?.commands?.any ?? target?.commands?.[process.platform] ?? undefined;
 const unknownEvidence = () => ({ credential: 'unknown', addresses: { status: 'unknown', values: [] } });
-const evidenceForTarget = (target) => {
-  const secrets = target?.requires?.secrets;
-  if (!Array.isArray(secrets)) return unknownEvidence();
-  if (secrets.length === 0) return { credential: 'not-used', addresses: { status: 'known', values: [] } };
-  const reaches = secrets.map((secret) => secret?.reach).filter((reach) => typeof reach === 'string' && reach.length > 0);
-  return {
-    credential: 'used',
-    addresses: reaches.length === secrets.length ? { status: 'known', values: reaches } : { status: 'unknown', values: [] },
-  };
-};
+// Target declarations describe requested capabilities. They are not observations
+// of what a command actually used or reached. This provider has no tracing
+// surface, so every shipped command remains explicitly unknown.
+const evidenceForTarget = () => unknownEvidence();
 const tracked = (root) => execFileSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'buffer' }).toString('utf8').split('\0').filter(Boolean).map((value) => value.replaceAll('\\', '/'));
 const headOf = (root) => execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const blobOf = (root, relative) => execFileSync('git', ['-C', root, 'rev-parse', `HEAD:${relative}`], { encoding: 'utf8' }).trim();
