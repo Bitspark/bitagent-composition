@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -58,6 +58,39 @@ test('v2 CLI refuses an extension without the versioned descriptor form', () => 
     const result = spawnSync(process.execPath, [cli, 'v2', 'compose', '--declaration', declarationFile, '--extension', extensionFile], { cwd: root, encoding: 'utf8' });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /extension\.form/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('v2 CLI emits a lock, manifest, and archive for consumer-owned steps', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-v2-archive-'));
+  try {
+    const extensionFile = extension(directory);
+    const declarationFile = path.join(directory, 'declaration.json');
+    const lockFile = path.join(directory, 'out', 'lock.json');
+    const manifestFile = path.join(directory, 'out', 'manifest.json');
+    const archiveFile = path.join(directory, 'out', 'bundle.zip');
+    const declaration = { form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.group/2', facts: [['name', 'root']], slots: { members: [{ form: 'bitspark.bundle-declaration/2', kind: 'consumer.cli.leaf/2', facts: [['name', 'child']], slots: {} }] } };
+    writeFileSync(declarationFile, JSON.stringify(declaration));
+    const filesFile = path.join(directory, 'files.json');
+    writeFileSync(filesFile, JSON.stringify([{ path: 'run.sh', content: '#!/bin/sh\necho cli\n', kind: 'consumer.cli.leaf/2', executable: true }]));
+    const composed = spawnSync(process.execPath, [
+      cli, 'v2', 'pack', 'compose', '--declaration', declarationFile, '--extension', extensionFile,
+      '--files', filesFile, '--lock', lockFile, '--manifest', manifestFile, '--archive', archiveFile,
+    ], { cwd: root, encoding: 'utf8' });
+    assert.equal(composed.status, 0, composed.stderr);
+    const result = JSON.parse(composed.stdout);
+    assert.equal(result.materialized.form, 'bitspark.bundle-materialized/2');
+    assert.equal(result.archive.path, archiveFile);
+    assert.match(result.archive.digest, /^sha256:[0-9a-f]{64}$/);
+    const lock = JSON.parse(readFileSync(lockFile, 'utf8'));
+    const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+    assert.equal(lock.form, 'bitspark.bundle-lock/2');
+    assert.equal(manifest.form, 'bitspark.bundle-manifest/2');
+    assert.equal(manifest.files[0].path, 'run.sh');
+    assert.equal(manifest.files[0].kind, 'consumer.cli.leaf/2');
+    assert.equal(manifest.files[0].executable, true);
   } finally {
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

@@ -129,6 +129,9 @@ node bin/bitagent-bundle.mjs verify --archive out/bundle.zip --into unpacked
 node bin/bitagent-bundle.mjs verify --manifest manifest.json --result result.json --request request.json
 node bin/bitagent-bundle.mjs inspect --manifest manifest.json
 node bin/bitagent-bundle.mjs audit --config audit.json
+node bin/bitagent-bundle.mjs v2 pack compose --declaration declaration.json --extension consumer-extension.mjs \
+  --files files.json --lock out/lock.json --manifest out/manifest.json --archive out/bundle.zip
+node bin/bitagent-bundle.mjs v2 pack decompose --declaration materialized.json --extension consumer-extension.mjs
 ```
 
 Each successful command writes machine-readable JSON to stdout. Diagnostics go
@@ -153,6 +156,15 @@ CLI refusal categories have stable process exits. Schema and identity errors use
 errors 7, unpacked-tree differences 8, and a requested feature that is not
 available in this contract uses 9. The failed bundle result still carries the
 versioned diagnostic code, such as `not-available-yet`.
+
+The v2 command loads one or more consumer extensions and invokes only the
+registered kinds in the declaration. `--lock`, `--manifest`, and `--archive`
+write the corresponding v2 outputs. `--files` is a JSON array (or an object
+with a `files` array) supplied by the consumer. Each entry has an archive
+relative `path` and one of `bytesBase64`, `bytes`, `content`, or `source`, plus
+an optional producer `kind`, type, executable mark, and symlink target. The
+extension remains the owner of the step implementation. The CLI only loads
+the extension, runs the registry, and publishes these requested artifacts.
 
 The manifest `tool.version` is read from the installed package metadata. Release
 automation can provide `BITAGENT_TOOL_VERSION` when packaging from a source tree,

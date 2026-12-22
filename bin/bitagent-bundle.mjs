@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -21,6 +21,8 @@ import {
 import { composeBundle, verifyArchiveFile } from '../src/providers/repository-composition.mjs';
 import { verifyMaterializedTree } from '../src/providers/repository/tree-verification.mjs';
 import { RegisteredDataPackRegistry } from '../src/v2/registry.mjs';
+import { composeBundleV2Archive } from '../src/v2/archive.mjs';
+import { digestBytes } from '../src/providers/zip-format.mjs';
 import { loadDataPackExtension, registerDataPackExtension } from '../src/cli/extension-loader.mjs';
 
 const EXIT = Object.freeze({
@@ -45,7 +47,7 @@ const usage = `Usage:
   bitagent-bundle verify --manifest manifest.json [--result result.json] [--request request.json]
   bitagent-bundle inspect --manifest manifest.json
   bitagent-bundle audit --config audit.json
-  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json]
+  bitagent-bundle v2 pack compose --declaration declaration.json --extension consumer-extension.mjs [--output pack.json] [--lock lock.json] [--manifest manifest.json] [--archive bundle.zip] [--files files.json]
   bitagent-bundle v2 pack decompose --declaration pack.json --extension consumer-extension.mjs [--output declaration.json]`;
 
 function fail(code, message, details = undefined) {
@@ -78,6 +80,64 @@ function parseArgs(argv) {
 function readJson(file) {
   const resolved = path.resolve(file);
   return parseJson(readFileSync(resolved, 'utf8'), resolved);
+}
+
+function writeJson(file, value) {
+  const resolved = path.resolve(file);
+  mkdirSync(path.dirname(resolved), { recursive: true });
+  writeFileSync(resolved, `${JSON.stringify(value)}\n`);
+  return resolved;
+}
+
+/**
+ * Read caller-owned archive files for the v2 CLI.  The file list is deliberately
+ * data-only so a consumer can produce it without importing this package.  Each
+ * item accepts `bytesBase64`, `bytes` (an octet array), `content` (UTF-8), or
+ * `source` (a local file path), plus the archive path and optional kind/type.
+ */
+function readV2Files(file) {
+  if (file === undefined) return [];
+  const value = readJson(file);
+  const entries = Array.isArray(value) ? value : value && Array.isArray(value.files) ? value.files : undefined;
+  if (entries === undefined) throw Object.assign(new Error('v2 files must be an array or an object with a files array'), { code: 'schema' });
+  return entries.map((entry, index) => {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.path !== 'string' || entry.path.trim() === '') {
+      throw Object.assign(new Error(`files[${index}] must contain a non-empty path`), { code: 'schema' });
+    }
+    let bytes;
+    if (typeof entry.bytesBase64 === 'string') {
+      bytes = Buffer.from(entry.bytesBase64, 'base64');
+    } else if (Array.isArray(entry.bytes)) {
+      if (entry.bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)) throw Object.assign(new Error(`files[${index}].bytes must contain octets`), { code: 'schema' });
+      bytes = Buffer.from(entry.bytes);
+    } else if (typeof entry.content === 'string') {
+      bytes = Buffer.from(entry.content, 'utf8');
+    } else if (typeof entry.source === 'string' && entry.source.trim() !== '') {
+      bytes = readFileSync(path.resolve(entry.source));
+    } else {
+      throw Object.assign(new Error(`files[${index}] must provide bytesBase64, bytes, content, or source`), { code: 'schema' });
+    }
+    return Object.freeze({
+      path: entry.path,
+      bytes,
+      kind: entry.kind,
+      type: entry.type,
+      executable: entry.executable === true,
+      ...(entry.target === undefined ? {} : { target: entry.target }),
+    });
+  });
+}
+
+function v2ManifestFiles(files) {
+  return files.map((file) => ({
+    path: file.path,
+    size: file.bytes.length,
+    sha256: digestBytes(file.bytes),
+    kind: file.kind ?? 'data',
+    type: file.type === 'symlink' ? 'symlink' : 'file',
+    executable: file.executable === true,
+    ...(file.target === undefined ? {} : { target: file.target }),
+  }));
 }
 
 function errorCode(error, fallback = 'schema') {
@@ -148,11 +208,46 @@ async function runV2Pack(operation, options) {
       await registerDataPackExtension(registry, extension);
     }
     const input = readJson(declarationFile);
-    const output = operation === 'compose' ? await registry.compose(input) : await registry.decompose(input);
-    const result = withForm(output, operation === 'compose' ? 'bitspark.bundle-materialized/2' : 'bitspark.bundle-declaration/2');
-    const encoded = `${JSON.stringify(result)}\n`;
-    if (options.output !== undefined) writeFileSync(path.resolve(options.output), encoded);
-    process.stdout.write(encoded);
+    if (operation === 'decompose') {
+      const output = await registry.decompose(input);
+      const result = withForm(output, 'bitspark.bundle-declaration/2');
+      const encoded = `${JSON.stringify(result)}\n`;
+      if (options.output !== undefined) writeJson(options.output, result);
+      process.stdout.write(encoded);
+      return;
+    }
+
+    const files = readV2Files(options.files);
+    const archivePath = options.archive === undefined ? undefined : path.resolve(options.archive);
+    let materialized;
+    let lock;
+    let manifest;
+    let archive;
+    if (archivePath !== undefined) {
+      const result = await composeBundleV2Archive({
+        declaration: input,
+        registry,
+        files,
+        outDirectory: path.dirname(archivePath),
+        archiveName: path.basename(archivePath),
+      });
+      materialized = result.materialized;
+      lock = result.lock;
+      manifest = result.manifest;
+      archive = { path: result.archivePath, digest: result.bundleDigest, bytes: result.bytes };
+    } else {
+      materialized = await registry.compose(input);
+      lock = registry.createLock(input);
+      manifest = registry.createManifest({ root: materialized, lock, files: v2ManifestFiles(files) });
+    }
+    const pack = withForm(materialized, 'bitspark.bundle-materialized/2');
+    if (options.output !== undefined) writeJson(options.output, pack);
+    if (options.lock !== undefined) writeJson(options.lock, lock);
+    if (options.manifest !== undefined) writeJson(options.manifest, manifest);
+    const result = archive === undefined
+      ? pack
+      : { materialized: pack, lock, manifest, archive };
+    process.stdout.write(`${JSON.stringify(result)}\n`);
   } finally {
     registry.close();
   }
