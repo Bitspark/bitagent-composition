@@ -298,6 +298,50 @@ test('runProfile expands a child-only composite target in declared execution ord
   }
 });
 
+test('runProfile uses the pick root when multiple runtime outputs are selected without runOutput', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-run-root-'));
+  try {
+    const runtimeRepo = runtimeRepository(directory);
+    const initial = runtimeRequest(runtimeRepo, 'bundle.zip');
+    const withoutRunOutput = { ...initial.lock.picks[0] };
+    delete withoutRunOutput.runOutput;
+    const lock = createLock({ ...initial.lock, picks: [{
+      ...withoutRunOutput,
+      outputs: [
+        { name: 'compiled', path: 'dist', required: true, kind: 'runtime' },
+        { name: 'launcher', path: 'launch.mjs', required: true, kind: 'runtime' },
+      ],
+    }] });
+    const request = createBundleRequest({ ...initial, lock, expectedLockDigest: digestLock(lock), build: { ...initial.build, installDependencies: false, runTests: false } });
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    assert.equal(composed.manifest.commands.length, 1);
+    assert.equal(composed.manifest.commands[0].cwd, 'fixture-runtime/components/runtime');
+    assert.deepEqual(composed.manifest.components[0].outputRoots, ['fixture-runtime/components/runtime']);
+    assert.ok(composed.manifest.files.some((file) => file.path === 'fixture-runtime/components/runtime/dist/entry.mjs'));
+    assert.ok(composed.manifest.files.some((file) => file.path === 'fixture-runtime/components/runtime/launch.mjs'));
+
+    const namedLock = createLock({ ...initial.lock, picks: [{
+      ...withoutRunOutput,
+      runOutput: 'compiled',
+      outputs: lock.picks[0].outputs,
+    }] });
+    const namedRequest = createBundleRequest({ ...initial, lock: namedLock, expectedLockDigest: digestLock(namedLock), build: { ...initial.build, installDependencies: false, runTests: false } });
+    const namedSources = { ...sources, lockDigest: digestLock(namedLock) };
+    const named = await composeBundle({ request: namedRequest, sources: namedSources, outDirectory: path.join(directory, 'named') });
+    assert.equal(named.manifest.commands[0].cwd, 'fixture-runtime/components/runtime/dist');
+
+    const missingLock = createLock({ ...initial.lock, picks: [{ ...withoutRunOutput, runOutput: 'missing', outputs: lock.picks[0].outputs }] });
+    const missingRequest = createBundleRequest({ ...initial, lock: missingLock, expectedLockDigest: digestLock(missingLock), build: { ...initial.build, installDependencies: false, runTests: false } });
+    await assert.rejects(
+      () => composeBundle({ request: missingRequest, sources: { ...sources, lockDigest: digestLock(missingLock) }, outDirectory: path.join(directory, 'missing') }),
+      (error) => error?.code === 'runtime_output_missing' && /runOutput missing/.test(error.message),
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('verify rejects a runtime archive whose recorded platform differs before extraction', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-platform-'));
   try {
