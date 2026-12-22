@@ -2,10 +2,11 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import path from 'node:path';
 import { compareUtf16, digestBytes, safeArchivePath, writeZip, parseZip, extractEntries } from '../providers/zip-format.mjs';
 import { canonicalJson } from '../data/json.mjs';
-import { bundleDeclarationV2Form, bundleManifestV2Form } from './registry.mjs';
+import { bundleDeclarationV2Form, bundleManifestV2Form, bundleMaterializedV2Form } from './registry.mjs';
 import { verifyBundleManifestV2 } from './verify.mjs';
 
 export const bundleArchiveV2Form = 'bitspark.bundle-archive/2';
+export const bundlePostArchiveResultV2Form = 'bitspark.bundle-post-archive-result/2';
 
 function archiveEntry(name, bytes, executable = false) {
   safeArchivePath(name);
@@ -13,6 +14,20 @@ function archiveEntry(name, bytes, executable = false) {
 }
 
 function canonical(value) { return Buffer.from(canonicalJson(value), 'utf8'); }
+
+const SHA256 = /^sha256:[0-9a-f]{64}$/;
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+function validateMaterializedResult(value, label = 'postArchiveResult', active = new Set()) {
+  if (!isRecord(value) || value.form !== bundleMaterializedV2Form || typeof value.kind !== 'string' || !Array.isArray(value.facts) || !isRecord(value.slots)) throw new TypeError(`${label} must be a bundle-materialized v2 pack`);
+  if (active.has(value)) throw new TypeError(`${label} contains a cycle`);
+  active.add(value);
+  for (const [name, children] of Object.entries(value.slots)) {
+    if (name.length === 0 || !Array.isArray(children)) throw new TypeError(`${label}.slots must map names to arrays`);
+    children.forEach((child, index) => validateMaterializedResult(child, `${label}.slots.${name}[${index}]`, active));
+  }
+  active.delete(value);
+  return value;
+}
 
 function producerPath(value, field = 'producer') {
   if (!Array.isArray(value) || value.some((segment) => (typeof segment !== 'string' && !Number.isInteger(segment)) || (typeof segment === 'string' && segment.length === 0) || (typeof segment === 'number' && segment < 0))) throw new TypeError(`${field} must be a non-negative slot path`);
@@ -67,7 +82,7 @@ function publishArchive(archivePath, bytes) {
 }
 
 /** Write a deterministic v2 archive from a registered declaration and caller-owned file entries. */
-export async function composeBundleV2Archive({ declaration, registry, files = [], packages = [], steps = [], outDirectory = process.cwd(), archiveName = 'bundle.zip', sourceDateEpoch = 0, preArchive = undefined, postArchive = undefined } = {}) {
+export async function composeBundleV2Archive({ declaration, registry, files = [], packages = [], steps = [], outDirectory = process.cwd(), archiveName = 'bundle.zip', sourceDateEpoch = 0, preArchive = undefined, postArchive = undefined, postArchiveResultPath = undefined } = {}) {
   if (!registry || typeof registry.compose !== 'function' || typeof registry.createLock !== 'function' || typeof registry.createManifest !== 'function') throw new TypeError('registry must be a RegisteredDataPackRegistry');
   const canonicalDeclaration = registry.canonicalize(declaration, 'logical');
   const lock = registry.createLock(canonicalDeclaration);
@@ -91,14 +106,46 @@ export async function composeBundleV2Archive({ declaration, registry, files = []
   const bytes = writeZip(archive, sourceDateEpoch);
   const archivePath = path.resolve(outDirectory, archiveName);
   const removePublishedArchive = publishArchive(archivePath, bytes);
-  const result = Object.freeze({ archivePath, bundleDigest: digestBytes(bytes), bytes: bytes.length, declaration: canonicalDeclaration, materialized, lock, manifest });
+  const bundleDigest = digestBytes(bytes);
+  const baseResult = Object.freeze({ archivePath, bundleDigest, bytes: bytes.length, declaration: canonicalDeclaration, materialized, lock, manifest });
+  let resultPath;
   try {
-    if (typeof postArchive === 'function') await postArchive(result);
+    const postResult = typeof postArchive === 'function' ? await postArchive(baseResult) : undefined;
+    if (postResult !== undefined && isRecord(postResult) && postResult.form === bundleMaterializedV2Form) {
+      validateMaterializedResult(postResult);
+      const canonicalResult = registry.canonicalize(postResult, 'materialized');
+      const resultDigest = registry.hash(canonicalResult, 'materialized');
+      const envelope = { form: bundlePostArchiveResultV2Form, archiveDigest: bundleDigest, resultDigest, result: canonicalResult };
+      resultPath = path.resolve(postArchiveResultPath ?? `${archivePath}.result.json`);
+      mkdirSync(path.dirname(resultPath), { recursive: true });
+      writeFileSync(resultPath, Buffer.concat([canonical(envelope), Buffer.from('\n')]), { flag: 'wx' });
+      return Object.freeze({ ...baseResult, postArchiveResultPath: resultPath, postArchiveResult: Object.freeze(envelope) });
+    }
   } catch (error) {
     removePublishedArchive();
+    if (resultPath !== undefined) { try { rmSync(resultPath, { force: true }); } catch { /* preserve original failure */ } }
     throw error;
   }
-  return result;
+  return baseResult;
+}
+
+export function verifyBundleV2PostArchiveResult({ resultPath, expectedArchiveDigest = undefined, registry = undefined } = {}) {
+  if (typeof resultPath !== 'string' || resultPath.length === 0) throw new TypeError('resultPath must be a non-empty string');
+  const resolvedPath = path.resolve(resultPath);
+  const bytes = readFileSync(resolvedPath);
+  let envelope;
+  try { envelope = JSON.parse(bytes.toString('utf8')); } catch (error) { throw new Error(`v2 post-archive result is invalid JSON: ${error.message}`); }
+  if (!isRecord(envelope) || envelope.form !== bundlePostArchiveResultV2Form || !SHA256.test(envelope.archiveDigest) || !SHA256.test(envelope.resultDigest)) throw new Error('v2 post-archive result has an invalid envelope');
+  const canonicalBytes = bytes[bytes.length - 1] === 0x0a ? bytes.subarray(0, bytes.length - 1) : bytes;
+  if (Buffer.compare(canonical(envelope), canonicalBytes) !== 0) throw new Error('v2 post-archive result is not canonical JSON');
+  if (expectedArchiveDigest !== undefined && expectedArchiveDigest !== envelope.archiveDigest) throw new Error('v2 post-archive result archive digest differs from expected archive digest');
+  validateMaterializedResult(envelope.result, 'postArchiveResult.result');
+  if (registry !== undefined) {
+    const canonicalResult = registry.canonicalize(envelope.result, 'materialized');
+    if (canonicalJson(canonicalResult) !== canonicalJson(envelope.result)) throw new Error('v2 post-archive result is not canonically normalized');
+    if (registry.hash(canonicalResult, 'materialized') !== envelope.resultDigest) throw new Error('v2 post-archive result digest differs from its materialized pack');
+  }
+  return Object.freeze({ resultPath: resolvedPath, archiveDigest: envelope.archiveDigest, resultDigest: envelope.resultDigest, result: envelope.result });
 }
 
 /** Verify and optionally extract a v2 archive without loading producer codecs. */

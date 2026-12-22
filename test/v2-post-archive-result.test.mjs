@@ -35,7 +35,7 @@ test('post-archive registered result is persisted and bound to the archive diges
       declaration,
       registry,
       outDirectory: directory,
-      files: [{ path: 'payload.txt', bytes: Buffer.from('ok\n'), kind: registration.name }],
+      files: [{ path: 'payload.txt', bytes: Buffer.from('ok\n'), producer: [], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' } }],
       postArchive: ({ bundleDigest }) => {
         callbackDigest = bundleDigest;
         return { form: bundleMaterializedV2Form, kind: registration.name, facts: [['status', 'checked']], slots: {} };
@@ -65,7 +65,7 @@ test('post-archive result verifier rejects an archive digest mismatch and tamper
       declaration,
       registry,
       outDirectory: directory,
-      files: [{ path: 'payload.txt', bytes: Buffer.from('ok\n'), kind: registration.name }],
+      files: [{ path: 'payload.txt', bytes: Buffer.from('ok\n'), producer: [], origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' } }],
       postArchive: () => ({ form: bundleMaterializedV2Form, kind: registration.name, facts: [['status', 'checked']], slots: {} }),
     });
     assert.throws(() => verifyBundleV2PostArchiveResult({ resultPath: composed.postArchiveResultPath, expectedArchiveDigest: digest('b'), registry }), /archive digest differs/);
