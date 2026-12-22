@@ -79,7 +79,14 @@ function normalizeOrigin(value, field, knownKinds, steps) {
     if (step === undefined || step.kind !== kind) fail('manifest_invalid', `${field} must name a manifest step with the same kind`);
     return Object.freeze({ type: 'step', name, kind });
   }
-  fail('manifest_invalid', `${field}.type must be committed or step`);
+  if (value.type === 'handed') {
+    if (Object.keys(value).some((key) => !['type', 'name', 'digest', 'commit', 'blob'].includes(key))) fail('manifest_invalid', `${field} has unknown fields`);
+    const name = text(value.name, `${field}.name`);
+    const handedDigest = sha256(value.digest, `${field}.digest`);
+    if ((value.commit === undefined) !== (value.blob === undefined)) fail('manifest_invalid', `${field}.commit and ${field}.blob must be supplied together`);
+    return Object.freeze({ type: 'handed', name, digest: handedDigest, ...(value.commit === undefined ? {} : { commit: text(value.commit, `${field}.commit`), blob: text(value.blob, `${field}.blob`) }) });
+  }
+  fail('manifest_invalid', `${field}.type must be committed, handed, or step`);
 }
 
 function stripForm(value, expectedForm, path = 'pack', active = new Set()) {

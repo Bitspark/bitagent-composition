@@ -227,6 +227,7 @@ function copyTrackedTree(source, destination) {
 
 function targetSourceEnvironment(targets, request, sourceByPick, handedInputs, workspace) {
   const environment = {};
+  const mounts = [];
   for (const source of targets?.sources ?? []) {
     const candidates = (request.lock?.picks ?? []).filter((pick) => pick.source?.repository === source.repository && (pick.role === source.role || pick.kind === source.role));
     const handed = (handedInputs ?? []).find((input) => input?.name === source.id);
@@ -236,22 +237,65 @@ function targetSourceEnvironment(targets, request, sourceByPick, handedInputs, w
     const destination = path.join(workspace, '.bitagent', 'target-sources', source.id);
     copyTrackedTree(root, destination);
     environment[source.pathVariable] = destination;
+    const pick = handed === undefined ? candidates[0] : undefined;
+    let commit;
+    try { commit = headOf(root); } catch { commit = undefined; }
+    mounts.push({ id: source.id, root, destination, pick, ...(commit === undefined ? {} : { commit }) });
   }
-  return environment;
+  return { environment, mounts };
 }
 
-function collectHandedInputs(sources) {
+function handedOrigin(name, bytes, { commit, blob } = {}) {
+  return {
+    type: 'handed',
+    name,
+    digest: byteDigest(bytes),
+    ...(typeof commit === 'string' && commit.length > 0 ? { commit } : {}),
+    ...(typeof blob === 'string' && blob.length > 0 ? { blob } : {}),
+  };
+}
+
+function collectHandedInputs(sources, lock = {}) {
   const result = [];
+  const declarations = Array.isArray(lock?.inputs) ? lock.inputs : [];
+  const byName = new Map(declarations.map((input) => [input?.name, input]));
+  const handoffs = Array.isArray(sources.inputs) ? sources.inputs : [];
+  const handoffByName = new Map();
+  for (const input of handoffs) {
+    if (input === null || typeof input !== 'object' || typeof input.name !== 'string' || typeof input.root !== 'string' || input.name.length === 0) {
+      throw Object.assign(new Error('handed input declaration is invalid'), { code: 'input_missing' });
+    }
+    if (handoffByName.has(input.name)) throw Object.assign(new Error(`handed input ${input.name} is declared more than once`), { code: 'input_missing', details: { name: input.name } });
+    handoffByName.set(input.name, input);
+  }
+  for (const declaration of declarations) {
+    if (declaration === null || typeof declaration !== 'object' || typeof declaration.name !== 'string' || declaration.name.length === 0) continue;
+    const handoff = handoffByName.get(declaration.name);
+    if (handoff === undefined) throw Object.assign(new Error(`sources omit lock input ${declaration.name}`), { code: 'input_missing', details: { name: declaration.name } });
+    let stat;
+    try { stat = lstatSync(path.resolve(handoff.root)); } catch (error) {
+      throw Object.assign(new Error(`cannot read handed input ${declaration.name}`), { code: 'input_missing', details: { name: declaration.name, cause: error } });
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) throw Object.assign(new Error(`handed input ${declaration.name} is not a regular file`), { code: 'input_missing', details: { name: declaration.name } });
+    const bytes = readFileSync(path.resolve(handoff.root));
+    const actual = byteDigest(bytes);
+    if (typeof declaration.digest === 'string' && declaration.digest !== actual) throw Object.assign(new Error(`input ${declaration.name} digest differs from the lock`), { code: 'input_digest_mismatch', details: { name: declaration.name, expected: declaration.digest, actual } });
+  }
   for (const input of sources.inputs ?? []) {
     if (input === null || typeof input !== 'object' || typeof input.name !== 'string' || typeof input.root !== 'string') continue;
     const root = path.resolve(input.root);
     let stat;
-    try { stat = lstatSync(root); } catch { continue; }
+    try { stat = lstatSync(root); } catch (error) {
+      throw Object.assign(new Error(`cannot read handed input ${input.name}`), { code: 'input_missing', details: { name: input.name, cause: error } });
+    }
+    let commit;
+    try { commit = headOf(root); } catch { commit = undefined; }
     if (stat.isFile() && !stat.isSymbolicLink()) {
-      result.push({ path: input.name.replaceAll('\\', '/'), bytes: readFileSync(root), executable: (stat.mode & 0o111) !== 0, origin: { type: 'handed', name: input.name }, producer: [] });
+      const bytes = readFileSync(root);
+      result.push({ path: input.name.replaceAll('\\', '/'), bytes, executable: (stat.mode & 0o111) !== 0, origin: handedOrigin(input.name, bytes), producer: [], name: input.name, root });
       continue;
     }
-    if (!stat.isDirectory()) continue;
+    if (!stat.isDirectory()) throw Object.assign(new Error(`handed input ${input.name} is not a regular file or directory`), { code: 'input_missing', details: { name: input.name } });
     let names;
     try { names = tracked(root); } catch { names = undefined; }
     if (names === undefined) {
@@ -262,14 +306,22 @@ function collectHandedInputs(sources) {
           const childRelative = relative ? `${relative}/${entry}` : entry;
           const childStat = lstatSync(child);
           if (childStat.isDirectory()) walk(child, childRelative);
-          else if (childStat.isFile()) result.push({ path: `${input.name}/${childRelative}`, bytes: readFileSync(child), executable: (childStat.mode & 0o111) !== 0, origin: { type: 'handed', name: input.name }, producer: [] });
+          else if (childStat.isFile()) {
+            const bytes = readFileSync(child);
+            result.push({ path: `${input.name}/${childRelative}`, bytes, executable: (childStat.mode & 0o111) !== 0, origin: handedOrigin(input.name, bytes), producer: [], name: input.name, root, relative: childRelative });
+          }
         }
       };
       walk(root);
     } else for (const relative of names) {
       const child = path.join(root, ...relative.split('/'));
       const childStat = lstatSync(child);
-      if (childStat.isFile()) result.push({ path: `${input.name}/${relative}`, bytes: readFileSync(child), executable: (childStat.mode & 0o111) !== 0, origin: { type: 'handed', name: input.name }, producer: [] });
+      if (childStat.isFile()) {
+        const bytes = readFileSync(child);
+        let blob;
+        try { blob = blobOf(root, relative); } catch { blob = undefined; }
+        result.push({ path: `${input.name}/${relative}`, bytes, executable: (childStat.mode & 0o111) !== 0, origin: handedOrigin(input.name, bytes, { commit, blob }), producer: [], name: input.name, root, relative });
+      }
     }
   }
   return result;
@@ -304,7 +356,7 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       if (context?.defer) context.defer(() => rmSync(temporary, { recursive: true, force: true }));
       const rootKind = node?.kind ?? repositoryProviderBundleKind;
       const files = [];
-      const inputs = collectHandedInputs(sources);
+      const inputs = collectHandedInputs(sources, request.lock);
       const components = [];
       const lifecycle = [];
       const commands = [];
@@ -322,7 +374,8 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         const workspace = copyWorkspace(source, path.join(temporary, pick.id), sourceFiles);
         const targetsPath = path.join(workspace, '.bitagent', 'targets.json');
         const targets = (() => { try { return JSON.parse(readFileSync(targetsPath, 'utf8')); } catch { return undefined; } })();
-        const environment = targetSourceEnvironment(targets, request, sourceByPick, sources.inputs, workspace);
+        const targetSources = targetSourceEnvironment(targets, request, sourceByPick, sources.inputs, workspace);
+        const environment = targetSources.environment;
         const installSteps = targets?.targets?.install !== undefined && !targetReaches(targets, pick.buildProfile, 'install')
           ? await runLifecycleTarget(targets, 'install', workspace, signal, limits, environment)
           : [];
@@ -351,6 +404,29 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
           ?? `${pick.id}/repository`;
         for (const entry of entries) {
           const relative = entry.path.slice(`components/${pick.id}/`.length);
+          const targetSourcePrefix = '.bitagent/target-sources/';
+          if (relative.startsWith(targetSourcePrefix)) {
+            const mounted = relative.slice(targetSourcePrefix.length);
+            const separator = mounted.indexOf('/');
+            const sourceId = separator < 0 ? mounted : mounted.slice(0, separator);
+            const sourceRelative = separator < 0 ? '' : mounted.slice(separator + 1);
+            const mount = targetSources.mounts.find((candidate) => candidate.id === sourceId);
+            if (mount === undefined || sourceRelative.length === 0) throw Object.assign(new Error(`target source ${sourceId} produced an invalid mounted path`), { code: 'build_source_missing', details: { pickId: pick.id, source: sourceId, path: relative } });
+            let origin;
+            if (mount.pick !== undefined && typeof mount.commit === 'string') {
+              let blob;
+              try { blob = blobOf(mount.root, sourceRelative); } catch { blob = undefined; }
+              origin = { type: 'committed', pick: mount.pick.id, commit: mount.commit, ...(blob === undefined ? {} : { blob }) };
+            } else {
+              let blob;
+              try { blob = blobOf(mount.root, sourceRelative); } catch { blob = undefined; }
+              origin = handedOrigin(sourceId, entry.bytes, { commit: mount.commit, blob });
+            }
+            const inputPath = `${sourceId}/${sourceRelative}`;
+            const existing = inputs.find((candidate) => candidate.path === inputPath);
+            if (existing === undefined) inputs.push({ path: inputPath, bytes: entry.bytes, executable: entry.executable, origin, producer: [], name: sourceId, root: mount.root, relative: sourceRelative });
+            continue;
+          }
           let committed = false;
           if (sourceFileSet.has(relative)) {
             const committedBytes = execFileSync('git', ['-C', source, 'show', `HEAD:${relative}`], { maxBuffer: 128 * 1024 * 1024 });

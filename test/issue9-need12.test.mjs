@@ -170,6 +170,12 @@ test('shipped repository builds receive a handed repository through the declared
     assert.ok(entries.includes('bundle/components/component/generated.txt'));
     assert.ok(entries.includes('bundle/components/component/run.mjs'));
     assert.ok(entries.includes('bundle-inputs/handed-repository/handed.txt'));
+    assert.ok(entries.includes('bundle-inputs/dependency/dep.txt'));
+    assert.ok(!entries.includes('bundle/components/component/.bitagent/target-sources/dependency/dep.txt'));
+    const manifest = result.slots.manifest[0].facts.find(([name]) => name === 'json')[1];
+    const dependencyInput = manifest.inputs.find((file) => file.path === 'dependency/dep.txt');
+    assert.equal(dependencyInput?.origin?.type, 'committed');
+    assert.equal(dependencyInput?.origin?.commit, dependencyCommit);
     registry.close();
   } finally {
     rmSync(root, { recursive: true, force: true });
