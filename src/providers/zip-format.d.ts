@@ -13,13 +13,16 @@ export interface ArchiveLimits {
   readonly maxTotalBytes?: number;
   readonly maxPathBytes?: number;
 }
+export interface ArchiveWriteOptions extends ArchiveLimits {
+  readonly compression?: 'deflate' | 'store';
+}
 export { BundleOperationError } from './archive-errors.js';
 export const genericBundleArchiveForm: 'bitspark.bundle-archive/1';
 export function digestBytes(bytes: Uint8Array): Sha256;
 export function bytesOf(value: unknown): Uint8Array;
 export function compareUtf16(left: string, right: string): number;
 export function asArchivePath(value: string): string;
-export function writeZip(entries: readonly ArchiveEntry[], sourceDateEpoch?: number, options?: ArchiveLimits): Uint8Array;
+export function writeZip(entries: readonly ArchiveEntry[], sourceDateEpoch?: number, options?: ArchiveWriteOptions): Uint8Array;
 export function parseZip(bytes: Uint8Array, options?: ArchiveLimits): ArchiveEntry[];
 export function archiveLimits(options?: ArchiveLimits): Required<ArchiveLimits>;
 export function safeArchivePath(value: string): string;
