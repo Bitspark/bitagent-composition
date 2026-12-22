@@ -149,6 +149,10 @@ must enforce it at their execution boundary.
 Every entry in `manifest.files` carries a required boolean `executable` field.
 Archive verification compares that declaration with the ZIP entry mode, so a
 consumer can diagnose mode loss after extraction from the manifest itself.
+Each composition archive also contains a dependency-free `verify-tree.mjs`
+beside its manifest. After extraction, run `node <root-directory>/verify-tree.mjs`
+from the unpacked parent directory. It reports JSON, exits `0` for a matching
+tree, and exits `7` with path-specific differences for a mismatch.
 
 `includeEvidence` and `includeTestReports` are currently refused because the
 bundle manifest has no defined archive placement or report representation for

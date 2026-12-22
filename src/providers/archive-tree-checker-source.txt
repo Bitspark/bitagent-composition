@@ -1,0 +1,152 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readlinkSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const EXIT = Object.freeze({ ok: 0, invalid: 2, mismatch: 7 });
+
+function fail(code, message, differences = undefined) {
+  const result = { ok: false, code, message };
+  if (differences !== undefined) result.differences = differences;
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+  process.stderr.write(`${message}\n`);
+  process.exitCode = EXIT[code] ?? EXIT.invalid;
+}
+
+function digest(bytes) {
+  return `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+}
+
+function slash(value) {
+  return value.split(path.sep).join('/');
+}
+
+function safeRelative(value) {
+  const normalized = value.replaceAll('\\\\', '/');
+  if (normalized.length === 0 || normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) throw new Error(`unsafe path ${value}`);
+  const parts = normalized.split('/');
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) throw new Error(`unsafe path ${value}`);
+  return normalized;
+}
+
+function readManifest(file) {
+  const value = JSON.parse(readFileSync(file, 'utf8'));
+  if (value === null || typeof value !== 'object' || !Array.isArray(value.files)) throw new Error('manifest.files must be an array');
+  const paths = new Set();
+  for (const [index, descriptor] of value.files.entries()) {
+    if (descriptor === null || typeof descriptor !== 'object') throw new Error(`manifest.files[${index}] must be an object`);
+    safeRelative(descriptor.path);
+    if (paths.has(descriptor.path)) throw new Error(`manifest has duplicate file ${descriptor.path}`);
+    paths.add(descriptor.path);
+    if (!Number.isSafeInteger(descriptor.size) || descriptor.size < 0) throw new Error(`manifest.files[${index}].size is invalid`);
+    if (typeof descriptor.sha256 !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(descriptor.sha256)) throw new Error(`manifest.files[${index}].sha256 is invalid`);
+    if (typeof descriptor.executable !== 'boolean') throw new Error(`manifest.files[${index}].executable is invalid`);
+    if (descriptor.type !== undefined && descriptor.type !== 'file' && descriptor.type !== 'symlink') throw new Error(`manifest.files[${index}].type is invalid`);
+    if ((descriptor.type ?? 'file') === 'symlink' && typeof descriptor.target !== 'string') throw new Error(`manifest.files[${index}].target is missing`);
+  }
+  return value;
+}
+
+function rootDirectory(manifest) {
+  const lock = manifest.files.find((file) => file.path === 'lock.json' || file.path.endsWith('/lock.json'));
+  if (!lock) throw new Error('manifest does not name lock.json');
+  const slashPath = lock.path.replaceAll('\\\\', '/');
+  const index = slashPath.lastIndexOf('/');
+  return index < 0 ? '' : slashPath.slice(0, index);
+}
+
+function walk(root, relative = '') {
+  const result = [];
+  const directory = path.join(root, ...(relative ? relative.split('/') : []));
+  for (const entry of readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
+    const child = relative === '' ? entry.name : `${relative}/${entry.name}`;
+    const local = path.join(root, ...child.split('/'));
+    const stat = lstatSync(local);
+    if (stat.isDirectory() && !stat.isSymbolicLink()) result.push(...walk(root, child));
+    else if (stat.isFile() || stat.isSymbolicLink()) result.push({ path: child, local, stat });
+    else throw new Error(`unsupported filesystem entry ${child}`);
+  }
+  return result;
+}
+
+function descriptorFor(manifest, root, archivePath) {
+  return manifest.files.find((file) => file.path === archivePath);
+}
+
+function actualDescriptor(entry) {
+  if (entry.stat.isSymbolicLink()) {
+    const target = readlinkSync(entry.local, 'utf8');
+    const bytes = Buffer.from(target, 'utf8');
+    return { size: bytes.length, sha256: digest(bytes), type: 'symlink', target };
+  }
+  const bytes = readFileSync(entry.local);
+  return { size: bytes.length, sha256: digest(bytes), type: 'file', executable: (entry.stat.mode & 0o111) !== 0 };
+}
+
+function compareTree(manifest, extractionRoot) {
+  const prefix = rootDirectory(manifest);
+  const manifestPath = prefix === '' ? 'manifest.json' : `${prefix}/manifest.json`;
+  const expected = new Map(manifest.files.map((file) => [file.path, file]));
+  const differences = [];
+  for (const entry of walk(extractionRoot)) {
+    const archivePath = slash(entry.path);
+    if (archivePath === manifestPath) continue;
+    const declared = descriptorFor(manifest, extractionRoot, archivePath);
+    if (declared === undefined) {
+      differences.push({ path: archivePath, kind: 'additional', actual: 'present' });
+      continue;
+    }
+    expected.delete(archivePath);
+    const actual = actualDescriptor(entry);
+    const expectedType = declared.type ?? 'file';
+    if (declared.size !== actual.size) differences.push({ path: archivePath, kind: 'size', expected: declared.size, actual: actual.size });
+    if (declared.sha256 !== actual.sha256) differences.push({ path: archivePath, kind: 'digest', expected: declared.sha256, actual: actual.sha256 });
+    if (expectedType !== actual.type) differences.push({ path: archivePath, kind: 'type', expected: expectedType, actual: actual.type });
+    if (expectedType === 'symlink' && declared.target !== actual.target) differences.push({ path: archivePath, kind: 'link-target', expected: declared.target, actual: actual.target });
+    if (declared.executable !== (actual.executable ?? false)) differences.push({ path: archivePath, kind: 'executable', expected: declared.executable, actual: actual.executable ?? false });
+  }
+  for (const file of expected.values()) differences.push({ path: file.path, kind: 'missing', expected: 'present', actual: 'missing' });
+  return differences;
+}
+
+function parseArgs(argv) {
+  const options = {};
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--tree' || arg === '--manifest') {
+      const value = argv[index + 1];
+      if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a path`);
+      options[arg.slice(2)] = value;
+      index += 1;
+    } else if (arg === '--help' || arg === '-h') {
+      options.help = true;
+    } else {
+      throw new Error(`unknown option ${arg}`);
+    }
+  }
+  return options;
+}
+
+try {
+  const options = parseArgs(process.argv.slice(2));
+  if (options.help) {
+    process.stdout.write('Usage: node verify-tree.mjs [--tree extraction-folder] [--manifest manifest.json]\n');
+  } else {
+    const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
+    const manifestPath = path.resolve(options.manifest ?? path.join(scriptDirectory, 'manifest.json'));
+    const manifest = readManifest(manifestPath);
+    const prefix = rootDirectory(manifest);
+    const extractionRoot = options.tree === undefined
+      ? path.resolve(scriptDirectory, ...(prefix === '' ? [] : prefix.split('/').map(() => '..')))
+      : path.resolve(options.tree);
+    const differences = compareTree(manifest, extractionRoot);
+    if (differences.length > 0) {
+      fail('mismatch', `unpacked tree differs from manifest in ${differences.length} place(s)`, differences);
+    } else {
+      process.stdout.write(`${JSON.stringify({ ok: true, files: manifest.files.length, manifest: manifestPath, tree: extractionRoot })}\n`);
+    }
+  }
+} catch (error) {
+  fail('invalid', error instanceof Error ? error.message : String(error));
+}

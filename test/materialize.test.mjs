@@ -197,6 +197,29 @@ test('compose builds a self-contained offline runtime and preserves executable m
   }
 });
 
+test('published archives include a dependency-free unpacked-tree checker', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-tree-checker-'));
+  try {
+    const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
+    const implementationRepo = repository(directory, 'implementation', 'implementation', 'implementation');
+    const request = requestFor(interfaceRepo, implementationRepo, 'bundle.zip');
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const unpacked = path.join(directory, 'unpacked');
+    verifyArchiveFile({ archivePath: composed.archivePath, into: unpacked, expectedBundleDigest: composed.result.archive.sha256 });
+    const checker = path.join(unpacked, 'fixture-compose', 'verify-tree.mjs');
+    assert.equal(existsSync(checker), true);
+    const checked = spawnSync(process.execPath, [checker], { cwd: unpacked, encoding: 'utf8', windowsHide: true });
+    assert.equal(checked.status, 0, `${checked.stdout}\n${checked.stderr}`);
+    assert.equal(JSON.parse(checked.stdout).ok, true);
+    writeFileSync(path.join(unpacked, 'fixture-compose', 'components', 'interface', 'src.txt'), 'tampered');
+    const tampered = spawnSync(process.execPath, [checker], { cwd: unpacked, encoding: 'utf8', windowsHide: true });
+    assert.equal(tampered.status, 7);
+    assert.equal(JSON.parse(tampered.stdout).code, 'mismatch');
+    assert.ok(JSON.parse(tampered.stdout).differences.some((difference) => difference.path.endsWith('/components/interface/src.txt')));
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('compose refuses evidence and test-report flags without a manifest representation', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-report-flags-'));
   try {
