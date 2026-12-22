@@ -117,9 +117,18 @@ only tracked committed files below that repository-relative folder, preserves
 their repository paths below the component root, records the folder in the
 manifest component, and computes `sourceDigest` from that selected file set.
 Missing or empty selections are refused. Such picks are source-only and do not
-require `.bitagent/targets.json`. Lock inputs remain refused explicitly until
-their contract meaning is implemented. A refusal is written as a failed bundle
-result and no archive is published.
+require `.bitagent/targets.json`. Lock inputs are handed over through the
+versioned sources form, verified against their lock digests, and recorded as
+`input` files without component commit identity. A refusal is written as a
+failed bundle result and no archive is published.
+
+The command-line refusal categories have stable process exits. Schema and
+identity errors use 2, graph errors 3, build errors 4, output errors 5, policy
+errors 6, archive errors 7, unpacked-tree differences 8, and a requested
+feature that is not available in this contract uses 9. The failed result keeps
+the versioned diagnostic code. The manifest tool version comes from package
+metadata, with `BITAGENT_TOOL_VERSION` available to release packaging when the
+tool is built from a source tree.
 
 The requested `output.rootDirectory` is the authoritative archive root, including
 relative paths with more than one segment. Reopen verification binds the root

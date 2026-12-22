@@ -11,6 +11,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'bin', 'bitagent-bundle.mjs');
 const fixture = (name) => contractFixturePath(name);
 const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' });
+const runWithToolVersion = (version, ...args) => spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, BITAGENT_TOOL_VERSION: version } });
 
 function fixtureRepository(parent) {
   const repository = path.join(parent, 'source');
@@ -97,6 +98,47 @@ test('compose refusal prints its failed bundle result', () => {
     assert.equal(result.form, 'bitagent.composition.bundle-result/1');
     assert.equal(result.status, 'failed');
     assert.equal(result.diagnostics[0].code, 'runtime_output_missing');
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('compose maps not-available-yet to its dedicated exit category', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-compose-unavailable-'));
+  try {
+    const source = fixtureRepository(directory);
+    const request = cliRequest(source, 'bundle.zip');
+    request.output.includeEvidence = true;
+    const requestFile = path.join(directory, 'request.json');
+    const sourcesFile = path.join(directory, 'sources.json');
+    writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(sourcesFile, JSON.stringify({ form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: source.repository }] }));
+    const composed = run('compose', '--options', requestFile, '--sources', sourcesFile, '--out', path.join(directory, 'out'));
+    assert.equal(composed.status, 9, composed.stderr);
+    const result = JSON.parse(composed.stdout);
+    assert.equal(result.status, 'failed');
+    assert.equal(result.diagnostics[0].code, 'not-available-yet');
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('compose records the release tool version supplied by packaging', () => {
+  const directory = mkdtempSync(path.join(root, 'test', '.cli-compose-tool-version-'));
+  try {
+    const source = fixtureRepository(directory);
+    const request = cliRequest(source, 'bundle.zip');
+    const requestFile = path.join(directory, 'request.json');
+    const sourcesFile = path.join(directory, 'sources.json');
+    const output = path.join(directory, 'out');
+    writeFileSync(requestFile, JSON.stringify(request));
+    writeFileSync(sourcesFile, JSON.stringify({ form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: source.repository }] }));
+    const composed = runWithToolVersion('9.9.9', 'compose', '--options', requestFile, '--sources', sourcesFile, '--out', output);
+    assert.equal(composed.status, 0, composed.stderr);
+    const verified = runWithToolVersion('9.9.9', 'verify', '--archive', path.join(output, 'bundle.zip'), '--into', path.join(directory, 'unpacked'));
+    assert.equal(verified.status, 0, verified.stderr);
+    const manifest = JSON.parse(readFileSync(path.join(directory, 'unpacked', 'cli-fixture', 'manifest.json'), 'utf8'));
+    assert.equal(manifest.tool.version, '9.9.9');
   } finally {
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

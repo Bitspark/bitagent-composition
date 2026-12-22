@@ -105,6 +105,16 @@ file's local path. Compose verifies the bytes before placing them at the bundle
 root, records them as `kind: "input"` manifest files without component commit
 identity, and rejects missing, mismatched, overlapping, or colliding paths.
 
+CLI refusal categories have stable process exits. Schema and identity errors use
+2, graph errors 3, build errors 4, output errors 5, policy errors 6, archive
+errors 7, unpacked-tree differences 8, and a requested feature that is not
+available in this contract uses 9. The failed bundle result still carries the
+versioned diagnostic code, such as `not-available-yet`.
+
+The manifest `tool.version` is read from the installed package metadata. Release
+automation can provide `BITAGENT_TOOL_VERSION` when packaging from a source tree,
+so a release does not inherit a stale source fallback.
+
 ## Ownership
 
 - Interfaces own domain types, registries, profiles, and schemas.

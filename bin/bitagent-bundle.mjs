@@ -30,6 +30,7 @@ const EXIT = Object.freeze({
   policy: 6,
   archive: 7,
   tree: 8,
+  unavailable: 9,
 });
 
 const usage = `Usage:
@@ -76,7 +77,7 @@ function readJson(file) {
 
 function errorCode(error, fallback = 'schema') {
   const code = String(error?.code ?? '');
-  if (code === 'not-available-yet') return 'not-available-yet';
+  if (code === 'not-available-yet') return 'unavailable';
   if (code === 'source_selection_invalid') return 'schema';
   if (code === 'source_symlink') return 'output';
   if (code === 'bundle_digest_mismatch') return 'archive';

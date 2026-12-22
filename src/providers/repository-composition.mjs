@@ -234,8 +234,11 @@ function treeDigest(files) {
 
 function toolInfo() {
   const packageFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json');
-  let version = '0.1.0';
-  try { version = JSON.parse(readFileSync(packageFile, 'utf8')).version || version; } catch { /* package metadata is optional when installed */ }
+  let version = process.env.BITAGENT_TOOL_VERSION;
+  if (!version) {
+    try { version = JSON.parse(readFileSync(packageFile, 'utf8')).version; } catch { /* package metadata is optional when installed */ }
+  }
+  if (typeof version !== 'string' || version.length === 0) version = 'unknown';
   let commit = process.env.BITAGENT_TOOL_COMMIT;
   if (!commit) {
     try { commit = git(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), ['rev-parse', 'HEAD']).trim(); } catch { commit = '0000000000000000000000000000000000000000'; }
