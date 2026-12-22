@@ -75,11 +75,13 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         const targets = (() => { try { return JSON.parse(readFileSync(targetsPath, 'utf8')); } catch { return undefined; } })();
         const buildSteps = await runLifecycleTarget(targets, pick.buildProfile, workspace, signal);
         const testSteps = await runLifecycleTarget(targets, pick.runProfile, workspace, signal);
-        const pickSteps = [...buildSteps, ...testSteps].map((step) => ({ ...step, name: `${pick.id}/${step.name}` }));
+        const buildStepsScoped = buildSteps.map((step) => ({ ...step, name: `${pick.id}/build/${step.name}` }));
+        const testStepsScoped = testSteps.map((step) => ({ ...step, name: `${pick.id}/test/${step.name}` }));
+        const pickSteps = [...buildStepsScoped, ...testStepsScoped];
         lifecycle.push(...pickSteps);
         const entries = filesInWorkspace(workspace, `components/${pick.id}`);
         const sourceFiles = new Set(tracked(source));
-        const generatedOriginStep = pickSteps.findLast((step) => buildSteps.some((buildStep) => `${pick.id}/${buildStep.name}` === step.name))?.name
+        const generatedOriginStep = buildStepsScoped.at(-1)?.name
           ?? pickSteps.at(-1)?.name
           ?? `${pick.id}/repository`;
         for (const entry of entries) {
