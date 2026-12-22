@@ -48,7 +48,7 @@ test('v2 lock identity includes registered implementation identities and open ma
   const lock = registry.createLock(input);
   assert.equal(lock.root, registry.hash(input));
   assert.equal(lock.kinds[0].digest, digest('a'));
-  const manifest = registry.createManifest({ lock, root: lock.root, files: [{ path: 'run.sh', size: 1, sha256: digest('c'), kind: 'consumer.extension.custom-file/1', type: 'file', executable: true }] });
+  const manifest = registry.createManifest({ lock, root: lock.root, files: [{ path: 'run.sh', size: 1, sha256: digest('c'), producer: { kind: 'consumer.extension.custom-file/1', path: [] }, type: 'file', executable: true }] });
   assert.equal(manifest.form, bundleManifestV2Form);
   assert.equal(manifest.files[0].kind, 'consumer.extension.custom-file/1');
   registry.close();
@@ -132,7 +132,7 @@ test('v2 manifest verification preserves extension file kinds without producer c
   const input = declaration('consumer.v2.file/2', [['path', 'run.sh']]);
   const lock = registry.createLock(input);
   const bytes = Buffer.from('#!/bin/sh\n');
-  const manifest = registry.createManifest({ lock, root: lock.root, files: [{ path: 'run.sh', size: bytes.length, sha256: `sha256:${'a'.repeat(64)}`, kind: 'consumer.extension.script/1', type: 'file', executable: true }] });
+  const manifest = registry.createManifest({ lock, root: lock.root, files: [{ path: 'run.sh', size: bytes.length, sha256: `sha256:${'a'.repeat(64)}`, producer: { kind: 'consumer.extension.script/1', path: [] }, type: 'file', executable: true }] });
   assert.throws(() => verifyBundleManifestV2(manifest, { 'run.sh': { bytes, executable: true } }), /differs/);
   const actual = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
   const checked = verifyBundleManifestV2({ ...manifest, files: [{ ...manifest.files[0], sha256: actual }] }, { 'run.sh': { bytes, executable: true } });
@@ -151,7 +151,7 @@ test('v2 archive is deterministic, runs a pre-archive refusal, and verifies with
       declaration: input,
       registry,
       outDirectory: directory,
-      files: [{ path: 'run.sh', bytes: Buffer.from('run\n'), kind: 'consumer.extension.script/1', executable: true }],
+      files: [{ path: 'run.sh', bytes: Buffer.from('run\n'), producer: [], executable: true }],
       steps: [{ name: 'verify', kind: 'consumer.v2.file/2' }],
       preArchive: ({ files }) => assert.equal(files[0].path, 'run.sh'),
       postArchive: ({ archivePath }) => { postRan = archivePath.endsWith('bundle.zip'); },
@@ -176,7 +176,7 @@ test('v2 post-archive refusal removes the newly published archive', async () => 
       declaration: declaration('consumer.v2.file/2', [['path', 'run.sh']]),
       registry,
       outDirectory: directory,
-      files: [{ path: 'run.sh', bytes: Buffer.from('run\n'), kind: 'consumer.extension.script/1', executable: true }],
+      files: [{ path: 'run.sh', bytes: Buffer.from('run\n'), producer: [], executable: true }],
       postArchive: () => { throw Object.assign(new Error('post step refused'), { code: 'post_refused' }); },
     }), (error) => error?.code === 'post_refused');
     assert.equal(existsSync(archivePath), false);

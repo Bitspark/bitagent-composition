@@ -11,6 +11,10 @@ const safePath = (value) => {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/u.test(value) || value.split('/').some((part) => part === '' || part === '.' || part === '..')) fail(`unsafe v2 manifest path ${value}`);
   return value;
 };
+const producerPath = (value) => {
+  if (!Array.isArray(value) || value.length % 2 !== 0 || value.some((segment, index) => index % 2 === 0 ? typeof segment !== 'string' || segment.length === 0 : !Number.isInteger(segment) || segment < 0)) fail('manifest_invalid', 'file producer path must alternate slot and index');
+  return value;
+};
 
 function describeDifference(difference) {
   const { path, kind, expected, actual } = difference;
@@ -28,6 +32,7 @@ export function verifyBundleManifestV2(manifest, entries) {
   const steps = normalizeBundleSteps(manifest.steps ?? []);
   const kinds = new Set(manifest.kinds.map((kind) => kind?.name));
   for (const step of steps) if (!kinds.has(step.kind)) fail(`manifest step kind is absent from manifest kinds: ${step.kind}`);
+  const knownKinds = new Set(manifest.kinds.map((kind) => kind?.name));
   const descriptors = new Map();
   let previous;
   for (const [index, descriptor] of manifest.files.entries()) {
@@ -35,7 +40,8 @@ export function verifyBundleManifestV2(manifest, entries) {
     const path = safePath(descriptor.path);
     if (previous !== undefined && compareText(previous, path) >= 0) fail('manifest files must be sorted by path');
     previous = path;
-    if (descriptors.has(path) || !Number.isSafeInteger(descriptor.size) || descriptor.size < 0 || !/^sha256:[0-9a-f]{64}$/.test(descriptor.sha256) || typeof descriptor.kind !== 'string' || typeof descriptor.executable !== 'boolean') fail(`manifest.files[${index}] is invalid`);
+    if (descriptors.has(path) || !Number.isSafeInteger(descriptor.size) || descriptor.size < 0 || !/^sha256:[0-9a-f]{64}$/.test(descriptor.sha256) || typeof descriptor.kind !== 'string' || !knownKinds.has(descriptor.kind) || typeof descriptor.executable !== 'boolean' || descriptor.producer === null || typeof descriptor.producer !== 'object' || descriptor.producer.kind !== descriptor.kind || !Array.isArray(descriptor.producer.path)) fail(`manifest.files[${index}] is invalid`);
+    producerPath(descriptor.producer.path);
     if (descriptor.type !== 'file' && descriptor.type !== 'symlink') fail(`manifest.files[${index}].type is invalid`);
     if (descriptor.type === 'symlink' && typeof descriptor.target !== 'string') fail(`manifest.files[${index}].target is required`);
     descriptors.set(path, descriptor);

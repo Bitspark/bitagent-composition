@@ -77,8 +77,8 @@ test('external consumer fixture keeps build-only handoffs out of the archive and
       registry,
       outDirectory: directory,
       files: [
-        { path: 'bin/run.mjs', bytes: Buffer.from('console.log("ok")\n'), kind: 'consumer.fixture.runnable-part/2', executable: true },
-        { path: 'reports/tests.json', bytes: Buffer.from('{"passed":3,"failed":1,"skipped":0}\n'), kind: 'consumer.fixture.test-report/2' },
+        { path: 'bin/run.mjs', bytes: Buffer.from('console.log("ok")\n'), producer: ['runnable', 0], executable: true },
+        { path: 'reports/tests.json', bytes: Buffer.from('{"passed":3,"failed":1,"skipped":0}\n'), producer: ['report', 0] },
       ],
     });
     const paths = result.manifest.files.map((file) => file.path);
@@ -96,13 +96,13 @@ test('external consumer fixture can refuse in a pre-archive step and unpack/run 
   try {
     await assert.rejects(composeBundleV2Archive({
       declaration: workflowDeclaration(), registry, outDirectory: directory,
-      files: [{ path: 'secret.txt', bytes: Buffer.from('refuse-me'), kind: 'consumer.fixture.runnable-part/2' }],
+      files: [{ path: 'secret.txt', bytes: Buffer.from('refuse-me'), producer: ['runnable', 0] }],
       preArchive: ({ files }) => { if (files.some((file) => file.bytes.toString().includes('refuse-me'))) throw Object.assign(new Error('pattern refused'), { code: 'pattern_refused' }); },
     }), (error) => error.code === 'pattern_refused');
     const output = path.join(directory, 'post');
     const result = await composeBundleV2Archive({
       declaration: workflowDeclaration(), registry, outDirectory: directory,
-      files: [{ path: 'bin/run.mjs', bytes: Buffer.from('console.log("post")\n'), kind: 'consumer.fixture.runnable-part/2', executable: true }],
+      files: [{ path: 'bin/run.mjs', bytes: Buffer.from('console.log("post")\n'), producer: ['runnable', 0], executable: true }],
       postArchive: ({ archivePath }) => verifyBundleV2Archive({ archivePath, into: output }),
     });
     const checked = verifyBundleV2Archive({ archivePath: result.archivePath, into: path.join(directory, 'checked') });

@@ -24,6 +24,13 @@ function sha256(value, field) {
   return value;
 }
 
+function producerPath(value, field) {
+  if (!Array.isArray(value) || value.some((segment) => (typeof segment !== 'string' && !Number.isInteger(segment)) || (typeof segment === 'string' && segment.length === 0) || (typeof segment === 'number' && segment < 0))) fail('manifest_invalid', `${field} must be a non-negative slot path`);
+  if (value.length % 2 !== 0) fail('manifest_invalid', `${field} must alternate slot and index`);
+  for (let index = 0; index < value.length; index += 2) if (typeof value[index] !== 'string' || !Number.isInteger(value[index + 1])) fail('manifest_invalid', `${field} must alternate slot and index`);
+  return Object.freeze([...value]);
+}
+
 function stripForm(value, expectedForm, path = 'pack', active = new Set()) {
   if (!isRecord(value)) fail('schema_invalid', `${path} must be an object`);
   if (value.form !== expectedForm) fail('schema_invalid', `${path}.form must be ${expectedForm}`);
@@ -183,7 +190,10 @@ export class RegisteredDataPackRegistry {
     const lockDigest = isRecord(lock) ? digest(Object.fromEntries(Object.entries(lock).filter(([name]) => name !== 'digest'))) : fail('manifest_invalid', 'manifest requires a v2 lock');
     const normalizedFiles = files.map((file, index) => {
       if (!isRecord(file)) fail('manifest_invalid', `files[${index}] must be an object`);
-      return { ...file, path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: text(file.kind, `files[${index}].kind`), type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
+      if (!isRecord(file.producer) || file.producer.kind === undefined) fail('manifest_invalid', `files[${index}].producer must contain kind and path`);
+      const producer = { kind: text(file.producer.kind, `files[${index}].producer.kind`), path: producerPath(file.producer.path, `files[${index}].producer.path`) };
+      if (isRecord(lock) && Array.isArray(lock.kinds) && !lock.kinds.some((kind) => kind?.name === producer.kind)) fail('manifest_invalid', `files[${index}].producer.kind is not in the lock`);
+      return { path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: producer.kind, producer, type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
     }).sort((left, right) => compareText(left.path, right.path));
     const knownKinds = new Set(this.#registrations.keys());
     const normalizedSteps = normalizeBundleSteps(steps, { knownKinds });

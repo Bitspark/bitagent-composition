@@ -14,6 +14,24 @@ function archiveEntry(name, bytes, executable = false) {
 
 function canonical(value) { return Buffer.from(canonicalJson(value), 'utf8'); }
 
+function producerPath(value, field = 'producer') {
+  if (!Array.isArray(value) || value.some((segment) => (typeof segment !== 'string' && !Number.isInteger(segment)) || (typeof segment === 'string' && segment.length === 0) || (typeof segment === 'number' && segment < 0))) throw new TypeError(`${field} must be a non-negative slot path`);
+  return Object.freeze([...value]);
+}
+
+function producerNode(root, pathValue) {
+  let node = root;
+  const producer = producerPath(pathValue);
+  for (let index = 0; index < producer.length; index += 2) {
+    const slot = producer[index];
+    const childIndex = producer[index + 1];
+    if (typeof slot !== 'string' || !Number.isInteger(childIndex) || childIndex < 0 || !node?.slots || !Array.isArray(node.slots[slot]) || node.slots[slot][childIndex] === undefined) throw new TypeError(`producer path does not identify a declaration node: ${JSON.stringify(producer)}`);
+    node = node.slots[slot][childIndex];
+  }
+  if (producer.length % 2 !== 0) throw new TypeError(`producer path must alternate slot and index: ${JSON.stringify(producer)}`);
+  return node;
+}
+
 /**
  * Publish an archive through a same-directory temporary file. The temporary
  * path is never exposed as a completed archive. A post-publish step may still
@@ -55,10 +73,13 @@ export async function composeBundleV2Archive({ declaration, registry, files = []
   const lock = registry.createLock(canonicalDeclaration);
   const materialized = await registry.compose(canonicalDeclaration);
   const normalizedFiles = files.map((file, index) => {
-    if (file === null || typeof file !== 'object' || typeof file.path !== 'string' || !(file.bytes instanceof Uint8Array)) throw new TypeError(`files[${index}] must contain path and Uint8Array bytes`);
-    return { path: file.path, bytes: Buffer.from(file.bytes), kind: file.kind ?? 'data', type: file.type ?? 'file', executable: file.executable === true, ...(file.target === undefined ? {} : { target: file.target }) };
+    if (file === null || typeof file !== 'object' || typeof file.path !== 'string' || !(file.bytes instanceof Uint8Array) || !Array.isArray(file.producer)) throw new TypeError(`files[${index}] must contain path, Uint8Array bytes, and producer slot path`);
+    if (Object.hasOwn(file, 'kind')) throw new TypeError(`files[${index}].kind is derived from producer and must not be supplied`);
+    const producer = producerPath(file.producer, `files[${index}].producer`);
+    const producerValue = producerNode(canonicalDeclaration, producer);
+    return { path: file.path, bytes: Buffer.from(file.bytes), producer: { path: producer, kind: producerValue.kind }, type: file.type ?? 'file', executable: file.executable === true, ...(file.target === undefined ? {} : { target: file.target }) };
   }).sort((left, right) => compareUtf16(left.path, right.path));
-  const descriptors = normalizedFiles.map((file) => ({ path: file.path, size: file.bytes.length, sha256: digestBytes(file.bytes), kind: file.kind, type: file.type, executable: file.executable, ...(file.target === undefined ? {} : { target: file.target }) }));
+  const descriptors = normalizedFiles.map((file) => ({ path: file.path, size: file.bytes.length, sha256: digestBytes(file.bytes), kind: file.producer.kind, producer: file.producer, type: file.type, executable: file.executable, ...(file.target === undefined ? {} : { target: file.target }) }));
   const manifest = registry.createManifest({ lock, root: registry.hash(materialized, 'materialized'), files: descriptors, steps });
   if (typeof preArchive === 'function') await preArchive(Object.freeze({ declaration: canonicalDeclaration, materialized, lock, manifest, files: Object.freeze(normalizedFiles.map((file) => Object.freeze({ ...file }))) }));
   const declarationEntry = archiveEntry('bundle-declaration.json', canonical(canonicalDeclaration));
@@ -96,6 +117,12 @@ export function verifyBundleV2Archive({ archivePath, into = undefined, expectedB
   const manifest = JSON.parse(manifestEntry.bytes.toString('utf8'));
   if (manifest.form !== bundleManifestV2Form || Buffer.compare(canonical(manifest), manifestEntry.bytes) !== 0) throw new Error('v2 manifest is not canonical');
   if (archive.root !== manifest.root || archive.lockDigest !== manifest.lockDigest || canonicalJson(archive.files) !== canonicalJson(manifest.files) || canonicalJson(archive.steps ?? []) !== canonicalJson(manifest.steps ?? [])) throw new Error('v2 archive metadata does not match its manifest');
+  for (const descriptor of manifest.files) {
+    const producer = descriptor.producer;
+    if (producer === null || typeof producer !== 'object' || !Array.isArray(producer.path) || producer.kind !== descriptor.kind) throw new Error(`v2 archive file producer metadata is invalid: ${descriptor.path}`);
+    const producerValue = producerNode(declaration, producer.path);
+    if (producerValue.kind !== descriptor.kind) throw new Error(`v2 archive file producer kind differs: ${descriptor.path}`);
+  }
   for (const entry of entries) if (!['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'].includes(entry.name) && !entry.name.startsWith('bundle/')) throw new Error(`v2 archive contains an unexpected entry: ${entry.name}`);
   const fileEntries = entries.filter((entry) => entry.name.startsWith('bundle/')).map((entry) => ({ ...entry, path: entry.name.slice('bundle/'.length) }));
   const actual = new Map(fileEntries.map((entry) => [entry.path, { bytes: entry.bytes, executable: entry.executable, type: entry.type, target: entry.linkTarget }]));
