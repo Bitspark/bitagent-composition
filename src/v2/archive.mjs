@@ -77,9 +77,10 @@ export async function composeBundleV2Archive({ declaration, registry, files = []
     if (Object.hasOwn(file, 'kind')) throw new TypeError(`files[${index}].kind is derived from producer and must not be supplied`);
     const producer = producerPath(file.producer, `files[${index}].producer`);
     const producerValue = producerNode(canonicalDeclaration, producer);
-    return { path: file.path, bytes: Buffer.from(file.bytes), producer: { path: producer, kind: producerValue.kind }, type: file.type ?? 'file', executable: file.executable === true, ...(file.target === undefined ? {} : { target: file.target }) };
+    if (file.origin === null || typeof file.origin !== 'object') throw new TypeError(`files[${index}] must contain an origin record`);
+    return { path: file.path, bytes: Buffer.from(file.bytes), producer: { path: producer, kind: producerValue.kind }, origin: Object.freeze({ ...file.origin }), type: file.type ?? 'file', executable: file.executable === true, ...(file.target === undefined ? {} : { target: file.target }) };
   }).sort((left, right) => compareUtf16(left.path, right.path));
-  const descriptors = normalizedFiles.map((file) => ({ path: file.path, size: file.bytes.length, sha256: digestBytes(file.bytes), kind: file.producer.kind, producer: file.producer, type: file.type, executable: file.executable, ...(file.target === undefined ? {} : { target: file.target }) }));
+  const descriptors = normalizedFiles.map((file) => ({ path: file.path, size: file.bytes.length, sha256: digestBytes(file.bytes), kind: file.producer.kind, producer: file.producer, origin: file.origin, type: file.type, executable: file.executable, ...(file.target === undefined ? {} : { target: file.target }) }));
   const manifest = registry.createManifest({ lock, root: registry.hash(materialized, 'materialized'), files: descriptors, packages, steps });
   if (typeof preArchive === 'function') await preArchive(Object.freeze({ declaration: canonicalDeclaration, materialized, lock, manifest, files: Object.freeze(normalizedFiles.map((file) => Object.freeze({ ...file }))) }));
   const declarationEntry = archiveEntry('bundle-declaration.json', canonical(canonicalDeclaration));

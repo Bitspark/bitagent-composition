@@ -63,6 +63,25 @@ function producerPath(value, field) {
   return Object.freeze([...value]);
 }
 
+function normalizeOrigin(value, field, knownKinds, steps) {
+  if (!isRecord(value)) fail('manifest_invalid', `${field} must be an origin object`);
+  if (typeof value.type !== 'string') fail('manifest_invalid', `${field}.type must be committed or step`);
+  if (value.type === 'committed') {
+    if (Object.keys(value).some((key) => !['type', 'pick', 'commit', 'blob'].includes(key))) fail('manifest_invalid', `${field} has unknown fields`);
+    return Object.freeze({ type: 'committed', pick: text(value.pick, `${field}.pick`), commit: text(value.commit, `${field}.commit`), blob: text(value.blob, `${field}.blob`) });
+  }
+  if (value.type === 'step') {
+    if (Object.keys(value).some((key) => !['type', 'name', 'kind'].includes(key))) fail('manifest_invalid', `${field} has unknown fields`);
+    const name = text(value.name, `${field}.name`);
+    const kind = text(value.kind, `${field}.kind`);
+    if (!knownKinds.has(kind)) fail('kind_unknown', `${field}.kind is not registered: ${kind}`);
+    const step = steps.find((candidate) => candidate.name === name);
+    if (step === undefined || step.kind !== kind) fail('manifest_invalid', `${field} must name a manifest step with the same kind`);
+    return Object.freeze({ type: 'step', name, kind });
+  }
+  fail('manifest_invalid', `${field}.type must be committed or step`);
+}
+
 function stripForm(value, expectedForm, path = 'pack', active = new Set()) {
   if (!isRecord(value)) fail('schema_invalid', `${path} must be an object`);
   if (value.form !== expectedForm) fail('schema_invalid', `${path}.form must be ${expectedForm}`);
@@ -220,16 +239,17 @@ export class RegisteredDataPackRegistry {
   createManifest({ root, lock, files = [], packages = [], entrypoints = [], commands = [], steps = [], requirements = undefined, metadata = undefined } = {}) {
     const rootDigest = typeof root === 'string' ? sha256(root, 'root') : this.hash(root, 'materialized');
     const lockDigest = isRecord(lock) ? digest(Object.fromEntries(Object.entries(lock).filter(([name]) => name !== 'digest'))) : fail('manifest_invalid', 'manifest requires a v2 lock');
+    const knownKinds = new Set(this.#registrations.keys());
+    const normalizedSteps = normalizeBundleSteps(steps, { knownKinds });
     const normalizedFiles = files.map((file, index) => {
       if (!isRecord(file)) fail('manifest_invalid', `files[${index}] must be an object`);
       if (!isRecord(file.producer) || file.producer.kind === undefined) fail('manifest_invalid', `files[${index}].producer must contain kind and path`);
       const producer = { kind: text(file.producer.kind, `files[${index}].producer.kind`), path: producerPath(file.producer.path, `files[${index}].producer.path`) };
       if (isRecord(lock) && Array.isArray(lock.kinds) && !lock.kinds.some((kind) => kind?.name === producer.kind)) fail('manifest_invalid', `files[${index}].producer.kind is not in the lock`);
-      return { path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: producer.kind, producer, type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
+      const origin = normalizeOrigin(file.origin, `files[${index}].origin`, knownKinds, normalizedSteps);
+      return { path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: producer.kind, producer, origin, type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
     }).sort((left, right) => compareText(left.path, right.path));
     const normalizedPackages = normalizePackages(packages, normalizedFiles);
-    const knownKinds = new Set(this.#registrations.keys());
-    const normalizedSteps = normalizeBundleSteps(steps, { knownKinds });
     const rootKinds = isRecord(lock) && Array.isArray(lock.kinds) ? [...lock.kinds] : (typeof root === 'string' ? [] : sortedRegistrations([...collectKinds(stripForm(root, bundleMaterializedV2Form))].map((kind) => this.#registrations.get(kind))).map(registrationWire));
     const kindMap = new Map(rootKinds.map((kind) => [kind.name, kind]));
     for (const step of normalizedSteps) {

@@ -15,6 +15,18 @@ const producerPath = (value) => {
   if (!Array.isArray(value) || value.length % 2 !== 0 || value.some((segment, index) => index % 2 === 0 ? typeof segment !== 'string' || segment.length === 0 : !Number.isInteger(segment) || segment < 0)) fail('manifest_invalid', 'file producer path must alternate slot and index');
   return value;
 };
+const originRecord = (value, knownKinds, steps) => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || typeof value.type !== 'string') fail('manifest file origin is invalid');
+  if (value.type === 'committed') {
+    if (Object.keys(value).some((key) => !['type', 'pick', 'commit', 'blob'].includes(key)) || typeof value.pick !== 'string' || value.pick.length === 0 || typeof value.commit !== 'string' || value.commit.length === 0 || typeof value.blob !== 'string' || value.blob.length === 0) fail('manifest committed origin is invalid');
+    return;
+  }
+  if (value.type === 'step') {
+    if (Object.keys(value).some((key) => !['type', 'name', 'kind'].includes(key)) || typeof value.name !== 'string' || value.name.length === 0 || typeof value.kind !== 'string' || !knownKinds.has(value.kind) || !steps.some((step) => step.name === value.name && step.kind === value.kind)) fail('manifest step origin is invalid');
+    return;
+  }
+  fail('manifest file origin type is invalid');
+};
 const packagePath = (value) => {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/u.test(value) || value.split('/').some((part) => part === '' || part === '.' || part === '..')) fail('manifest_invalid', `unsafe package file path ${value}`);
   return value;
@@ -71,6 +83,7 @@ export function verifyBundleManifestV2(manifest, entries) {
     previous = path;
     if (descriptors.has(path) || !Number.isSafeInteger(descriptor.size) || descriptor.size < 0 || !/^sha256:[0-9a-f]{64}$/.test(descriptor.sha256) || typeof descriptor.kind !== 'string' || !knownKinds.has(descriptor.kind) || typeof descriptor.executable !== 'boolean' || descriptor.producer === null || typeof descriptor.producer !== 'object' || descriptor.producer.kind !== descriptor.kind || !Array.isArray(descriptor.producer.path)) fail(`manifest.files[${index}] is invalid`);
     producerPath(descriptor.producer.path);
+    originRecord(descriptor.origin, knownKinds, steps);
     if (descriptor.type !== 'file' && descriptor.type !== 'symlink') fail(`manifest.files[${index}].type is invalid`);
     if (descriptor.type === 'symlink' && typeof descriptor.target !== 'string') fail(`manifest.files[${index}].target is required`);
     descriptors.set(path, descriptor);
