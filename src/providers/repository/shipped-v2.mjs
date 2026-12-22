@@ -49,9 +49,14 @@ async function runLifecycleTarget(targets, name, workspace, signal, limits) {
   return steps;
 }
 
-function copyWorkspace(source, temporaryRoot) {
+function copyWorkspace(source, temporaryRoot, trackedFiles) {
   mkdirSync(temporaryRoot, { recursive: true });
-  cpSync(source, temporaryRoot, { recursive: true, force: true, filter: (candidate) => !candidate.split(path.sep).includes('.git') });
+  for (const relative of trackedFiles) {
+    const sourcePath = path.join(source, ...relative.split('/'));
+    const destination = path.join(temporaryRoot, ...relative.split('/'));
+    mkdirSync(path.dirname(destination), { recursive: true });
+    cpSync(sourcePath, destination, { recursive: true, force: true, verbatimSymlinks: true });
+  }
   return temporaryRoot;
 }
 
@@ -90,7 +95,8 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         if (typeof source !== 'string') throw Object.assign(new Error(`sources omit pick ${pick.id}`), { code: 'source_selection_invalid' });
         const head = headOf(source);
         if (pick.source?.commit !== undefined && pick.source.commit !== head) throw Object.assign(new Error(`pick ${pick.id} is at ${head}, expected ${pick.source.commit}`), { code: 'source_commit_mismatch' });
-        const workspace = copyWorkspace(source, path.join(temporary, pick.id));
+        const sourceFiles = tracked(source);
+        const workspace = copyWorkspace(source, path.join(temporary, pick.id), sourceFiles);
         const targetsPath = path.join(workspace, '.bitagent', 'targets.json');
         const targets = (() => { try { return JSON.parse(readFileSync(targetsPath, 'utf8')); } catch { return undefined; } })();
         const buildSteps = await runLifecycleTarget(targets, pick.buildProfile, workspace, signal, limits);
@@ -107,14 +113,14 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
           commands.push({ name: step.name, pick: pick.id, target: step.target, phase: step.name.startsWith(`${pick.id}/test/`) ? 'test' : 'build', argv: step.command, status: step.status, commandStatus: step.commandStatus, exitCode: step.exitCode, durationMs: step.durationMs, stdoutDigest: step.stdoutDigest, stderrDigest: step.stderrDigest, limits: step.limits, requires });
         }
         const entries = filesInWorkspace(workspace, `components/${pick.id}`);
-        const sourceFiles = new Set(tracked(source));
+        const sourceFileSet = new Set(sourceFiles);
         const generatedOriginStep = buildStepsScoped.at(-1)?.name
           ?? pickSteps.at(-1)?.name
           ?? `${pick.id}/repository`;
         for (const entry of entries) {
           const relative = entry.path.slice(`components/${pick.id}/`.length);
           let committed = false;
-          if (sourceFiles.has(relative)) {
+          if (sourceFileSet.has(relative)) {
             const committedBytes = execFileSync('git', ['-C', source, 'show', `HEAD:${relative}`]);
             committed = Buffer.compare(entry.bytes, committedBytes) === 0;
           }

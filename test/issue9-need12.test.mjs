@@ -17,6 +17,8 @@ test('need 12 composes a repository through the shipped v2 provider without the 
   const output = path.join(root, 'output');
   mkdirSync(path.join(source, '.bitagent'), { recursive: true });
   writeFileSync(path.join(source, 'README.md'), 'source\n');
+  writeFileSync(path.join(source, '.gitignore'), '.env.local\n');
+  writeFileSync(path.join(source, '.env.local'), 'PRIVATE=must-not-be-bundled\n');
   writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
     targets: {
       build: { commands: { any: [process.execPath, '-e', "require('node:fs').writeFileSync('generated.txt','built\\n')"] }, requires: { facts: [{ name: 'node', version: '24' }], needs: ['node >=24'] } },
@@ -56,6 +58,9 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     const parsedEntries = parseZip(readFileSync(archivePath));
     const entries = parsedEntries.map((entry) => entry.name);
     assert.ok(entries.includes('bundle-inputs/components/component/README.md'));
+    assert.ok(entries.includes('bundle-inputs/components/component/.gitignore'));
+    assert.ok(!entries.includes('bundle-inputs/components/component/.env.local'));
+    assert.ok(!entries.includes('bundle/components/component/.env.local'));
     assert.ok(entries.includes('bundle/components/component/generated.txt'));
     const manifest = manifestPack.facts.find(([name]) => name === 'json')[1];
     assert.equal(manifest.components[0].id, 'component');
