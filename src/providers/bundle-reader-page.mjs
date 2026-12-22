@@ -45,6 +45,7 @@ export function renderBundleReaderPage(manifest, { rootDirectory = undefined } =
     output.push(line(`- ${component.pickId} (${component.role}, ${component.kind})`));
     if (component.repository) output.push(line(`  repository: ${component.repository}`));
     if (component.commit) output.push(line(`  commit: ${component.commit}`));
+    if (component.subdirectory) output.push(line(`  subdirectory: ${component.subdirectory}`));
     if (component.sourceDigest) output.push(line(`  source digest: ${component.sourceDigest}`));
     output.push(line(`  output roots: ${component.outputRoots.join(', ')}`));
   }
