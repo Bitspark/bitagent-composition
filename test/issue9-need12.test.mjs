@@ -90,6 +90,12 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     }
     const run = execFileSync(process.execPath, ['run.mjs'], { cwd: path.join(unpacked, 'bundle', 'components', 'component'), encoding: 'utf8' });
     assert.equal(run, '');
+    const decomposed = await registry.decompose(result);
+    assert.equal(decomposed.form, 'bitspark.bundle-declaration/2');
+    assert.equal(decomposed.kind, repositoryProviderBundleKind);
+    assert.equal(decomposed.slots.lock.length, 1);
+    assert.equal(decomposed.slots.picks.length, 1);
+    assert.equal(decomposed.slots.picks[0].facts.find(([name]) => name === 'id')[1], 'component');
     assert.doesNotMatch(readFileSync(new URL('../src/providers/repository/v2.mjs', import.meta.url), 'utf8'), /composeBundle|verifyArchiveFile/);
     registry.close();
   } finally {

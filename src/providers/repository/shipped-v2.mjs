@@ -6,7 +6,7 @@ import path from 'node:path';
 import { writeZip } from '../zip-format.mjs';
 import { canonicalJson } from '../../data/json.mjs';
 import { runCommand } from '../command-runner.mjs';
-import { repositoryArtifactKind, repositoryComponentKind, repositoryManifestKind, repositoryProviderBundleKind } from '../../codecs/repository-bundle-provider.mjs';
+import { repositoryArtifactKind, repositoryComponentKind, repositoryLockKind, repositoryManifestKind, repositoryPickKind, repositoryProviderBundleKind } from '../../codecs/repository-bundle-provider.mjs';
 
 const digest = (value) => `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
 const byteDigest = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
@@ -233,7 +233,15 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       const actual = byteDigest(bytes);
       if (values.get('digest') !== actual) throw Object.assign(new Error('repository archive digest differs from expected digest'), { code: 'bundle_digest_mismatch' });
       if (into !== undefined) mkdirSync(into, { recursive: true });
-      return { facts: [['status', 'verified'], ['json', { archivePath, digest: actual, size: bytes.length }]], slots: {} };
+      const lock = pack(repositoryLockKind, [['json', request.lock ?? {}]]);
+      const picks = (request.lock?.picks ?? []).map((pick) => pack(repositoryPickKind, [
+        ['id', pick.id],
+        ['json', pick],
+      ]));
+      return {
+        facts: [['status', 'verified'], ['json', { archivePath, digest: actual, size: bytes.length }]],
+        slots: { lock: [lock], picks },
+      };
     },
   });
 }
