@@ -233,7 +233,7 @@ function treeDigest(files) {
 }
 
 function toolInfo() {
-  const packageFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json');
+  const packageFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..', 'package.json');
   let version = process.env.BITAGENT_TOOL_VERSION;
   if (!version) {
     try { version = JSON.parse(readFileSync(packageFile, 'utf8')).version; } catch { /* package metadata is optional when installed */ }

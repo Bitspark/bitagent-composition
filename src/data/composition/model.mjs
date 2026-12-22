@@ -307,8 +307,9 @@ export function validateRepositoryRole(value) {
 
 function validateFactRequirement(value, path) {
   const requirement = record(value, path);
-  unknown(requirement, new Set(['name', 'atLeast', 'equals']), path);
+  unknown(requirement, new Set(['name', 'atLeast', 'equals', 'optional']), path);
   text(requirement.name, `${path}.name`);
+  if (hasOwn(requirement, 'optional') && typeof requirement.optional !== 'boolean') fail('schema_invalid', 'optional must be boolean', `${path}.optional`);
   const hasAtLeast = hasOwn(requirement, 'atLeast');
   const hasEquals = hasOwn(requirement, 'equals');
   if (hasAtLeast === hasEquals) fail('schema_invalid', 'requires exactly one of atLeast or equals', path);
@@ -327,11 +328,20 @@ function compareNumericVersion(actual, required) {
 
 function validateTargetNeed(value, path) {
   const need = record(value, path);
-  const keys = Object.keys(need);
-  if (hasOwn(need, 'program')) { if (keys.length !== 1) fail('schema_invalid', 'program need cannot have extra fields', path); unknown(need, new Set(['program']), path); text(need.program, `${path}.program`); return need; }
-  if (hasOwn(need, 'repository')) { if (keys.length !== 2 || !hasOwn(need, 'commit')) fail('schema_invalid', 'repository need requires repository and commit', path); unknown(need, new Set(['repository', 'commit']), path); text(need.repository, `${path}.repository`); sha1(need.commit, `${path}.commit`); return need; }
-  if (hasOwn(need, 'address')) { if (keys.length !== 1) fail('schema_invalid', 'address need cannot have extra fields', path); unknown(need, new Set(['address']), path); text(need.address, `${path}.address`); return need; }
-  if (hasOwn(need, 'secret')) { if (keys.length !== 1) fail('schema_invalid', 'secret need cannot have extra fields', path); unknown(need, new Set(['secret']), path); text(need.secret, `${path}.secret`); return need; }
+  if (hasOwn(need, 'optional') && typeof need.optional !== 'boolean') fail('schema_invalid', 'optional must be boolean', `${path}.optional`);
+  if (hasOwn(need, 'program')) {
+    unknown(need, new Set(['program', 'version', 'optional']), path);
+    text(need.program, `${path}.program`);
+    if (hasOwn(need, 'version')) text(need.version, `${path}.version`);
+    return need;
+  }
+  if (hasOwn(need, 'repository')) {
+    if (!hasOwn(need, 'commit')) fail('schema_invalid', 'repository need requires repository and commit', path);
+    unknown(need, new Set(['repository', 'commit', 'optional']), path);
+    text(need.repository, `${path}.repository`); sha1(need.commit, `${path}.commit`); return need;
+  }
+  if (hasOwn(need, 'address')) { unknown(need, new Set(['address', 'optional']), path); text(need.address, `${path}.address`); return need; }
+  if (hasOwn(need, 'secret')) { unknown(need, new Set(['secret', 'optional']), path); text(need.secret, `${path}.secret`); return need; }
   fail('schema_invalid', 'need must be a program, repository, address, or secret', path);
 }
 
@@ -419,7 +429,7 @@ export function targetRequirementsSatisfied(targetValue, factsValue) {
   return requirements.every((requirementValue) => {
     const requirement = validateFactRequirement(requirementValue, 'target.requires.facts');
     const actual = facts[requirement.name];
-    if (typeof actual !== 'string') return false;
+    if (typeof actual !== 'string') return requirement.optional === true;
     return hasOwn(requirement, 'equals') ? actual === requirement.equals : /^\d+(?:\.\d+)*$/.test(actual) && compareNumericVersion(actual, requirement.atLeast) >= 0;
   });
 }

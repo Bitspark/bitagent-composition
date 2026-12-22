@@ -250,6 +250,7 @@ test('compose builds a self-contained offline runtime and preserves executable m
     assert.deepEqual(composed.manifest.commands[0].argv, ['node', 'launch.mjs']);
     assert.equal(composed.manifest.commands[0].cwd, 'fixture-runtime/components/runtime');
     assert.deepEqual(composed.manifest.requirements.needs, [{ program: 'node' }, { program: 'postgres' }]);
+    assert.equal(composed.manifest.tool.version, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
     assert.ok(composed.manifest.reproducibility.limitations.includes('tests run in the isolated build workspace; archive reopening does not rerun them'));
     const archiveEntries = parseZip(readFileSync(composed.archivePath));
     const archiveByPath = new Map(archiveEntries.map((entry) => [entry.name, entry]));
