@@ -1,4 +1,4 @@
-import type { BundleFact, DataPackContract, DataPackDeclaration, DataPackMaterialization, SlotMap } from '../data/model.js';
+import type { BundleFact, DataPackContract, DataPackDeclaration, DataPackMaterialization, SlotMap } from '../data/pack/model.js';
 import type { Awaitable } from './types.js';
 import type { ContextScope } from './scope.js';
 

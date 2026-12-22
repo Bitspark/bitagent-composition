@@ -1,1 +1,2 @@
-export function createExampleRegistry(options?: import('../index.js').BundleRegistryOptions): import('../index.js').BundleRegistry;
+import type { BundleRegistry, BundleRegistryOptions } from '../providers/bundle-registry.js';
+export function createExampleRegistry(options?: BundleRegistryOptions): BundleRegistry;

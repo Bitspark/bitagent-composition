@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../json.mjs';
 import { fail } from '../errors.mjs';
-import { array, dateTime, digest, hasOwn, integer, isRecord, record, safePath, sha1, sortSet, symlinkTarget, text, uniqueStrings, unknown } from '../validation.mjs';
+import { array, dateTime, digest, hasOwn, integer, record, safePath, sha1, sortSet, symlinkTarget, text, uniqueStrings, unknown } from '../validation.mjs';
 
 export const lockForm = 'bitagent.composition.lock/1';
 export const bundleRequestForm = 'bitagent.composition.bundle-request/1';
@@ -16,13 +16,10 @@ export const machineFactsForm = 'bitspark.machine-facts/v1';
 export const machineFactValuesForm = 'bitspark.machine-fact-values/v1';
 export const FORMS = Object.freeze({ lockForm, bundleRequestForm, bundleManifestForm, bundleResultForm, auditReportForm, sourcesForm, verifiedBundleForm, repositoryRoleForm, repositoryTargetsForm, machineFactsForm, machineFactValuesForm });
 
-const SHA1 = /^[0-9a-f]{40}$/;
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const KINDS = new Set(['interface', 'implementation', 'harness', 'declaration', 'runner', 'runtime', 'tool', 'data', 'artifact']);
 const OUTPUT_KINDS = new Set(['runtime', 'source', 'metadata', 'evidence']);
 const MODES = new Set(['runtime', 'source', 'runtime-and-source']);
 const RESULT_STATUSES = new Set(['succeeded', 'failed']);
-const AUDIT_STATUSES = new Set(['passed', 'failed', 'inconclusive']);
 
 function validateSource(value, path) {
   const source = record(value, path);

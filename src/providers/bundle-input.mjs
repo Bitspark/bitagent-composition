@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { canonicalizeBundleFacts } from '../data/model.mjs';
+import { canonicalizeBundleFacts } from '../data/pack/model.mjs';
 
 /** A read-only capability for inspecting one materialized bundle tree. */
 export class BundleInputError extends Error {

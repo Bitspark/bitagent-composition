@@ -15,6 +15,14 @@
       "types": "./src/data/index.d.ts",
       "import": "./src/data/index.mjs"
     },
+    "./data/pack": {
+      "types": "./src/data/pack/index.d.ts",
+      "import": "./src/data/pack/index.mjs"
+    },
+    "./data/composition": {
+      "types": "./src/data/composition/index.d.ts",
+      "import": "./src/data/composition/index.mjs"
+    },
     "./spi": {
       "types": "./src/spi/index.d.ts",
       "import": "./src/spi/index.mjs"
@@ -30,6 +38,14 @@
     "./providers": {
       "types": "./src/providers/index.d.ts",
       "import": "./src/providers/index.mjs"
+    },
+    "./providers/archive-composition": {
+      "types": "./src/providers/archive-composition.d.ts",
+      "import": "./src/providers/archive-composition.mjs"
+    },
+    "./providers/zip-format": {
+      "types": "./src/providers/zip-format.d.ts",
+      "import": "./src/providers/zip-format.mjs"
     },
     "./examples": {
       "types": "./src/examples/index.d.ts",
@@ -51,7 +67,7 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/data/model.mjs && node --check src/providers/repository-composition.mjs && node --check bin/bitagent-bundle.mjs"
+    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/data/pack/model.mjs && node --check src/data/composition/model.mjs && node --check src/providers/archive-composition.mjs && node --check src/providers/repository-composition.mjs && node --check bin/bitagent-bundle.mjs"
   },
   "devDependencies": {
     "typescript": "7.0.2"

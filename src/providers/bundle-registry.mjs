@@ -1,7 +1,8 @@
 import { cpSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { canonicalJson, canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateDataPackContract, validateKindSlotSchema } from '../data/model.mjs';
+import { canonicalJson } from '../data/json.mjs';
+import { canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateDataPackContract, validateKindSlotSchema } from '../data/pack/model.mjs';
 import { createBundleInput } from './bundle-input.mjs';
 import { DataPackRegistry } from '../core/registry.mjs';
 

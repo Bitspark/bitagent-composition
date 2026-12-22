@@ -1,4 +1,4 @@
-import type { DataPackContract, DataPackDeclaration, DataPackMaterialization, Sha256 } from '../data/model.js';
+import type { DataPackContract, DataPackDeclaration, DataPackMaterialization, Sha256 } from '../data/pack/model.js';
 import type { Awaitable } from './types.js';
 import type { DataPackCodec } from './codec.js';
 import type { CapabilityBindings, OperationScope, RegistryOptions, ManagedScope, OperationScopeFactory } from './scope.js';

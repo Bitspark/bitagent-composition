@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { canonicalJson, canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateDataPackContract } from '../data/model.mjs';
+import { canonicalJson } from '../data/json.mjs';
+import { canonicalizeBundleFacts, digestBundleDeclaration, validateBundleDeclaration, validateDataPackContract } from '../data/pack/model.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const freezeTree = (value) => {

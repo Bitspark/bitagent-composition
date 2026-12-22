@@ -1,2 +1,9 @@
-export { registerBundleAssembly, bundleAssemblyComposer, bundleAssemblyKind, bundleAssemblyManifestForm, registerBasicComposers, fileBundleComposer, directoryBundleComposer, FILE_BUNDLE_KIND, DIRECTORY_BUNDLE_KIND, registerRepositoryComposer, repositoryComposer, repositoryBundleKind } from '../index.js';
-export * from './repository-bundle-provider.js';
+export * from './assembly.js';
+export * from './basic-materializers.js';
+export * from './repository-materializer.js';
+export {
+  repositoryBundleKind as repositoryProviderBundleKind,
+  repositoryLockKind, repositoryPickKind, repositoryArtifactKind,
+  repositoryManifestKind, repositoryComponentKind, artifactReference,
+  createRepositoryBundleCodec, createRepositoryBundleProvider, repositoryBundleContract,
+} from './repository-bundle-provider.js';

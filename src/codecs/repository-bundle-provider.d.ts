@@ -1,5 +1,5 @@
-import type { BundleFact, DataPackContract, DataPackDeclaration, DataPackMaterialization, SlotMap } from '../data/model.js';
-import type { BundleNodeMetadata, BundleOperationScope, CapabilityToken, DataPackContext, DataPackKind } from '../index.js';
+import type { BundleFact, DataPackContract, DataPackDeclaration, DataPackMaterialization, SlotMap } from '../data/pack/model.js';
+import type { BundleNodeMetadata, BundleOperationScope, CapabilityToken, DataPackContext, DataPackKind } from '../providers/bundle-registry.js';
 import type { ComposeNode, DataPackCodec, DecomposeNode, NodeMetadata } from '../spi/codec.js';
 import type { ContextScope } from '../spi/scope.js';
 

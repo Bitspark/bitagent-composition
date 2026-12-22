@@ -1,4 +1,4 @@
-import { canonicalJson } from '../data/model.mjs';
+import { canonicalJson } from '../data/json.mjs';
 import { BundleInputError, createBundleInput } from '../providers/bundle-input.mjs';
 
 /**

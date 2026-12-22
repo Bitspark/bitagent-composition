@@ -55,10 +55,24 @@ implementation. `src/data` contains wire models and fact accessors. `src/spi`
 contains the codec, registry, scope, capability, and error contracts.
 `src/impl` contains canonical traversal, hashing, and operation scopes.
 `src/codecs` contains reusable kind codecs and `src/providers` contains the
-filesystem registry adapter plus command, input, and repository providers.
+filesystem registry adapter plus command, input, and repository providers. The
+provider-neutral ZIP codec and generic declaration archive bridge live beside
+the provider facades, while repository archive verification remains in
+`src/providers/repository`.
 `src/examples` contains registry wiring examples. `src/core.mjs` is the
 data/SPI/implementation barrel, while `src/index.mjs` adds codecs, providers,
 and examples for the package surface.
+
+The data layer is split by ownership. `src/data/pack` contains the agnostic
+recursive pack model, slot normalization, and recipe hashing. `src/data/composition`
+contains lock, request, manifest, result, audit, repository-target, and machine
+fact contracts. `src/data/validation` contains only shared structural helpers.
+The composition contracts depend on those helpers, while the pack model depends
+on the helpers and canonical JSON. Provider and registry modules import the
+specific pack or composition module they use instead of reaching through a
+mixed implementation module. The `@bitspark/bitagent-composition/data/pack`
+and `@bitspark/bitagent-composition/data/composition` subpaths expose those
+boundaries directly.
 
 ## CLI
 
