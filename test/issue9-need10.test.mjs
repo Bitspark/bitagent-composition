@@ -14,11 +14,15 @@ test('v2 verification names every file difference and retains structured details
     form: 'bitspark.bundle-manifest/2',
     root: zeroDigest,
     lockDigest: zeroDigest,
-    kinds: [],
+    kinds: [
+      { name: 'fixture.file/1', version: '1.0.0', digest: zeroDigest },
+      { name: 'fixture.link/1', version: '1.0.0', digest: zeroDigest },
+      { name: 'fixture.script/1', version: '1.0.0', digest: zeroDigest },
+    ],
     files: [
-      { path: 'a.txt', size: expectedA.length, sha256: digest(expectedA), kind: 'fixture.file/1', type: 'file', executable: false },
-      { path: 'b.link', size: expectedB.length, sha256: digest(expectedB), kind: 'fixture.link/1', type: 'symlink', target: 'bin/tool', executable: false },
-      { path: 'c.sh', size: expectedC.length, sha256: digest(expectedC), kind: 'fixture.script/1', type: 'file', executable: true },
+      { path: 'a.txt', size: expectedA.length, sha256: digest(expectedA), kind: 'fixture.file/1', producer: { kind: 'fixture.file/1', path: [] }, origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'def456' }, type: 'file', executable: false },
+      { path: 'b.link', size: expectedB.length, sha256: digest(expectedB), kind: 'fixture.link/1', producer: { kind: 'fixture.link/1', path: [] }, origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'ghi789' }, type: 'symlink', target: 'bin/tool', executable: false },
+      { path: 'c.sh', size: expectedC.length, sha256: digest(expectedC), kind: 'fixture.script/1', producer: { kind: 'fixture.script/1', path: [] }, origin: { type: 'committed', pick: 'runtime', commit: 'abc123', blob: 'jkl012' }, type: 'file', executable: true },
     ],
   };
   const actual = new Map([
