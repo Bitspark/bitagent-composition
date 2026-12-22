@@ -634,8 +634,18 @@ function collectOutputFiles(workspace, selectedPath, output, archiveRoot, pickId
 }
 
 function runtimeFilesForPick(workspace, pick, rootDirectory, mode, executablePaths = new Set()) {
-  const selections = (pick.outputs ?? []).filter((output) => output.kind === undefined || output.kind === 'runtime');
+  const declaredSelections = (pick.outputs ?? []).filter((output) => output.kind === undefined || output.kind === 'runtime');
+  // A named runOutput is the consumer's selection. Materialize only that
+  // declared output so an archive does not silently include sibling outputs
+  // that the selected command cannot reach. With no named selection, retain
+  // the existing whole-component behavior for multi-output runs.
+  const selections = pick.runOutput === undefined
+    ? declaredSelections
+    : declaredSelections.filter((output) => output.name === pick.runOutput);
   if (selections.length === 0) {
+    if (pick.runOutput !== undefined && declaredSelections.length > 0) {
+      fail('runtime_output_missing', `runOutput ${pick.runOutput} is not a declared runtime output for pick ${pick.id}`, { pickId: pick.id, output: pick.runOutput });
+    }
     if (EXECUTABLE_PICK_KINDS.has(pick.kind)) fail('runtime_output_missing', `runtime pick ${pick.id} declares no runtime output`, { pickId: pick.id });
     return { files: [], evidence: [], entrypoints: [], roots: [], outputRoots: new Map() };
   }
@@ -879,6 +889,9 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
         lifecycle = await lifecycleForPick({ pick, targets: declarations.targets, workspace, request, facts: buildFacts.facts, sourceEnvironment, signal });
         const executablePaths = new Set(sourceFiles.filter((file) => file.executable).map((file) => file.relative));
         const runtime = runtimeFilesForPick(workspace, pick, request.output.rootDirectory, request.output.mode, executablePaths);
+        if (runtimeMaterializationNeeded && runtime.files.length === 0) {
+          fail('output_empty', `pick ${pick.id} produced no runtime output files`, { pickId: pick.id });
+        }
         files.push(...runtime.files);
         pickedOutputEvidence.set(pick.id, runtime.evidence);
         pickedRoots.set(pick.id, runtime.roots);

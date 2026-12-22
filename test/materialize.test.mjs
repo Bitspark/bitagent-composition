@@ -331,12 +331,35 @@ test('runProfile uses the pick root when multiple runtime outputs are selected w
     const namedSources = { ...sources, lockDigest: digestLock(namedLock) };
     const named = await composeBundle({ request: namedRequest, sources: namedSources, outDirectory: path.join(directory, 'named') });
     assert.equal(named.manifest.commands[0].cwd, 'fixture-runtime/components/runtime/dist');
+    assert.ok(named.manifest.files.some((file) => file.path === 'fixture-runtime/components/runtime/dist/entry.mjs'));
+    assert.equal(named.manifest.files.some((file) => file.path === 'fixture-runtime/components/runtime/launch.mjs'), false);
 
     const missingLock = createLock({ ...initial.lock, picks: [{ ...withoutRunOutput, runOutput: 'missing', outputs: lock.picks[0].outputs }] });
     const missingRequest = createBundleRequest({ ...initial, lock: missingLock, expectedLockDigest: digestLock(missingLock), build: { ...initial.build, installDependencies: false, runTests: false } });
     await assert.rejects(
       () => composeBundle({ request: missingRequest, sources: { ...sources, lockDigest: digestLock(missingLock) }, outDirectory: path.join(directory, 'missing') }),
       (error) => error?.code === 'runtime_output_missing' && /runOutput missing/.test(error.message),
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose refuses an executable v1 pick whose selected runtime output is empty', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-empty-v1-output-'));
+  try {
+    const runtimeRepo = runtimeRepository(directory);
+    const initial = runtimeRequest(runtimeRepo, 'bundle.zip');
+    const lock = createLock({ ...initial.lock, picks: [{
+      ...initial.lock.picks[0],
+      runOutput: 'empty',
+      outputs: [{ name: 'empty', path: 'missing-output', required: false, kind: 'runtime' }],
+    }] });
+    const request = createBundleRequest({ ...initial, lock, expectedLockDigest: digestLock(lock), build: { ...initial.build, installDependencies: false, runTests: false } });
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    await assert.rejects(
+      () => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }),
+      (error) => error?.code === 'output_empty' && error?.details?.pickId === 'runtime',
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -844,10 +867,10 @@ test('compose rejects overlapping runtime output selections before archive publi
   try {
     const runtimeRepo = runtimeRepository(directory);
     const initial = runtimeRequest(runtimeRepo, 'bundle.zip');
-    const lock = createLock({ ...initial.lock, picks: initial.lock.picks.map((pick) => ({ ...pick, outputs: [
+    const lock = createLock({ ...initial.lock, picks: initial.lock.picks.map((pick) => { const { runOutput: _runOutput, ...withoutRunOutput } = pick; return { ...withoutRunOutput, outputs: [
       { name: 'first', path: 'dist', required: true, kind: 'runtime' },
       { name: 'second', path: 'dist/.', required: true, kind: 'runtime' },
-    ] })) });
+    ] }; }) });
     const request = createBundleRequest({ ...initial, lock, expectedLockDigest: digestLock(lock), build: { ...initial.build, installDependencies: false, runTests: false } });
     const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
     await assert.rejects(
