@@ -28,3 +28,17 @@ test('parseZip remains backward-readable for stored entries', () => {
   assert.equal(parsed[0].bytes.toString('utf8'), 'legacy');
 });
 
+test('parseZip bounds deflate expansion by the declared entry size', () => {
+  const bytes = writeZip([{ name: 'bomb.txt', bytes: Buffer.from('x'.repeat(100_000)) }]);
+  // Keep the compressed payload and CRC intact, but claim a one-byte output.
+  // The reader must reject the stream during inflation instead of allocating
+  // the full expansion and only noticing the mismatch afterwards.
+  const local = bytes.indexOf(Buffer.from('bomb.txt'));
+  const central = bytes.lastIndexOf(Buffer.from('bomb.txt'));
+  assert.ok(local > 0);
+  assert.ok(central > 0);
+  bytes.writeUInt32LE(1, local - 30 + 22);
+  bytes.writeUInt32LE(1, central - 46 + 24);
+  assert.throws(() => parseZip(bytes), /could not be decompressed|archive is malformed/u);
+});
+
