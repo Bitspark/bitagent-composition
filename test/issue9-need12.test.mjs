@@ -5,8 +5,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { parseZip } from '../src/providers/zip-format.mjs';
-import { createShippedRepositoryProvider } from '../src/providers/repository/v2.mjs';
-import { repositoryArtifactKind, repositoryManifestKind } from '../src/codecs/repository-bundle-provider.mjs';
+import { createRepositoryRegistryV2, createShippedRepositoryProvider } from '../src/providers/repository/v2.mjs';
+import { repositoryArtifactKind, repositoryLockKind, repositoryManifestKind, repositoryPickKind, repositoryProviderBundleKind } from '../src/codecs/repository-bundle-provider.mjs';
 
 const git = (root, args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 
@@ -35,17 +35,31 @@ test('need 12 composes a repository through the shipped v2 provider without the 
       sources: { sources: [{ pickId: pick.id, root: source }] },
       outDirectory: output,
     });
-    const result = await provider.compose({ node: { kind: 'bitspark.repository.bundle/1', facts: [], slots: {} } });
-    assert.equal(result.archive.kind, repositoryArtifactKind);
-    assert.equal(result.manifest.kind, repositoryManifestKind);
-    assert.equal(result.components[0].facts.find(([name]) => name === 'id')[1], 'component');
-    const archivePath = result.archive.facts.find(([name]) => name === 'uri')[1];
+    const registry = createRepositoryRegistryV2({ provider, implementationDigest: `sha256:${'a'.repeat(64)}` });
+    const result = await registry.compose({
+      form: 'bitspark.bundle-declaration/2',
+      kind: repositoryProviderBundleKind,
+      facts: [],
+      slots: {
+        lock: [{ form: 'bitspark.bundle-declaration/2', kind: repositoryLockKind, facts: [['id', 'lock']], slots: {} }],
+        picks: [{ form: 'bitspark.bundle-declaration/2', kind: repositoryPickKind, facts: [['id', 'component']], slots: {} }],
+      },
+    });
+    assert.equal(result.form, 'bitspark.bundle-materialized/2');
+    const archive = result.slots.archive[0];
+    const manifestPack = result.slots.manifest[0];
+    assert.equal(archive.kind, repositoryArtifactKind);
+    assert.equal(manifestPack.kind, repositoryManifestKind);
+    assert.equal(result.slots.components[0].facts.find(([name]) => name === 'id')[1], 'component');
+    const archivePath = archive.facts.find(([name]) => name === 'uri')[1];
     const entries = parseZip(readFileSync(archivePath)).map((entry) => entry.name);
     assert.ok(entries.includes('bundle/components/component/README.md'));
     assert.ok(entries.includes('bundle/components/component/generated.txt'));
-    const manifest = result.manifest.facts.find(([name]) => name === 'json')[1];
+    const manifest = manifestPack.facts.find(([name]) => name === 'json')[1];
     assert.equal(manifest.components[0].id, 'component');
     assert.ok(manifest.files.every((file) => file.producer?.kind === 'bitspark.repository.bundle/1'));
+    assert.doesNotMatch(readFileSync(new URL('../src/providers/repository/v2.mjs', import.meta.url), 'utf8'), /composeBundle|verifyArchiveFile/);
+    registry.close();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
