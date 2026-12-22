@@ -70,7 +70,7 @@ tracked separately so the original case numbers remain stable.
 | Build limits are recorded in the bundle | Repository lifecycle provider | Qualified. The manifest records effective timeout, stdout and stderr caps, and network policy globally and on each command record. |
 | Commands carry stable named build records | Repository lifecycle provider | Qualified. Records use `<pick>/build/<target>` and `<pick>/test/<target>` names and include status, exit code, duration, output digests, limits, and requirements. |
 | The tool records its own version | Repository manifest projection | Qualified. The shipped provider reads the installed package version and emits it under `manifest.metadata.tool`. |
-| Requirements can be optional and program needs can name a version | Repository target contract and manifest projection | Pending until the requirement-contract slice lands. This belongs to target declaration validation and consumer satisfaction, not generic registry traversal. |
+| Requirements can be optional and program needs can name a version | Repository target contract and manifest projection | Qualified with a consumer-contract scope. Target validation accepts optional facts and optional needs, and program needs may carry a non-empty version. Optional fact absence is satisfied only when explicitly marked optional. This belongs to target declaration validation and consumer satisfaction, not generic registry traversal. |
 
 The remaining slices must stay behind the registered-kind boundary. They must not
 be added as a closed repository case list or as special traversal in
