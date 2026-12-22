@@ -59,6 +59,10 @@ export async function loadDataPackExtension(specifier, base = import.meta.url) {
 export async function registerDataPackExtension(registry, extension) {
   if (!isRecord(registry) || typeof registry.register !== 'function') fail('registry must provide register(kind, codec, contract)');
   const checked = validateDataPackExtension(extension);
+  if (typeof registry.registerExtension === 'function') {
+    await registry.registerExtension(checked);
+    return checked;
+  }
   await checked.register(registry);
   return checked;
 }

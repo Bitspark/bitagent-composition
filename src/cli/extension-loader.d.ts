@@ -1,4 +1,5 @@
 import type { DataPackRegistry } from '../spi/registry.js';
+import type { RegisteredDataPackRegistry } from '../v2/registry.js';
 
 export interface DataPackExtensionKind {
   readonly kind: string;
@@ -18,4 +19,4 @@ export interface DataPackExtension {
 export declare const dataPackExtensionForm: DataPackExtension['form'];
 export declare function validateDataPackExtension(value: unknown): DataPackExtension;
 export declare function loadDataPackExtension(specifier: string, base?: string | URL): Promise<DataPackExtension>;
-export declare function registerDataPackExtension(registry: DataPackRegistry, extension: unknown): Promise<DataPackExtension>;
+export declare function registerDataPackExtension(registry: DataPackRegistry | RegisteredDataPackRegistry, extension: unknown): Promise<DataPackExtension>;

@@ -20,7 +20,7 @@ import {
 } from '../src/data/model.mjs';
 import { composeBundle, verifyArchiveFile } from '../src/providers/repository-composition.mjs';
 import { verifyMaterializedTree } from '../src/providers/repository/tree-verification.mjs';
-import { DataPackRegistry } from '../src/core/registry.mjs';
+import { RegisteredDataPackRegistry } from '../src/v2/registry.mjs';
 import { loadDataPackExtension, registerDataPackExtension } from '../src/cli/extension-loader.mjs';
 
 const EXIT = Object.freeze({
@@ -130,16 +130,6 @@ async function runCompose(options) {
   }
 }
 
-function withoutForm(value) {
-  if (Array.isArray(value)) return value.map(withoutForm);
-  if (value !== null && typeof value === 'object') {
-    const output = {};
-    for (const [key, item] of Object.entries(value)) if (key !== 'form') output[key] = withoutForm(item);
-    return output;
-  }
-  return value;
-}
-
 function withForm(value, form) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw Object.assign(new Error('v2 registry returned an invalid pack'), { code: 'schema' });
   const slots = {};
@@ -151,18 +141,21 @@ async function runV2Pack(operation, options) {
   const declarationFile = requireOption(options, 'declaration');
   const extensionFiles = requireOption(options, 'extension').split(',').map((item) => item.trim()).filter(Boolean);
   if (extensionFiles.length === 0) throw Object.assign(new Error('--extension is required'), { code: 'schema' });
-  const registry = new DataPackRegistry();
-  for (const extensionFile of extensionFiles) {
-    const extension = await loadDataPackExtension(extensionFile, pathToFileURL(process.cwd() + path.sep).href);
-    await registerDataPackExtension(registry, extension);
+  const registry = new RegisteredDataPackRegistry();
+  try {
+    for (const extensionFile of extensionFiles) {
+      const extension = await loadDataPackExtension(extensionFile, pathToFileURL(process.cwd() + path.sep).href);
+      await registerDataPackExtension(registry, extension);
+    }
+    const input = readJson(declarationFile);
+    const output = operation === 'compose' ? await registry.compose(input) : await registry.decompose(input);
+    const result = withForm(output, operation === 'compose' ? 'bitspark.bundle-materialized/2' : 'bitspark.bundle-declaration/2');
+    const encoded = `${JSON.stringify(result)}\n`;
+    if (options.output !== undefined) writeFileSync(path.resolve(options.output), encoded);
+    process.stdout.write(encoded);
+  } finally {
+    registry.close();
   }
-  const input = withoutForm(readJson(declarationFile));
-  const output = operation === 'compose' ? await registry.compose(input) : await registry.decompose(input);
-  const result = withForm(output, operation === 'compose' ? 'bitspark.bundle-materialized/2' : 'bitspark.bundle-declaration/2');
-  const encoded = `${JSON.stringify(result)}\n`;
-  if (options.output !== undefined) writeFileSync(path.resolve(options.output), encoded);
-  process.stdout.write(encoded);
-  registry.close();
 }
 
 function runVerify(options) {

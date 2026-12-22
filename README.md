@@ -63,6 +63,41 @@ the provider facades, while repository archive verification remains in
 data/SPI/core barrel, while `src/index.mjs` adds codecs, providers,
 and examples for the package surface.
 
+## Registered-kind bundles v2
+
+The additive `@bitspark/bitagent-composition/v2` export provides the
+`RegisteredDataPackRegistry`. A consumer registers a versioned implementation
+identity, its codec, and its data contract through one boundary.
+
+```ts
+registry.register(
+  {
+    form: 'bitspark.bundle-kind-registration/2',
+    name: 'consumer.file/2',
+    version: '2.0.0',
+    digest: 'sha256:<implementation-digest>',
+    contract: { name: 'bitspark.bundle-kind-contract', version: '1.0.0' },
+    capabilities: [],
+  },
+  codec,
+  contract,
+)
+const materialized = await registry.compose(declaration)
+const lock = registry.createLock(declaration)
+```
+
+`BundleDeclarationV2` and `BundleMaterializedV2` retain the recursive map of
+named child arrays. The registry delegates recursion, cycle refusal,
+operation cleanup, cancellation, and canonical hashing to the generic
+`DataPackRegistry`. The v2 hash includes the registered kind identities, so a
+changed implementation digest changes the lock root. `createManifest` emits
+the same identities and accepts open string-valued file kinds, preserving
+consumer extensions without a central file-kind catalogue.
+
+The existing v1 `BundleRegistry`, repository composer, and v1 archive forms
+remain callable. The v2 CLI is additive and loads a consumer module exporting
+`dataPackExtension` with form `bitspark.composition.extension/2`.
+
 The data layer is split by ownership. `src/data/pack` contains the agnostic
 recursive pack model, slot normalization, and recipe hashing. `src/data/composition`
 contains lock, request, manifest, result, audit, repository-target, and machine

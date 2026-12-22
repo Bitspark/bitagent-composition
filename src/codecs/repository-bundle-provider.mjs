@@ -6,6 +6,8 @@
  * invokes this codec and owns recursive traversal and operation lifetime.
  */
 
+import { validateRepositoryCapabilities } from '../providers/repository/capabilities.mjs';
+
 export const repositoryBundleKind = 'bitspark.repository.bundle/1';
 export const repositoryLockKind = 'bitspark.lock/1';
 export const repositoryPickKind = 'bitspark.pick/1';
@@ -89,19 +91,8 @@ function contextValue(context) {
 }
 
 function validateServices(services) {
-  if (!isRecord(services)) fail('repository provider services must be an object');
-  const requiredCapabilities = {
-    git: ['worktreeRoot', 'head', 'trackedFiles', 'hasDirtyWorktree'],
-    workspaces: ['create'],
-    commands: ['run'],
-    archives: ['write', 'read', 'verify'],
-    artifacts: ['put', 'resolve'],
-  };
-  for (const [name, methods] of Object.entries(requiredCapabilities)) {
-    if (!isRecord(services[name])) fail(`repository provider service ${name} is required`);
-    for (const method of methods) if (typeof services[name][method] !== 'function') fail(`repository provider service ${name}.${method} is required`);
-  }
-  return services;
+  try { return validateRepositoryCapabilities(services); }
+  catch (error) { fail(String(error?.message ?? error).replace('repository capabilities', 'repository provider services').replace('repository capability', 'repository provider service')); }
 }
 
 /** Adapt a caller-owned provider to the generic DataPack codec SPI. */

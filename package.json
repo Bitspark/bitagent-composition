@@ -58,6 +58,10 @@
     "./cli": {
       "types": "./src/cli/index.d.ts",
       "import": "./src/cli/index.mjs"
+    },
+    "./v2": {
+      "types": "./src/v2/index.d.ts",
+      "import": "./src/v2/index.mjs"
     }
   },
   "bin": {
@@ -71,13 +75,13 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/data/pack/model.mjs && node --check src/data/composition/model.mjs && node --check src/providers/archive-composition.mjs && node --check src/providers/repository-composition.mjs && node --check src/providers/repository/tree-verification.mjs && node --check src/providers/repository/verify-tree-standalone.mjs && node --check bin/bitagent-bundle.mjs"
+    "typecheck": "tsc --noEmit -p tsconfig.json && node --check src/index.mjs && node --check src/data/pack/model.mjs && node --check src/data/composition/model.mjs && node --check src/providers/archive-composition.mjs && node --check src/providers/repository-composition.mjs && node --check src/providers/repository/tree-verification.mjs && node --check src/providers/repository/verify-tree-standalone.mjs && node --check src/v2/registry.mjs && node --check src/v2/verify.mjs && node --check src/v2/archive.mjs && node --check bin/bitagent-bundle.mjs"
   },
   "devDependencies": {
     "typescript": "7.0.2"
   },
   "license": "MIT",
   "dependencies": {
-    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#c6c6412"
+    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#c6ec48a2b9d71e27c781f3e895873fa67d6dfa3e"
   }
 }

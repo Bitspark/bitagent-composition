@@ -1,0 +1,154 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../data/json.mjs';
+import { DataPackError, DataPackRegistry } from '../core/registry.mjs';
+
+export const bundleDeclarationV2Form = 'bitspark.bundle-declaration/2';
+export const bundleMaterializedV2Form = 'bitspark.bundle-materialized/2';
+export const bundleKindRegistrationV2Form = 'bitspark.bundle-kind-registration/2';
+export const bundleLockV2Form = 'bitspark.bundle-lock/2';
+export const bundleManifestV2Form = 'bitspark.bundle-manifest/2';
+
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digest = (value) => `sha256:${createHash('sha256').update(canonicalJson(value), 'utf8').digest('hex')}`;
+const compareText = (left, right) => left < right ? -1 : left > right ? 1 : 0;
+const fail = (code, message, details = undefined) => { throw new DataPackError(code, message, details); };
+
+function text(value, field) {
+  if (typeof value !== 'string' || value.trim() === '') fail('schema_invalid', `${field} must be a non-empty string`);
+  return value;
+}
+
+function sha256(value, field) {
+  if (typeof value !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(value)) fail('schema_invalid', `${field} must be a sha256 digest`);
+  return value;
+}
+
+function stripForm(value, expectedForm, path = 'pack', active = new Set()) {
+  if (!isRecord(value)) fail('schema_invalid', `${path} must be an object`);
+  if (value.form !== expectedForm) fail('schema_invalid', `${path}.form must be ${expectedForm}`);
+  if (active.has(value)) fail('bundle_cycle', `cycle in ${path}`);
+  active.add(value);
+  const kind = text(value.kind, `${path}.kind`);
+  if (!Array.isArray(value.facts) || !isRecord(value.slots)) fail('schema_invalid', `${path} must contain facts and slots`);
+  const slots = {};
+  for (const [name, children] of Object.entries(value.slots)) {
+    text(name, `${path}.slots`);
+    if (!Array.isArray(children)) fail('schema_invalid', `${path}.slots.${name} must be an array`);
+    slots[name] = children.map((child, index) => stripForm(child, expectedForm, `${path}.slots.${name}[${index}]`, active));
+  }
+  active.delete(value);
+  return { kind, facts: value.facts, slots };
+}
+
+function addForm(value, form) {
+  return { form, kind: value.kind, facts: value.facts, slots: Object.fromEntries(Object.entries(value.slots).map(([name, children]) => [name, children.map((child) => addForm(child, form))])) };
+}
+
+function normalizeRegistration(value, field = 'registration') {
+  if (!isRecord(value)) fail('registration_invalid', `${field} must be an object`);
+  const name = text(value.name, `${field}.name`);
+  const version = text(value.version, `${field}.version`);
+  const implementationDigest = sha256(value.digest, `${field}.digest`);
+  const contract = isRecord(value.contract) ? {
+    name: text(value.contract.name, `${field}.contract.name`),
+    version: text(value.contract.version, `${field}.contract.version`),
+    ...(value.contract.digest === undefined ? {} : { digest: sha256(value.contract.digest, `${field}.contract.digest`) }),
+  } : fail('registration_invalid', `${field}.contract must be an interface identity`);
+  const capabilities = Array.isArray(value.capabilities) ? value.capabilities.map((item, index) => {
+    if (!isRecord(item)) fail('registration_invalid', `${field}.capabilities[${index}] must be an interface identity`);
+    return { name: text(item.name, `${field}.capabilities[${index}].name`), version: text(item.version, `${field}.capabilities[${index}].version`), ...(item.digest === undefined ? {} : { digest: sha256(item.digest, `${field}.capabilities[${index}].digest`) }) };
+  }) : fail('registration_invalid', `${field}.capabilities must be an array`);
+  return Object.freeze({ form: bundleKindRegistrationV2Form, name, version, digest: implementationDigest, contract: Object.freeze(contract), capabilities: Object.freeze(capabilities) });
+}
+
+function registrationWire(value) {
+  return { name: value.name, version: value.version, digest: value.digest };
+}
+
+function sortedRegistrations(values) {
+  return [...values].sort((left, right) => compareText(left.name, right.name) || compareText(left.version, right.version) || compareText(left.digest, right.digest));
+}
+
+/** Registry that binds v2 kind identities to the generic recursive traversal engine. */
+export class RegisteredDataPackRegistry {
+  #registry;
+  #registrations = new Map();
+  #pendingKinds;
+  #closed = false;
+
+  constructor(options = {}) { this.#registry = new DataPackRegistry(options); }
+
+  register(registration, codec, contract) {
+    if (typeof registration === 'string') {
+      const metadata = this.#pendingKinds?.get(registration);
+      if (metadata === undefined) fail('registration_invalid', 'v2 registration must include name, version, digest, contract, and capabilities');
+      registration = { form: bundleKindRegistrationV2Form, name: registration, version: metadata.version, digest: metadata.digest, contract: { name: 'bitspark.bundle-kind-contract', version: '1.0.0' }, capabilities: [] };
+    }
+    const checked = normalizeRegistration(registration);
+    if (this.#registrations.has(checked.name)) fail('kind_duplicate', `data-pack kind is already registered: ${checked.name}`);
+    if (!isRecord(contract)) fail('contract_invalid', `kind ${checked.name} requires a data-pack contract`);
+    this.#registry.register(checked.name, codec, { ...contract, kind: checked.name });
+    this.#registrations.set(checked.name, checked);
+    return this;
+  }
+
+  async registerExtension(extension) {
+    if (!isRecord(extension) || typeof extension.register !== 'function' || !Array.isArray(extension.kinds)) fail('registration_invalid', 'extension must provide kinds and register');
+    this.#pendingKinds = new Map(extension.kinds.map((kind) => [kind.kind ?? kind.name, kind]));
+    try { await extension.register(this); }
+    finally { this.#pendingKinds = undefined; }
+    return this;
+  }
+
+  get registrations() { return Object.freeze(sortedRegistrations(this.#registrations.values())); }
+
+  canonicalize(pack, phase = 'logical') {
+    const form = phase === 'logical' ? bundleDeclarationV2Form : bundleMaterializedV2Form;
+    const internal = stripForm(pack, form);
+    return addForm(this.#registry.canonicalize(internal, phase), form);
+  }
+
+  hash(pack, phase = 'logical') {
+    const form = phase === 'logical' ? bundleDeclarationV2Form : bundleMaterializedV2Form;
+    const internal = stripForm(pack, form);
+    const canonical = this.#registry.canonicalize(internal, phase);
+    return digest({ form, pack: canonical, kinds: this.registrations.map(registrationWire) });
+  }
+
+  recipeHash(pack) { return this.hash(pack, 'logical'); }
+
+  async compose(pack, options = {}) {
+    if (this.#closed) fail('registry_closed', 'registry is closed');
+    const declaration = stripForm(pack, bundleDeclarationV2Form);
+    return addForm(await this.#registry.compose(declaration, options), bundleMaterializedV2Form);
+  }
+
+  async decompose(pack, options = {}) {
+    if (this.#closed) fail('registry_closed', 'registry is closed');
+    const materialized = stripForm(pack, bundleMaterializedV2Form);
+    return addForm(await this.#registry.decompose(materialized, options), bundleDeclarationV2Form);
+  }
+
+  async withOperation(callback, options = {}) {
+    return this.#registry.withOperation(async (operation) => callback(Object.freeze({ ...operation, compose: async (pack) => addForm(await operation.compose(stripForm(pack, bundleDeclarationV2Form)), bundleMaterializedV2Form), decompose: async (pack) => addForm(await operation.decompose(stripForm(pack, bundleMaterializedV2Form)), bundleDeclarationV2Form) })), options);
+  }
+
+  createLock(root) {
+    const lock = { form: bundleLockV2Form, root: this.hash(root, 'logical'), kinds: this.registrations.map(registrationWire) };
+    return Object.freeze({ ...lock, digest: digest(lock) });
+  }
+
+  createManifest({ root, lock, files = [], entrypoints = [], commands = [], requirements = undefined, metadata = undefined } = {}) {
+    const rootDigest = typeof root === 'string' ? sha256(root, 'root') : this.hash(root, 'materialized');
+    const lockDigest = isRecord(lock) ? digest(Object.fromEntries(Object.entries(lock).filter(([name]) => name !== 'digest'))) : fail('manifest_invalid', 'manifest requires a v2 lock');
+    const normalizedFiles = files.map((file, index) => {
+      if (!isRecord(file)) fail('manifest_invalid', `files[${index}] must be an object`);
+      return { ...file, path: text(file.path, `files[${index}].path`), size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : fail('manifest_invalid', `files[${index}].size must be a non-negative integer`), sha256: sha256(file.sha256, `files[${index}].sha256`), kind: text(file.kind, `files[${index}].kind`), type: file.type === 'symlink' ? 'symlink' : 'file', executable: file.executable === true, ...(file.type === 'symlink' ? { target: text(file.target, `files[${index}].target`) } : {}) };
+    }).sort((left, right) => compareText(left.path, right.path));
+    return Object.freeze({ form: bundleManifestV2Form, root: rootDigest, lockDigest, kinds: this.registrations.map(registrationWire), files: Object.freeze(normalizedFiles), ...(entrypoints.length ? { entrypoints: Object.freeze(entrypoints) } : {}), ...(commands.length ? { commands: Object.freeze(commands) } : {}), ...(requirements === undefined ? {} : { requirements }), ...(metadata === undefined ? {} : { metadata }) });
+  }
+
+  close() { if (this.#closed) return; this.#closed = true; this.#registry.close(); }
+}
+
+export const DataPackV2Error = DataPackError;
