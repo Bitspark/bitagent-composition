@@ -86,6 +86,16 @@ const materialized = await registry.compose(declaration)
 const lock = registry.createLock(declaration)
 ```
 
+The registration `digest` is an implementation identity claim. The generic
+registry validates its `sha256:` shape and carries it into lock and manifest
+identity, but it cannot inspect a JavaScript codec or the package that supplied
+it. A package loader that has independently hashed the implementation artifact
+can enforce the claim before registration by passing
+`{ implementationDigest }` as the fourth argument to `register`, or by calling
+`verifyBundleKindImplementationDigest` directly. Without that independent
+comparison, the digest is recorded as a producer claim rather than proof that
+the runtime implementation bytes are the claimed bytes.
+
 `BundleDeclarationV2` and `BundleMaterializedV2` retain the recursive map of
 named child arrays. The registry delegates recursion, cycle refusal,
 operation cleanup, cancellation, and canonical hashing to the generic

@@ -68,6 +68,21 @@ function registrationWire(value) {
   return { name: value.name, version: value.version, digest: value.digest };
 }
 
+/**
+ * Check a registered kind digest against a trusted implementation artifact.
+ *
+ * The v2 wire contract carries `digest` as an implementation identity claim.
+ * The generic registry cannot inspect a JavaScript codec or the package that
+ * supplied it, so callers that have independently obtained an artifact digest
+ * should call this helper (or pass it to register) before accepting the kind.
+ */
+export function verifyBundleKindImplementationDigest(registration, expectedDigest) {
+  const checked = normalizeRegistration(registration);
+  const expected = sha256(expectedDigest, 'expectedDigest');
+  if (checked.digest !== expected) fail('kind_digest_mismatch', `registered digest for ${checked.name} does not match the trusted implementation digest`, { kind: checked.name, registered: checked.digest, expected });
+  return checked;
+}
+
 function sortedRegistrations(values) {
   return [...values].sort((left, right) => compareText(left.name, right.name) || compareText(left.version, right.version) || compareText(left.digest, right.digest));
 }
@@ -87,13 +102,18 @@ export class RegisteredDataPackRegistry {
 
   constructor(options = {}) { this.#registry = new DataPackRegistry(options); }
 
-  register(registration, codec, contract) {
+  register(registration, codec, contract, options = undefined) {
     if (typeof registration === 'string') {
       const metadata = this.#pendingKinds?.get(registration);
       if (metadata === undefined) fail('registration_invalid', 'v2 registration must include name, version, digest, contract, and capabilities');
       registration = { form: bundleKindRegistrationV2Form, name: registration, version: metadata.version, digest: metadata.digest, contract: { name: 'bitspark.bundle-kind-contract', version: '1.0.0' }, capabilities: [] };
     }
-    const checked = normalizeRegistration(registration);
+    let checked = normalizeRegistration(registration);
+    if (options !== undefined) {
+      if (!isRecord(options)) fail('registration_invalid', 'register options must be an object');
+      if (Object.keys(options).some((key) => key !== 'implementationDigest')) fail('registration_invalid', 'register options has unknown fields');
+      if (options.implementationDigest !== undefined) checked = verifyBundleKindImplementationDigest(checked, options.implementationDigest);
+    }
     if (this.#registrations.has(checked.name)) fail('kind_duplicate', `data-pack kind is already registered: ${checked.name}`);
     if (!isRecord(contract)) fail('contract_invalid', `kind ${checked.name} requires a data-pack contract`);
     this.#registry.register(checked.name, codec, { ...contract, kind: checked.name });

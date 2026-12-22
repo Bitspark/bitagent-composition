@@ -35,6 +35,16 @@ Version 2 must introduce a separate versioned declaration, kind contract, regist
 
 The repository lock-and-picks behavior then becomes a provider composed from registered kinds and capability implementations. Version 1 remains callable and continues to verify version-1 archives without migration.
 
+Kind digest qualification
+
+The v2 registration digest is an implementation identity claim. The generic
+registry validates its syntax and includes it in lock and manifest identity,
+but it cannot derive bytes from an arbitrary runtime codec. A package loader
+that has independently hashed the implementation artifact must compare that
+trusted digest with `verifyBundleKindImplementationDigest` or the fourth
+`register` argument before treating the registration as verified. A digest
+without that comparison remains producer-supplied metadata.
+
 ## Correction and qualification status
 
 The v2 contract, external consumer fixture, extension loader, registered-kind

@@ -12,6 +12,7 @@ import {
   verifyBundleManifestV2,
   composeBundleV2Archive,
   verifyBundleV2Archive,
+  verifyBundleKindImplementationDigest,
 } from '../src/v2/index.mjs';
 
 const digest = (letter) => `sha256:${letter.repeat(64)}`;
@@ -61,6 +62,18 @@ test('v2 identity records only kinds used by the root recipe', () => {
   registry.register(registration('consumer.v2.unused/2', 'b'), codec(), contract('consumer.v2.unused/2'));
   assert.equal(registry.hash(input), before);
   assert.deepEqual(registry.createLock(input).kinds.map((kind) => kind.name), ['consumer.v2.used/2']);
+  registry.close();
+});
+
+test('kind implementation digests are explicit claims and can be checked against trusted artifact metadata', () => {
+  const registrationValue = registration('consumer.v2.claimed/2', 'a');
+  const checked = verifyBundleKindImplementationDigest(registrationValue, digest('a'));
+  assert.equal(checked.digest, digest('a'));
+  assert.throws(() => verifyBundleKindImplementationDigest(registrationValue, digest('b')), (error) => error.code === 'kind_digest_mismatch');
+
+  const registry = new RegisteredDataPackRegistry();
+  assert.throws(() => registry.register(registrationValue, codec(), contract('consumer.v2.claimed/2'), { implementationDigest: digest('b') }), (error) => error.code === 'kind_digest_mismatch');
+  registry.register(registrationValue, codec(), contract('consumer.v2.claimed/2'), { implementationDigest: digest('a') });
   registry.close();
 });
 
