@@ -55,13 +55,15 @@ test('need 12 composes a repository through the shipped v2 provider without the 
     const archivePath = archive.facts.find(([name]) => name === 'uri')[1];
     const parsedEntries = parseZip(readFileSync(archivePath));
     const entries = parsedEntries.map((entry) => entry.name);
-    assert.ok(entries.includes('bundle/components/component/README.md'));
+    assert.ok(entries.includes('bundle-inputs/components/component/README.md'));
     assert.ok(entries.includes('bundle/components/component/generated.txt'));
     const manifest = manifestPack.facts.find(([name]) => name === 'json')[1];
     assert.equal(manifest.components[0].id, 'component');
     assert.ok(manifest.files.every((file) => file.producer?.kind === 'bitspark.repository.bundle/1'));
+    assert.ok(manifest.inputs.some((file) => file.path === 'components/component/README.md' && file.role === 'input'));
     const payload = new Map(parsedEntries.filter((entry) => entry.name.startsWith('bundle/')).map((entry) => [entry.name.slice('bundle/'.length), entry]));
-    assert.deepEqual(verifyBundleManifestV2(manifest, payload), manifest);
+    const inputPayload = new Map(parsedEntries.filter((entry) => entry.name.startsWith('bundle-inputs/')).map((entry) => [entry.name.slice('bundle-inputs/'.length), entry]));
+    assert.deepEqual(verifyBundleManifestV2(manifest, { outputs: payload, inputs: inputPayload }), manifest);
     assert.doesNotMatch(readFileSync(new URL('../src/providers/repository/v2.mjs', import.meta.url), 'utf8'), /composeBundle|verifyArchiveFile/);
     registry.close();
   } finally {
