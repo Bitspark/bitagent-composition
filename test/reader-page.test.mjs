@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { composeBundle, parseZip } from '../src/providers/repository-composition.mjs';
+import { renderBundleReaderPage } from '../src/providers/bundle-reader-page.mjs';
 import { createBundleRequest, createLock, digestLock } from '../src/data/composition/model.mjs';
 
 function git(root, ...args) {
@@ -99,5 +100,38 @@ test('source archives include a deterministic reader page generated from the man
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('reader report summaries identify the runtime and use test-case counts', () => {
+  const page = renderBundleReaderPage({
+    bundleId: 'reader-summary',
+    compositionId: 'reader-summary',
+    family: 'reader',
+    product: 'summary',
+    mode: 'runtime',
+    lockDigest: 'sha256:lock',
+    tool: { repository: 'example.invalid/tool', commit: 'abc123', version: '1.0.0' },
+    components: [],
+    files: [],
+    commands: [],
+    requirements: { facts: [], needs: [] },
+    reproducibility: { limitations: [] },
+  }, {
+    reports: [{
+      pickId: 'runtime',
+      commands: [{ argv: ['npm', 'test'] }],
+      runtime: 'node 24.11.0 on linux/x64',
+      status: 'passed',
+      counts: { total: 1, passed: 1, failed: 0, skipped: 0 },
+      testCounts: { total: 33, passed: 33, failed: 0, skipped: 0 },
+      reason: 'all tests passed',
+    }],
+  });
+  assert.match(page, /command="npm" "test"/);
+  assert.match(page, /runtime=node 24\.11\.0 on linux\/x64/);
+  assert.match(page, /status=passed/);
+  assert.match(page, /passed=33; failed=0; skipped=0/);
+  assert.match(page, /reason=all tests passed/);
+  assert.doesNotMatch(page, /passed=1; failed=0; skipped=0/);
 });
 

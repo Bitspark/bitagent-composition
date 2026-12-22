@@ -485,11 +485,13 @@ function testReportForSteps(pickId, steps) {
     failed: steps.filter((step) => step.status === 'failed').length,
     skipped: steps.filter((step) => step.status === 'skipped').length,
   };
+  const testCounts = testCountsForSteps(steps);
   return {
     form: 'bitagent.composition.test-report/1',
     pickId,
     status: counts.failed > 0 ? 'failed' : (counts.total === 0 ? 'skipped' : 'passed'),
     counts,
+    testCounts,
     steps: steps.map((step, index) => ({
       index,
       operation: step.operation,
@@ -501,6 +503,33 @@ function testReportForSteps(pickId, steps) {
       stderrDigest: digestBytes(step.stderr),
     })),
   };
+}
+
+// Node's built-in test runner emits a compact summary such as
+// "ℹ tests 33", "ℹ pass 33", and "ℹ skipped 0". Keep lifecycle step counts
+// in counts for compatibility, while exposing test-case counts separately
+// for reader-facing summaries. A command that does not publish a test summary
+// contributes zero test cases instead of making one lifecycle step look like
+// one passing test.
+function testCountsForSteps(steps) {
+  const totals = { total: 0, passed: 0, failed: 0, skipped: 0 };
+  let observed = false;
+  for (const step of steps) {
+    const output = `${step.stdout?.toString('utf8') ?? ''}\n${step.stderr?.toString('utf8') ?? ''}`;
+    const values = {};
+    for (const match of output.matchAll(/^\s*(?:[#ℹ]\s*)?(tests?|pass|fail|skipped)\s+(\d+)\s*$/gim)) {
+      const key = match[1].toLowerCase() === 'tests' ? 'test' : match[1].toLowerCase();
+      values[key] = Number(match[2]);
+    }
+    if (values.test === undefined && values.pass === undefined && values.fail === undefined && values.skipped === undefined) continue;
+    observed = true;
+    const total = values.test ?? ((values.pass ?? 0) + (values.fail ?? 0) + (values.skipped ?? 0));
+    totals.total += total;
+    totals.passed += values.pass ?? Math.max(0, total - (values.fail ?? 0) - (values.skipped ?? 0));
+    totals.failed += values.fail ?? 0;
+    totals.skipped += values.skipped ?? 0;
+  }
+  return observed ? totals : { total: 0, passed: 0, failed: 0, skipped: 0 };
 }
 
 async function runTarget({ pickId, targets, targetName, workspace, request, facts, sourceEnvironment, state, allowTestFailure, signal }) {
@@ -986,8 +1015,11 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
       return {
         pickId: report.pickId,
         commands: componentCommands,
-        runtime: componentCommands[0]?.cwd ?? components.find((component) => component.pickId === report.pickId)?.outputRoots?.[0],
+        runtime: request.output.mode === 'source'
+          ? 'source-only'
+          : `node ${buildFacts.facts.node} on ${buildFacts.facts.os}/${buildFacts.facts.architecture}`,
         counts: report.counts,
+        testCounts: report.testCounts,
         status: report.status,
         reason,
       };

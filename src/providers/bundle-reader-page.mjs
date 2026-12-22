@@ -16,9 +16,9 @@ function reportLine(report) {
     ? '(none)'
     : report.commands.map((entry) => entry.argv.map((argument) => JSON.stringify(argument)).join(' ')).join(' | ');
   const runtime = report.runtime ?? '(not selected)';
-  const counts = report.counts ?? { passed: 0, failed: 0, skipped: 0 };
+  const counts = report.testCounts ?? report.counts ?? { passed: 0, failed: 0, skipped: 0 };
   const why = report.reason ?? report.status ?? 'unknown';
-  return `- ${report.pickId}: command=${command}; runtime=${runtime}; passed=${counts.passed ?? 0}; failed=${counts.failed ?? 0}; skipped=${counts.skipped ?? 0}; why=${why}`;
+  return `- ${report.pickId}: command=${command}; runtime=${runtime}; status=${report.status ?? 'unknown'}; passed=${counts.passed ?? 0}; failed=${counts.failed ?? 0}; skipped=${counts.skipped ?? 0}; reason=${why}`;
 }
 
 /**
