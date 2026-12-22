@@ -140,7 +140,9 @@ beside the selected source files. ZIP external attributes preserve executable
 bits, and safe symbolic links whose targets stay inside the selected output are
 preserved as symbolic links. Links with unresolved or outside targets are
 refused. The archive contains `runtime-platform.json` with the build machine
-facts. The lock and request network policies apply only to composition and build
+facts. `verify --archive` compares its operating-system and CPU-architecture
+facts with the machine running verification before extraction, naming any
+mismatch and refusing to unpack. The lock and request network policies apply only to composition and build
 commands. Offline settings such as npm's offline mode are advisory. The archive
 does not provide an operating-system network sandbox and cannot enforce network
 policy for a later consumer process. Consumers that require network isolation

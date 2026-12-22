@@ -81,6 +81,7 @@ function errorCode(error, fallback = 'schema') {
   if (code.includes('identity')) return 'identity_mismatch';
   if (code.includes('dependency') || code.includes('cycle') || code.includes('interface') || code.includes('role') || code.includes('source') || code.includes('commit') || code.includes('declaration')) return 'graph';
   if (code.includes('archive')) return 'archive';
+  if (code.includes('runtime_platform')) return 'archive';
   if (code.includes('policy') || code.includes('execution')) return 'policy';
   if (code.includes('output')) return 'output';
   if (code.includes('build') || code.includes('test')) return 'build';

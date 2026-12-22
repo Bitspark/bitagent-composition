@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { composeBundle, composeBundleDeclaration, verifyArchiveFile, parseZip, writeZip } from '../src/providers/repository-composition.mjs';
+import { digestBytes } from '../src/providers/zip-format.mjs';
 import { BundleRegistry } from '../src/providers/bundle-registry.mjs';
 import { createBundleRequest, createLock, digestLock, validateBundleResult } from '../src/data/model.mjs';
+import { canonicalJson } from '../src/data/json.mjs';
 
 function git(root, ...args) { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
 function repository(parent, name, role, content) {
@@ -192,6 +194,38 @@ test('compose builds a self-contained offline runtime and preserves executable m
     assert.equal(sourceBundle.manifest.mode, 'runtime-and-source');
     assert.ok(sourceBundle.manifest.files.some((file) => file.path.endsWith('/components/runtime/runtime/package.json')));
     assert.ok(sourceBundle.manifest.files.some((file) => file.path.endsWith('/components/runtime/source/package.json')));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('verify rejects a runtime archive whose recorded platform differs before extraction', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-platform-'));
+  try {
+    const runtimeRepo = runtimeRepository(directory);
+    const request = runtimeRequest(runtimeRepo, 'bundle.zip');
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const entries = parseZip(readFileSync(composed.archivePath));
+    const manifestEntry = entries.find((entry) => entry.name.endsWith('/manifest.json'));
+    const platformEntry = entries.find((entry) => entry.name.endsWith('/runtime-platform.json'));
+    assert.ok(manifestEntry && platformEntry);
+    const platform = JSON.parse(platformEntry.bytes.toString('utf8'));
+    platform.facts.os = platform.facts.os === 'win32' ? 'linux' : 'win32';
+    platformEntry.bytes = Buffer.from(canonicalJson(platform), 'utf8');
+    const manifest = JSON.parse(manifestEntry.bytes.toString('utf8'));
+    const descriptor = manifest.files.find((file) => file.path === platformEntry.name);
+    assert.ok(descriptor);
+    descriptor.size = platformEntry.bytes.length;
+    descriptor.sha256 = digestBytes(platformEntry.bytes);
+    manifestEntry.bytes = Buffer.from(canonicalJson(manifest), 'utf8');
+    const tampered = path.join(directory, 'platform-mismatch.zip');
+    writeFileSync(tampered, writeZip(entries));
+    const unpacked = path.join(directory, 'unpacked');
+    assert.throws(
+      () => verifyArchiveFile({ archivePath: tampered, into: unpacked }),
+      (error) => error?.code === 'runtime_platform_mismatch' && /os/.test(error.message) && !existsSync(unpacked),
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

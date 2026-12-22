@@ -26,6 +26,7 @@ import {
   machineFactValuesForm,
   planComposition,
   validateBundleManifest,
+  validateMachineFactValues,
   validateBundleRequest,
   validateBundleResult,
   validateCompositionSources,
@@ -199,6 +200,29 @@ function machineFacts() {
   try { facts.git = git(process.cwd(), ['--version']).trim().replace(/^git version\s+/i, ''); } catch { /* git is required for compose sources, but the fact is optional */ }
   try { const npm = commandExecutable(['npm', '--version']); facts.npm = execFileSync(npm.file, npm.args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch { /* npm is not required for source-only materialization */ }
   return { form: machineFactValuesForm, facts };
+}
+
+const RUNTIME_PLATFORM_FACTS = Object.freeze(['os', 'architecture']);
+
+function verifyRuntimePlatform(entries, checked) {
+  if (checked.manifest.mode === 'source') return;
+  const platformName = checked.rootDirectory ? `${checked.rootDirectory}/runtime-platform.json` : 'runtime-platform.json';
+  const platformEntry = entries.find((entry) => entry.name === platformName);
+  if (!platformEntry) fail('runtime_platform_missing', `runtime archive does not contain ${platformName}`);
+  let platform;
+  try {
+    platform = validateMachineFactValues(parseJson(platformEntry.bytes.toString('utf8'), 'runtime platform'));
+  } catch (error) {
+    fail('runtime_platform_invalid', `runtime platform ${platformName} is invalid: ${error?.message ?? String(error)}`, { path: platformName, cause: error });
+  }
+  const actual = machineFacts().facts;
+  const differences = RUNTIME_PLATFORM_FACTS
+    .filter((name) => platform.facts[name] !== actual[name])
+    .map((name) => ({ name, expected: platform.facts[name], actual: actual[name] }));
+  if (differences.length > 0) {
+    const detail = differences.map((difference) => `${difference.name} expected ${difference.expected ?? '<missing>'}, running on ${difference.actual ?? '<missing>'}`).join('; ');
+    fail('runtime_platform_mismatch', `runtime platform does not match this machine: ${detail}`, { path: platformName, differences, expected: platform.facts, actual });
+  }
 }
 
 const EXECUTABLE_PICK_KINDS = new Set(['implementation', 'harness', 'runner', 'runtime', 'tool']);
@@ -527,6 +551,7 @@ export function verifyArchiveFile({ archivePath, into, expectedBundleDigest, exp
   if (expectedBundleDigest && digestBytes(bytes) !== expectedBundleDigest) fail('bundle_digest_mismatch', 'archive digest differs from expected bundle digest');
   const entries = archiveParseZip(bytes, limits);
   const checked = archiveVerifyArchiveEntries(entries, { lockDigest: expectedLockDigest, manifestDigest: expectedManifestDigest, rootDirectory: expectedRootDirectory });
+  verifyRuntimePlatform(entries, checked);
   const destination = path.resolve(into);
   if (existsSync(destination) && (!statSync(destination).isDirectory() || readdirSync(destination).length !== 0)) fail('archive_invalid', `extraction folder is not empty: ${destination}`);
   archiveExtractEntries(entries, destination);
