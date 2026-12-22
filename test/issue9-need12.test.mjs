@@ -237,3 +237,77 @@ test('shipped v2 checks program needs before spawning a target command', async (
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('shipped v2 records unobservable address and secret needs without refusing the target', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-need12-unknown-needs-'));
+  const source = path.join(root, 'source');
+  const output = path.join(root, 'output');
+  mkdirSync(path.join(source, '.bitagent'), { recursive: true });
+  writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
+    targets: {
+      build: {
+        commands: { any: [process.execPath, '-e', "require('node:fs').writeFileSync('ran.txt','ok\\n')"] },
+        requires: { needs: [{ address: 'registry.example.invalid:443' }, { secret: 'PACKAGE_TOKEN' }] },
+      },
+    },
+  }));
+  try {
+    git(source, ['init', '--quiet']);
+    git(source, ['config', 'user.email', 'need12@example.invalid']);
+    git(source, ['config', 'user.name', 'Need 12']);
+    git(source, ['add', '.']);
+    git(source, ['commit', '--quiet', '-m', 'fixture']);
+    const commit = git(source, ['rev-parse', 'HEAD']);
+    const pick = { id: 'component', role: 'implementation', kind: 'repository', source: { repository: 'fixture/repository', commit }, buildProfile: 'build' };
+    const provider = createShippedRepositoryProvider({
+      request: { lock: { picks: [pick] }, execution: { network: 'off', timeoutMs: 2000 } },
+      sources: { sources: [{ pickId: pick.id, root: source }] },
+      outDirectory: output,
+    });
+    const result = await provider.compose({ node: { kind: repositoryProviderBundleKind, facts: [], slots: {} } });
+    const manifest = result.manifest.facts.find(([name]) => name === 'json')[1];
+    assert.deepEqual(manifest.requirements.needs, [{ address: 'registry.example.invalid:443' }, { secret: 'PACKAGE_TOKEN' }]);
+    assert.deepEqual(manifest.requirements.unchecked, [
+      { target: 'build', kind: 'address', status: 'unchecked', reason: 'shipped repository runner cannot observe this requirement' },
+      { target: 'build', kind: 'secret', status: 'unchecked', reason: 'shipped repository runner cannot observe this requirement' },
+    ]);
+    assert.deepEqual(manifest.commands[0].requires.unchecked, manifest.requirements.unchecked);
+    assert.ok(manifest.files.some((file) => file.path === 'components/component/ran.txt'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shipped v2 names a missing program in its refusal message', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'bitagent-need12-missing-program-message-'));
+  const source = path.join(root, 'source');
+  mkdirSync(path.join(source, '.bitagent'), { recursive: true });
+  writeFileSync(path.join(source, '.bitagent', 'targets.json'), JSON.stringify({
+    targets: {
+      build: { commands: { any: [process.execPath, '-e', 'process.exit(0)'] }, requires: { needs: [{ program: 'bitagent-command-that-does-not-exist' }] } },
+    },
+  }));
+  try {
+    git(source, ['init', '--quiet']);
+    git(source, ['config', 'user.email', 'need12@example.invalid']);
+    git(source, ['config', 'user.name', 'Need 12']);
+    git(source, ['add', '.']);
+    git(source, ['commit', '--quiet', '-m', 'fixture']);
+    const commit = git(source, ['rev-parse', 'HEAD']);
+    const pick = { id: 'component', role: 'implementation', kind: 'repository', source: { repository: 'fixture/repository', commit }, buildProfile: 'build' };
+    const provider = createShippedRepositoryProvider({
+      request: { lock: { picks: [pick] } },
+      sources: { sources: [{ pickId: pick.id, root: source }] },
+      outDirectory: path.join(root, 'output'),
+    });
+    await assert.rejects(() => provider.compose({ node: { kind: repositoryProviderBundleKind, facts: [], slots: {} } }), (error) => {
+      assert.equal(error.code, 'build_requirements_unsatisfied');
+      assert.match(error.message, /bitagent-command-that-does-not-exist/);
+      assert.equal(error.details.program, 'bitagent-command-that-does-not-exist');
+      return true;
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

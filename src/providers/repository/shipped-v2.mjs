@@ -98,14 +98,35 @@ function programVersion(program) {
     return undefined;
   }
 }
-function requirementFailure(targetName, requirement, details = {}) {
-  const error = new Error(`target ${targetName} requirement is not satisfied`);
+function requirementFailure(targetName, requirement, details = {}, message = undefined) {
+  const error = new Error(message ?? `target ${targetName} requirement is not satisfied`);
   error.code = 'build_requirements_unsatisfied';
   error.details = { target: targetName, requirement, ...details };
   throw error;
 }
+
+// Repository targets may declare requirements whose observation belongs to a
+// provider outside this runner. Keep a safe summary in the manifest without
+// copying an address or secret value into a second record.
+function uncheckedRequirement(targetName, requirement) {
+  const kind = requirement !== null && typeof requirement === 'object'
+    ? (Object.hasOwn(requirement, 'address')
+      ? 'address'
+      : (Object.hasOwn(requirement, 'secret')
+        ? 'secret'
+        : (Object.hasOwn(requirement, 'repository') ? 'repository' : 'need')))
+    : 'need';
+  return {
+    target: targetName,
+    kind,
+    status: 'unchecked',
+    reason: 'shipped repository runner cannot observe this requirement',
+  };
+}
+
 function checkTargetRequirements(target, targetName) {
   const facts = machineFacts();
+  const unchecked = [];
   for (const requirement of target?.requires?.facts ?? []) {
     const actual = facts[requirement?.name];
     if (typeof actual !== 'string') {
@@ -126,18 +147,21 @@ function checkTargetRequirements(target, targetName) {
       const executable = findProgram(need.program);
       if (executable === undefined) {
         if (need.optional === true) continue;
-        requirementFailure(targetName, rawNeed, { category: 'program', program: need.program, reason: 'missing' });
+        requirementFailure(targetName, rawNeed, { category: 'program', program: need.program, reason: 'missing' }, `target ${targetName} requires program ${need.program}, which is not available`);
       }
       if (need.version !== undefined) {
         const actual = programVersion(executable);
         const comparison = compareVersions(actual, need.version);
-        if (comparison === undefined || comparison < 0) requirementFailure(targetName, rawNeed, { category: 'program', program: need.program, requiredVersion: need.version, actualVersion: actual });
+        if (comparison === undefined || comparison < 0) requirementFailure(targetName, rawNeed, { category: 'program', program: need.program, requiredVersion: need.version, actualVersion: actual }, `target ${targetName} requires program ${need.program} version ${need.version}`);
       }
       continue;
     }
-    if (need?.optional === true) continue;
-    requirementFailure(targetName, rawNeed, { category: 'need', reason: 'unsupported' });
-}
+    // Address, secret, and repository needs are declarations for a provider
+    // that can observe them. They remain in `requirements.needs`, while this
+    // runner records that it did not check them instead of refusing execution.
+    unchecked.push(uncheckedRequirement(targetName, rawNeed));
+  }
+  return unchecked;
 }
 
 function targetReaches(targets, name, wanted, active = new Set()) {
@@ -159,7 +183,7 @@ async function runLifecycleTarget(targets, name, workspace, signal, limits, envi
   for (const child of target.children ?? []) steps.push(...await runLifecycleTarget(targets, child, workspace, signal, limits, environment));
   const command = commandFor(target);
   if (command === undefined) return steps;
-  checkTargetRequirements(target, name);
+  const uncheckedRequirements = checkTargetRequirements(target, name);
   const argv = Array.isArray(command) ? command : [command];
   const before = workspaceSnapshot(workspace);
   const startedAt = Date.now();
@@ -168,7 +192,7 @@ async function runLifecycleTarget(targets, name, workspace, signal, limits, envi
   const stderr = Buffer.from(outcome.stderr ?? Buffer.alloc(0));
   const after = workspaceSnapshot(workspace);
   const changedPaths = [...after].filter(([relative, value]) => before.get(relative) !== value).map(([relative]) => relative);
-  const step = { name, target: name, command: argv, operation: argv.join(' '), status: outcome.status === 'passed' ? 'passed' : 'failed', exitCode: outcome.exitCode, durationMs: Date.now() - startedAt, commandStatus: outcome.status, changedPaths, evidence: evidenceForTarget(target), stdout, stderr, stdoutDigest: byteDigest(stdout), stderrDigest: byteDigest(stderr), limits: { timeoutMs: limits.timeoutMs ?? null, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, network: limits.network } };
+  const step = { name, target: name, command: argv, operation: argv.join(' '), status: outcome.status === 'passed' ? 'passed' : 'failed', exitCode: outcome.exitCode, durationMs: Date.now() - startedAt, commandStatus: outcome.status, changedPaths, evidence: evidenceForTarget(target), stdout, stderr, stdoutDigest: byteDigest(stdout), stderrDigest: byteDigest(stderr), limits: { timeoutMs: limits.timeoutMs ?? null, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, network: limits.network }, ...(uncheckedRequirements.length === 0 ? {} : { uncheckedRequirements }) };
   steps.push(step);
   if (step.status !== 'passed') {
     const code = step.commandStatus === 'timed_out' ? 'execution_timeout' : (step.commandStatus === 'spawn_failed' ? 'command_not_found' : 'build_command_failed');
@@ -284,7 +308,7 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       const components = [];
       const lifecycle = [];
       const commands = [];
-      const requirements = { facts: [], needs: [] };
+      const requirements = { facts: [], needs: [], unchecked: [] };
       const limits = { timeoutMs: request.execution?.timeoutMs ?? null, maxStdoutBytes: MAX_COMMAND_OUTPUT_BYTES, maxStderrBytes: MAX_COMMAND_OUTPUT_BYTES, network: request.execution?.network ?? request.lock?.policy?.network ?? 'off' };
       for (const [index, pick] of (request.lock?.picks ?? []).entries()) {
         const source = sourceByPick.get(pick.id);
@@ -310,9 +334,11 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
         lifecycle.push(...pickSteps);
         for (const step of pickSteps) {
           const target = targets?.targets?.[step.target];
-          const requires = { facts: [...(target?.requires?.facts ?? [])], needs: [...(target?.requires?.needs ?? [])] };
+          const unchecked = step.uncheckedRequirements ?? [];
+          const requires = { facts: [...(target?.requires?.facts ?? [])], needs: [...(target?.requires?.needs ?? [])], ...(unchecked.length === 0 ? {} : { unchecked }) };
           requirements.facts.push(...requires.facts);
           requirements.needs.push(...requires.needs);
+          requirements.unchecked.push(...unchecked);
           commands.push({ name: step.name, pick: pick.id, target: step.target, phase: step.name.startsWith(`${pick.id}/test/`) ? 'test' : 'build', argv: step.command, status: step.status, commandStatus: step.commandStatus, exitCode: step.exitCode, durationMs: step.durationMs, stdoutDigest: step.stdoutDigest, stderrDigest: step.stderrDigest, limits: step.limits, requires });
         }
         const entries = filesInWorkspace(workspace, `components/${pick.id}`);
@@ -355,7 +381,10 @@ export function createShippedRepositoryProvider({ request, sources, outDirectory
       const manifestInputs = inputs.map((file) => descriptor(file, 'input')).sort(byPath);
       const manifestKinds = [...new Set([rootKind, ...manifestFiles.map((file) => file.kind), ...manifestInputs.map((file) => file.kind)])].sort().map((name) => ({ name, version: '2.0.0', digest: digest(`bitspark.repository.v2:${name}`) }));
       const uniqueRequirements = (values) => [...new Map(values.map((value) => [canonicalJson(value), value])).values()].sort((left, right) => { const a = canonicalJson(left); const b = canonicalJson(right); return a < b ? -1 : a > b ? 1 : 0; });
-      const manifest = { form: 'bitspark.bundle-manifest/2', root: textDigest(declarationValue), lockDigest: textDigest(request.lock ?? {}), kinds: manifestKinds, steps: manifestSteps, commands, requirements: { facts: uniqueRequirements(requirements.facts), needs: uniqueRequirements(requirements.needs) }, metadata: { tool: { name: '@bitspark/bitagent-composition', version: PACKAGE.version }, execution: limits }, components, files: manifestFiles, ...(manifestInputs.length ? { inputs: manifestInputs } : {}) };
+      const manifestRequirements = { facts: uniqueRequirements(requirements.facts), needs: uniqueRequirements(requirements.needs) };
+      const unchecked = uniqueRequirements(requirements.unchecked);
+      if (unchecked.length > 0) manifestRequirements.unchecked = unchecked;
+      const manifest = { form: 'bitspark.bundle-manifest/2', root: textDigest(declarationValue), lockDigest: textDigest(request.lock ?? {}), kinds: manifestKinds, steps: manifestSteps, commands, requirements: manifestRequirements, metadata: { tool: { name: '@bitspark/bitagent-composition', version: PACKAGE.version }, execution: limits }, components, files: manifestFiles, ...(manifestInputs.length ? { inputs: manifestInputs } : {}) };
       const archiveMetadata = { form: 'bitspark.bundle-archive/2', format: 'zip', declaration: 'bundle-declaration.json', manifest: 'bundle-manifest.json', root: manifest.root, lockDigest: manifest.lockDigest, files: manifest.files, ...(manifest.inputs === undefined ? {} : { inputs: manifest.inputs }), ...(manifest.commands === undefined ? {} : { commands: manifest.commands }), ...(manifest.requirements === undefined ? {} : { requirements: manifest.requirements }), ...(manifest.metadata === undefined ? {} : { metadata: manifest.metadata }), steps: manifest.steps, entryPolicy: { payloadPrefix: 'bundle/', ...(manifestInputs.length ? { inputPrefix: 'bundle-inputs/' } : {}), outsideManifest: ['bundle-archive.json', 'bundle-declaration.json', 'bundle-manifest.json'] }, policy: { compression: 'deflate', deterministic: true, sourceDateEpoch: 0 } };
       const zipEntry = (prefix, file) => ({ name: `${prefix}${file.path}`, bytes: file.bytes, executable: file.executable, ...(file.type === 'symlink' ? { type: 'symlink', linkTarget: file.target } : {}) });
       const archiveBytes = writeZip([{ name: 'bundle-archive.json', bytes: Buffer.from(canonicalJson(archiveMetadata)) }, { name: 'bundle-declaration.json', bytes: Buffer.from(declaration) }, { name: 'bundle-manifest.json', bytes: Buffer.from(canonicalJson(manifest)) }, ...[...files].sort(byPath).map((file) => zipEntry('bundle/', file)), ...[...inputs].sort(byPath).map((file) => zipEntry('bundle-inputs/', file))], 0, { compression: 'deflate' });
