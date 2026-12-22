@@ -1,4 +1,6 @@
 import type { BundleFact, BundleDeclaration, DataPackDeclaration, DataPackMaterialization, BundleSlotSchemaResolver, KindSlotSchema, DataPackContract, SlotMap, Sha256 } from '../data/model.js';
+import type { CapabilityBindings } from '../spi/scope.js';
+import type { CachePolicy, DataPackCacheStore } from '../spi/registry.js';
 
 export type BundleNodePath = readonly (string | number)[];
 /** Structured information attached to an operation failure. */
@@ -79,8 +81,8 @@ export interface DataPackKind<TCompose = BundleOutput, TDecompose = BundleInput>
 export type BundleRegistrationContexts<TCompose, TDecompose> = { compose?: BundleContextFactory<TCompose>; decompose?: BundleContextFactory<TDecompose> };
 export class BundleRegistryError extends Error { code: string; details?: BundleErrorDetails }
 export interface BundleOperationScopeFactory { openOperation(options?: BundleOperationOptions & { readonly capabilityProviders?: CapabilityProviderMap }): BundleOperationScope }
-export interface BundleOperationOptions { readonly signal?: AbortSignal; readonly capabilityProviders?: CapabilityProviderMap }
-export interface BundleRegistryOptions { sessionDirectory?: string; scopeFactory?: BundleOperationScopeFactory; operationScopeFactory?: BundleOperationScopeFactory; capabilityProviders?: CapabilityProviderMap }
+export interface BundleOperationOptions { readonly signal?: AbortSignal; readonly capabilityProviders?: CapabilityProviderMap; readonly capabilityBindings?: CapabilityBindings; readonly environmentFingerprint?: string }
+export interface BundleRegistryOptions { sessionDirectory?: string; scopeFactory?: BundleOperationScopeFactory; operationScopeFactory?: BundleOperationScopeFactory; capabilityProviders?: CapabilityProviderMap; capabilityBindings?: CapabilityBindings; cachePolicy?: CachePolicy; environmentFingerprint?: string; codecVersion?: string; providerIdentity?: string; executionPolicy?: string; cacheStore?: DataPackCacheStore }
 export class BundleRegistry {
   constructor(options?: BundleRegistryOptions);
   readonly sessionDirectory: string;

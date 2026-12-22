@@ -34,6 +34,10 @@
     "./examples": {
       "types": "./src/examples/index.d.ts",
       "import": "./src/examples/index.mjs"
+    },
+    "./providers/repository": {
+      "types": "./src/providers/repository/index.d.ts",
+      "import": "./src/providers/repository/index.mjs"
     }
   },
   "bin": {

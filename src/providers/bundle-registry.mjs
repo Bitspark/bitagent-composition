@@ -206,7 +206,19 @@ function normalizeCapabilityProviders(value) {
   return providers;
 }
 
-function createOperationScope(signal = undefined, capabilityProviders = undefined) {
+function normalizeCapabilityBindings(value) {
+  if (value === undefined) return new Map();
+  if (value === null || typeof value[Symbol.iterator] !== 'function') fail('capability_invalid', 'capabilityBindings must be iterable');
+  const bindings = new Map();
+  for (const binding of value) {
+    if (!isRecord(binding) || !isRecord(binding.capability) || typeof binding.capability.id !== 'symbol' || typeof binding.acquire !== 'function') fail('capability_invalid', 'capabilityBindings entries must contain capability and acquire');
+    if (bindings.has(binding.capability.id)) fail('capability_invalid', `duplicate binding for capability ${binding.capability.name}`);
+    bindings.set(binding.capability.id, binding);
+  }
+  return bindings;
+}
+
+function createOperationScope(signal = undefined, capabilityProviders = undefined, capabilityBindings = undefined) {
   const controller = new AbortController();
   let removeAbortListener;
   if (signal !== undefined) {
@@ -219,6 +231,7 @@ function createOperationScope(signal = undefined, capabilityProviders = undefine
   const cleanups = [];
   const capabilities = new Map();
   const providers = normalizeCapabilityProviders(capabilityProviders);
+  const bindings = normalizeCapabilityBindings(capabilityBindings);
   const assertOpen = () => {
     if (closed) fail('operation_closed', 'bundle operation scope is closed');
   };
@@ -230,8 +243,9 @@ function createOperationScope(signal = undefined, capabilityProviders = undefine
       const key = capability.id;
       if (capabilities.has(key)) return capabilities.get(key);
       const provider = providers.get(key);
-      if (provider === undefined) fail('capability_unbound', `no provider is bound for capability ${capability.name}`);
-      const value = provider(scope);
+      const binding = bindings.get(key);
+      if (provider === undefined && binding === undefined) fail('capability_unbound', `no provider is bound for capability ${capability.name}`);
+      const value = provider === undefined ? binding.acquire(scope) : provider(scope);
       capabilities.set(key, value);
       return value;
     },
@@ -294,10 +308,11 @@ export class BundleRegistry {
   #handleForMaterialized = new WeakMap();
   #scopeFactory;
   #capabilityProviders;
+  #capabilityBindings;
   #dataRegistry;
   #physicalByMaterializedHash = new Map();
 
-  constructor({ sessionDirectory = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityProviders = undefined } = {}) {
+  constructor({ sessionDirectory = undefined, scopeFactory = undefined, operationScopeFactory = undefined, capabilityProviders = undefined, capabilityBindings = undefined, cachePolicy = 'operation', environmentFingerprint = 'filesystem', codecVersion = '1', providerIdentity = 'filesystem', executionPolicy = 'default', cacheStore = undefined } = {}) {
     if (sessionDirectory === undefined) {
       this.sessionDirectory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-bundle-session-'));
       this.#ownsSession = true;
@@ -312,8 +327,10 @@ export class BundleRegistry {
     mkdirSync(this.#recipeDirectory, { recursive: true });
     mkdirSync(this.#stagingDirectory, { recursive: true });
     normalizeCapabilityProviders(capabilityProviders);
+    normalizeCapabilityBindings(capabilityBindings);
     this.#capabilityProviders = capabilityProviders === undefined ? undefined : new Map(capabilityProviders);
-    this.#scopeFactory = operationScopeFactory ?? scopeFactory ?? { openOperation: ({ signal, capabilityProviders: providers } = {}) => createOperationScope(signal, providers) };
+    this.#capabilityBindings = capabilityBindings === undefined ? undefined : [...capabilityBindings];
+    this.#scopeFactory = operationScopeFactory ?? scopeFactory ?? { openOperation: ({ signal, capabilityProviders: providers, capabilityBindings: bindings } = {}) => createOperationScope(signal, providers, bindings) };
     if (!isRecord(this.#scopeFactory) || typeof this.#scopeFactory.openOperation !== 'function') fail('operation_invalid', 'scopeFactory must provide openOperation(options)');
     const adapter = (base, pathValue = []) => Object.freeze({
       signal: base.signal,
@@ -323,7 +340,10 @@ export class BundleRegistry {
       fork: (nextPath) => adapter(base, nextPath),
       close: (outcome) => base.close(outcome?.status ?? outcome, outcome?.error),
     });
-    this.#dataRegistry = new DataPackRegistry({ operationScopeFactory: { openOperation: ({ signal, capabilityProviders } = {}) => adapter(this.#scopeFactory.openOperation({ signal, capabilityProviders: capabilityProviders ?? this.#capabilityProviders })) } });
+    this.#dataRegistry = new DataPackRegistry({
+      cachePolicy, environmentFingerprint, codecVersion, providerIdentity, executionPolicy, cacheStore,
+      operationScopeFactory: { openOperation: ({ signal, capabilityProviders, capabilityBindings } = {}) => { const selectedBindings = capabilityBindings && typeof capabilityBindings.size === 'number' && capabilityBindings.size === 0 ? this.#capabilityBindings : (capabilityBindings ?? this.#capabilityBindings); return adapter(this.#scopeFactory.openOperation({ signal, capabilityProviders: capabilityProviders ?? this.#capabilityProviders, capabilityBindings: selectedBindings })); } },
+    });
   }
 
   register(kind, implementation, contexts = undefined, schema = undefined) {
