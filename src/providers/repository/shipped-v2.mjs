@@ -101,7 +101,21 @@ function collectHandedInputs(sources) {
       continue;
     }
     if (!stat.isDirectory()) continue;
-    for (const relative of tracked(root)) {
+    let names;
+    try { names = tracked(root); } catch { names = undefined; }
+    if (names === undefined) {
+      const walk = (directory, relative = '') => {
+        for (const entry of readdirSync(directory).sort()) {
+          if (entry === '.git') continue;
+          const child = path.join(directory, entry);
+          const childRelative = relative ? `${relative}/${entry}` : entry;
+          const childStat = lstatSync(child);
+          if (childStat.isDirectory()) walk(child, childRelative);
+          else if (childStat.isFile()) result.push({ path: `${input.name}/${childRelative}`, bytes: readFileSync(child), executable: (childStat.mode & 0o111) !== 0, origin: { type: 'handed', name: input.name }, producer: [] });
+        }
+      };
+      walk(root);
+    } else for (const relative of names) {
       const child = path.join(root, ...relative.split('/'));
       const childStat = lstatSync(child);
       if (childStat.isFile()) result.push({ path: `${input.name}/${relative}`, bytes: readFileSync(child), executable: (childStat.mode & 0o111) !== 0, origin: { type: 'handed', name: input.name }, producer: [] });
