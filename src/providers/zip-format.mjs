@@ -10,6 +10,8 @@ const ZIP_END = 0x06054b50;
 export const genericBundleArchiveForm = 'bitspark.bundle-archive/1';
 const ZIP32_MAX = 0xFFFFFFFF;
 const ZIP32_ENTRY_MAX = 0xFFFF;
+const ZIP_UNIX_VERSION_MADE = 0x0314;
+const ZIP_LEGACY_VERSION_MADE = 20;
 const DEFAULT_ARCHIVE_LIMITS = Object.freeze({ maxArchiveBytes: 512 * 1024 * 1024, maxEntries: ZIP32_ENTRY_MAX, maxEntryBytes: 256 * 1024 * 1024, maxTotalBytes: 512 * 1024 * 1024, maxPathBytes: 4096 });
 const digestBytes = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 const bytesOf = (value) => Buffer.from(canonicalJson(value), 'utf8');
@@ -70,7 +72,7 @@ export function writeZip(entries, sourceDateEpoch = 0, options = {}) {
     header.writeUInt32LE(ZIP_LOCAL, 0); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x800, 6); header.writeUInt16LE(0, 8); header.writeUInt16LE(date.time, 10); header.writeUInt16LE(date.date, 12); header.writeUInt32LE(crc, 14); header.writeUInt32LE(data.length, 18); header.writeUInt32LE(data.length, 22); header.writeUInt16LE(name.length, 26); header.writeUInt16LE(0, 28); name.copy(header, 30);
     local.push(header, data);
     const centralHeader = Buffer.alloc(46 + name.length);
-    centralHeader.writeUInt32LE(ZIP_CENTRAL, 0); centralHeader.writeUInt16LE(type === 'symlink' ? 0x0314 : 20, 4); centralHeader.writeUInt16LE(20, 6); centralHeader.writeUInt16LE(0x800, 8); centralHeader.writeUInt16LE(0, 10); centralHeader.writeUInt16LE(date.time, 12); centralHeader.writeUInt16LE(date.date, 14); centralHeader.writeUInt32LE(crc, 16); centralHeader.writeUInt32LE(data.length, 20); centralHeader.writeUInt32LE(data.length, 24); centralHeader.writeUInt16LE(name.length, 28); centralHeader.writeUInt16LE(0, 30); centralHeader.writeUInt16LE(0, 32); centralHeader.writeUInt16LE(0, 34); centralHeader.writeUInt16LE(0, 36); centralHeader.writeUInt32LE(((type === 'symlink' ? 0o120777 : (entry.executable ? 0o100755 : 0o100644)) << 16) >>> 0, 38); centralHeader.writeUInt32LE(offset, 42); name.copy(centralHeader, 46);
+    centralHeader.writeUInt32LE(ZIP_CENTRAL, 0); centralHeader.writeUInt16LE(ZIP_UNIX_VERSION_MADE, 4); centralHeader.writeUInt16LE(20, 6); centralHeader.writeUInt16LE(0x800, 8); centralHeader.writeUInt16LE(0, 10); centralHeader.writeUInt16LE(date.time, 12); centralHeader.writeUInt16LE(date.date, 14); centralHeader.writeUInt32LE(crc, 16); centralHeader.writeUInt32LE(data.length, 20); centralHeader.writeUInt32LE(data.length, 24); centralHeader.writeUInt16LE(name.length, 28); centralHeader.writeUInt16LE(0, 30); centralHeader.writeUInt16LE(0, 32); centralHeader.writeUInt16LE(0, 34); centralHeader.writeUInt16LE(0, 36); centralHeader.writeUInt32LE(((type === 'symlink' ? 0o120777 : (entry.executable ? 0o100755 : 0o100644)) << 16) >>> 0, 38); centralHeader.writeUInt32LE(offset, 42); name.copy(centralHeader, 46);
     central.push(centralHeader);
     offset += header.length + data.length;
     totalBytes += data.length;
@@ -143,8 +145,8 @@ function parseZipUnchecked(bytes, options = {}) {
     const unixType = unixMode & 0xF000;
     if (unixType !== 0x8000 && unixType !== 0xA000) fail('archive_invalid', `archive entry ${name} has an unsupported Unix file mode`);
     const type = unixType === 0xA000 ? 'symlink' : 'file';
-    const expectedVersionMade = type === 'symlink' ? 0x0314 : 20;
-    if (localVersion !== 20 || centralVersionMade !== expectedVersionMade || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || method !== 0 || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0 || diskNumberStart !== 0 || internalAttributes !== 0 || (externalAttributes & 0xFFFF) !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
+    const versionMadeIsSupported = centralVersionMade === ZIP_UNIX_VERSION_MADE || centralVersionMade === ZIP_LEGACY_VERSION_MADE;
+    if (localVersion !== 20 || !versionMadeIsSupported || centralVersionNeeded !== 20 || localFlags !== 0x800 || flags !== 0x800 || localMethod !== method || method !== 0 || localTime !== bytes.readUInt16LE(cursor + 12) || localDate !== bytes.readUInt16LE(cursor + 14) || localCrc !== crc || localCompressedSize !== compressedSize || localSize !== size || localName !== name || localExtraLength !== 0 || extraLength !== 0 || commentLength !== 0 || diskNumberStart !== 0 || internalAttributes !== 0 || (externalAttributes & 0xFFFF) !== 0) fail('archive_invalid', `archive entry ${name} is not in the canonical ZIP form`);
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
     const dataEnd = dataOffset + size;
     if (dataEnd > centralOffset || dataEnd > bytes.length) fail('archive_invalid', `archive entry ${name} data exceeds the data region`);
