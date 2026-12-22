@@ -50,6 +50,13 @@ Runtime materialization accepts `runtime` and `runtime-and-source`. It copies th
 locked Git blobs into an isolated workspace for each pick. The repository's
 `bitspark.repository-targets/v1` declaration is the build SPI.
 
+When that declaration lists a target source, composition resolves exactly one
+handed-over lock pick by repository address and validated repository role. It
+copies the tracked files into `.bitagent/target-sources/<id>` in the isolated
+workspace and sets the declared `pathVariable` to that directory for install,
+build, test, and run commands. Missing or ambiguous matches are refused, and no
+network checkout is performed.
+
 ```json
 {
   "targets": {
@@ -63,6 +70,10 @@ locked Git blobs into an isolated workspace for each pick. The repository's
 The lock pick supplies `buildProfile` and `outputs`. The bundle request supplies
 `installDependencies` and `runTests`. Composition invokes the selected target,
 captures step evidence, and copies each declared output path into the archive.
+With `includeTestReports`, it also writes one deterministic JSON report per
+component under `reports/`, with manifest kind `test-report`. The report records
+the test count and each command's status, stdout, and stderr, so verification
+does not require a second test run.
 An output path of `.` carries the complete workspace, which includes packages
 installed by the declared install target. `runtime-and-source` keeps the source
 tree beside the runtime tree. The materializer preserves Git executable modes

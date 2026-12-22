@@ -328,7 +328,7 @@ test('verify rejects a runtime archive whose recorded platform differs before ex
   }
 });
 
-test('compose refuses evidence and test-report flags without a manifest representation', async () => {
+test('compose refuses evidence flags without a manifest representation', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-report-flags-'));
   try {
     const interfaceRepo = repository(directory, 'interface', 'interface', 'interface');
@@ -338,7 +338,36 @@ test('compose refuses evidence and test-report flags without a manifest represen
     request.expectedLockDigest = digestLock(request.lock);
     const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'interface', root: interfaceRepo.root }, { pickId: 'implementation', root: implementationRepo.root }] };
     await assert.rejects(
-      () => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }), (error) => error.code === 'not-available-yet' && /evidence and test-report/.test(error.message));
+      () => composeBundle({ request, sources, outDirectory: path.join(directory, 'out') }), (error) => error.code === 'not-available-yet' && /evidence archive/.test(error.message));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compose preserves test runner output as a distinct test-report manifest file', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bitagent-compose-test-report-'));
+  try {
+    const runtimeRepo = runtimeRepository(directory);
+    const request = runtimeRequest(runtimeRepo, 'bundle.zip');
+    request.output.includeTestReports = true;
+    request.expectedLockDigest = digestLock(request.lock);
+    const sources = { form: 'bitagent.composition.sources/1', lockDigest: digestLock(request.lock), sources: [{ pickId: 'runtime', root: runtimeRepo.root }] };
+    const composed = await composeBundle({ request, sources, outDirectory: path.join(directory, 'out') });
+    const report = composed.manifest.files.find((file) => file.kind === 'test-report');
+    assert.ok(report);
+    assert.equal(report.component, 'runtime');
+    const entry = parseZip(readFileSync(composed.archivePath)).find((candidate) => candidate.name === report.path);
+    assert.ok(entry);
+    const value = JSON.parse(entry.bytes.toString('utf8'));
+    assert.equal(value.form, 'bitagent.composition.test-report/1');
+    assert.equal(value.pickId, 'runtime');
+    assert.equal(value.status, 'passed');
+    assert.equal(value.counts.total, 1);
+    assert.equal(value.counts.passed, 1);
+    assert.equal(value.steps.length, 1);
+    assert.equal(value.steps[0].status, 'passed');
+    assert.equal(typeof value.steps[0].stdout, 'string');
+    assert.equal(typeof value.steps[0].stderrDigest, 'string');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
