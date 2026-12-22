@@ -264,8 +264,12 @@ with manifest kind `test-report`. It records the test status, counts, command
 steps, and base64-encoded stdout and stderr, so a consumer can inspect exactly
 what ran without rerunning the test suite. Directory outputs do not by themselves define a consumer command, so
 `manifest.entrypoints` remains the file and output-location index. A lock selects
-a consumer command explicitly with `runProfile` and a runtime output with
-`runOutput`.
+a consumer command explicitly with `runProfile`.
+`runOutput` may name the runtime output whose directory is the command's working
+directory. When it is omitted, a single runtime output is selected implicitly.
+When a pick declares several runtime outputs, the command runs at the pick's
+runtime root, so one command can coordinate those outputs. A pick with no
+materialized runtime root is refused.
 
 ```json
 {

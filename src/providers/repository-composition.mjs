@@ -836,9 +836,13 @@ export async function composeBundle({ request: requestValue, sources: sourcesVal
           if (commandSequence.length === 0) fail('build_target_unavailable', `run target ${pick.runProfile} has no command`, { pickId: pick.id, target: pick.runProfile });
           const runtimeOutputs = (pick.outputs ?? []).filter((output) => output.kind === undefined || output.kind === 'runtime');
           const outputName = pick.runOutput ?? (runtimeOutputs.length === 1 ? runtimeOutputs[0].name : undefined);
-          if (outputName === undefined) fail('runtime_output_ambiguous', `pick ${pick.id} must declare runOutput when it has multiple runtime outputs`, { pickId: pick.id });
-          const cwd = runtime.outputRoots.get(outputName);
-          if (cwd === undefined) fail('runtime_output_missing', `runOutput ${outputName} is not a materialized runtime output for pick ${pick.id}`, { pickId: pick.id, output: outputName });
+          const cwd = outputName === undefined
+            ? runtime.roots[0]
+            : runtime.outputRoots.get(outputName);
+          if (cwd === undefined) {
+            if (runtimeOutputs.length > 1 && pick.runOutput === undefined) fail('runtime_output_missing', `pick ${pick.id} has no materialized runtime root for its run target`, { pickId: pick.id });
+            fail('runtime_output_missing', `runOutput ${outputName} is not a materialized runtime output for pick ${pick.id}`, { pickId: pick.id, output: outputName });
+          }
           commandSequence.forEach((entry, index) => {
             const requires = commandRequirements(entry.target);
             const name = commandSequence.length === 1 ? `${pick.id}/${pick.runProfile}` : `${pick.id}/${pick.runProfile}/${index + 1}-${entry.name}`;
