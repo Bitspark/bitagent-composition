@@ -1,0 +1,15 @@
+export const hasOwn: (value: object, key: PropertyKey) => boolean;
+export const isRecord: (value: unknown) => value is Record<string, unknown>;
+export const record: (value: unknown, path: string) => Record<string, unknown>;
+export const array: (value: unknown, path: string) => unknown[];
+export const text: (value: unknown, path: string) => string;
+export const integer: (value: unknown, path: string, min?: number) => number;
+export const unknown: (value: object, allowed: ReadonlySet<string>, path: string) => void;
+export const digest: (value: unknown, path: string) => string;
+export const sha1: (value: unknown, path: string) => string;
+export const safePath: (value: unknown, path: string) => string;
+export const symlinkTarget: (value: unknown, path: string) => string;
+export const dateTime: (value: unknown, path: string) => string;
+export const uniqueStrings: (values: unknown[], path: string) => void;
+export const compareCodeUnits: (left: string, right: string) => number;
+export const sortSet: (values: readonly unknown[]) => unknown[];
